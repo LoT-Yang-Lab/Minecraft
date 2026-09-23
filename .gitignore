@@ -249,6 +249,8 @@ docs/build/
 # Serialized experiment outputs
 *.pkl
 *.joblib
+*.pdf
 
 # Local data and generated intermediates
-/data/
+/data/*
+!/data/maps/
