@@ -51,6 +51,18 @@ def test_meta_policies_and_goal_progress():
     assert len({explore.select_pattern(features) for _ in range(20)}) > 1
 
 
+def test_meta_update_pattern_updates_one_row():
+    weights = np.zeros((6, 11))
+    features = np.arange(1, 12, dtype=np.float64)
+    meta = MetaController(weights, selection_policy="argmax", alpha=0.1)
+
+    meta.update_pattern(4, features, 10)
+
+    expected = np.zeros((6, 11))
+    expected[4] = 0.1 * 10 * features
+    np.testing.assert_allclose(meta.weights, expected)
+
+
 def test_sr_matrix_and_navigation_actions():
     env = make_env()
     sr = SRController(rng=np.random.default_rng(0))
@@ -78,7 +90,7 @@ def test_agent_executes_pattern_and_resets_on_another_map(tmp_path):
 
     weights = np.zeros((6, 11))
     weights[2, 0] = 1
-    meta = MetaController(weights, selection_policy="argmax", rng=np.random.default_rng(0))
+    meta = MetaController(weights, selection_policy="argmax", rng=np.random.default_rng(0), alpha=0.05)
     sr = SRController(rng=np.random.default_rng(0))
     agent = HRLAgent(meta, sr)
 
@@ -100,6 +112,12 @@ def test_agent_executes_pattern_and_resets_on_another_map(tmp_path):
     assert terminated and not truncated
     assert reward == env.completion_bonus - env.step_cost * info["step_count"]
     assert agent.get_action(obs) is None
+
+    old_weights = meta.weights.copy()
+    agent.update(reward)
+    expected = old_weights.copy()
+    expected[2] += meta.alpha * (reward - old_weights[2] @ features) * features
+    np.testing.assert_allclose(meta.weights, expected)
 
     next_obs, _ = next_env.reset()
     next_features = build_grid_distance_features(next_env.grid, next_env.start_pos, next_env.targets, distance_scale)

@@ -47,3 +47,25 @@ while True:
 当前只执行固定权重，不更新 Meta。运行测试：`poetry run pytest tests/task/test_env.py tests/agent/test_agent.py`。
 
 运行 `PYTHONPATH=src python script/run_10_tasks.py` 可在地图 1 上执行十个任务。脚本保留现有的 `task_001.txt`，用固定随机种子生成缺失的 `task_002.txt` 至 `task_010.txt`，复用一个 Agent 逐局执行并输出结果。示例权重固定选择 C3，不进行学习。
+
+从指定地图随机生成任务：
+
+```bash
+python script/generate_tasks.py data/maps/map_001/map.txt 100 --seed 42
+```
+
+默认写入地图旁的 `tasks/` 目录，也可用 `--output-dir` 指定其他目录。脚本只从空格中抽取五个不重叠的位置，避免与该目录已有任务重复，并从下一个编号继续写入。
+
+## 地图与任务可视化
+
+打开 `notebooks/visualize_tasks.ipynb`，在第一段代码中设置 `map_path`、`task_dir`、`start_task` 和 `end_task`，然后运行全部单元格。编号范围包含两端；Notebook 按页绘制范围内的所有任务，每页最多 12 个。
+
+## Meta 学习
+
+先预计算每个任务的最优固定顺序：
+
+```bash
+python script/precompute_oracle_patterns.py data/maps/map_001/map.txt --last-task 500
+```
+
+使用 CogMap 内核打开 `notebooks/train_meta.ipynb`，在第一段代码中设置任务范围、训练轮数和学习参数，然后运行全部单元格。Notebook 默认使用地图 1 的 500 个任务，并用 oracle 中的 C1-C6 回报对六个 pattern 做全量更新。它会逐轮显示训练与测试奖励、最优模式命中率，并展示学习曲线、基线比较、各测试任务的结果及最终权重。训练只更新 Meta；测试使用独立 Agent，不更新权重。

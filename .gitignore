@@ -207,6 +207,7 @@ marimo/_lsp/
 __marimo__/
 
 *.csv
+!data/maps/map_001/tasks/oracle_patterns.csv
 
 # IDE
 .vscode/
@@ -253,4 +254,3 @@ docs/build/
 
 # Local data and generated intermediates
 /data/*
-!/data/maps/

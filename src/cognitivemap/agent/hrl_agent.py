@@ -23,3 +23,6 @@ class HRLAgent:
         if tuple(obs["player_pos"]) == target_pos:
             return DeliveryEnv.Action.INTERACT
         return self.sr.get_action(obs, target_pos)
+
+    def update(self, reward):
+        self.meta.update(reward)
