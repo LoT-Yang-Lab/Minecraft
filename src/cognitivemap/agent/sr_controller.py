@@ -1,54 +1,32 @@
 import numpy as np
 
-from cognitivemap.task import DeliveryEnv
-
 
 class SRController:
-    """用固定参考策略的后继表示选择导航动作。"""
+    """以共享的房间 SR 和固定 softmax 策略追踪单个目标。"""
 
-    def __init__(self, gamma=0.9, temperature=0.01, action_cost=0.0, goal_reward=1.0, rng=None):
+    def __init__(self, gamma=0.9, temperature=0.01, action_cost=0.0, rng=None):
         self.gamma = gamma
         self.temperature = temperature
         self.action_cost = action_cost
-        self.goal_reward = goal_reward
         self.rng = rng if rng is not None else np.random.default_rng()
 
-    def reset(self, grid):
-        self.states = [(row, col) for row, line in enumerate(grid) for col, cell in enumerate(line) if cell == " "]
-        self.state_to_index = {pos: i for i, pos in enumerate(self.states)}
-
-        next_indices = []
-        for row, col in self.states:
-            moves = []
-            for dr, dc in DeliveryEnv._MOVE_DELTAS:
-                next_pos = (row + dr, col + dc)
-                nr, nc = next_pos
-                if grid[nr][nc] == "#":
-                    next_pos = (row, col)
-                moves.append(self.state_to_index[next_pos])
-            next_indices.append(moves)
-
-        self.next_indices = np.asarray(next_indices, dtype=np.int64)
-        count = len(self.states)
-        self.transition_matrix = np.zeros((count, count), dtype=np.float64)
-        for i, moves in enumerate(self.next_indices):
-            for next_i in moves:
-                self.transition_matrix[i, next_i] += 0.25
+    def reset(self, neighbors):
+        self.neighbors = tuple(np.asarray(items, dtype=np.int64) for items in neighbors)
+        count = len(self.neighbors)
+        self.transition_matrix = np.zeros((count, count))
+        for room, rooms in enumerate(self.neighbors):
+            self.transition_matrix[room, rooms] = 1 / len(rooms)
 
         identity = np.eye(count)
         self.sr_matrix = np.linalg.solve(identity - self.gamma * self.transition_matrix, identity)
+        self.H = self.sr_matrix / np.diag(self.sr_matrix)[None, :]
+
+    def get_action_probs(self, player_pos, target_pos):
+        scores = -self.action_cost + self.gamma * self.H[self.neighbors[player_pos], target_pos]
+        logits = (scores - scores.max()) / self.temperature
+        probs = np.exp(logits)
+        return probs / probs.sum()
 
     def get_action(self, obs, target_pos):
-        pos = tuple(obs["player_pos"])
-        target = self.state_to_index[target_pos]
-        reward = np.zeros(len(self.states))
-        reward[target] = self.goal_reward
-        value = self.sr_matrix @ reward
-
-        next_indices = self.next_indices[self.state_to_index[pos]]
-        scores = reward[next_indices] + self.gamma * value[next_indices] - self.action_cost
-        logits = scores / self.temperature
-        logits -= logits.max()
-        probs = np.exp(logits)
-        probs /= probs.sum()
-        return DeliveryEnv.Action(int(self.rng.choice(DeliveryEnv.Action.INTERACT, p=probs)))
+        room = int(obs["player_pos"])
+        return int(self.rng.choice(self.neighbors[room], p=self.get_action_probs(room, target_pos)))

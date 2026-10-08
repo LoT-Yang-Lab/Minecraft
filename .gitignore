@@ -207,7 +207,6 @@ marimo/_lsp/
 __marimo__/
 
 *.csv
-!data/maps/map_001/tasks/oracle_patterns.csv
 
 # IDE
 .vscode/
@@ -254,3 +253,16 @@ docs/build/
 
 # Local data and generated intermediates
 /data/*
+!/data/maps/
+/data/maps/*
+!/data/maps/rooms_001/
+/data/maps/rooms_001/*
+!/data/maps/rooms_001/map.txt
+!/data/maps/rooms_001/tasks/
+/data/maps/rooms_001/tasks/*
+!/data/maps/rooms_001/tasks/task_00[1-9].txt
+!/data/maps/rooms_001/tasks/task_010.txt
+
+# 新版学习和规范基准结果
+*.npz
+/results/

@@ -1,129 +1,239 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from cognitivemap.agent import (
+    OPTIONS,
     HRLAgent,
     MetaController,
-    PATTERNS,
     SRController,
-    build_grid_distance_features,
-    grid_diameter,
+    build_room_distance_features,
+    eligible_goals,
+    legal_options,
 )
 from cognitivemap.task import DeliveryEnv
 
-MAP_DIR = Path(__file__).resolve().parents[2] / "data" / "maps" / "map_001"
+MAP_DIR = Path(__file__).resolve().parents[2] / "data" / "maps" / "rooms_001"
 
 
-def make_env(max_steps=100):
-    return DeliveryEnv(MAP_DIR / "map.txt", MAP_DIR / "tasks" / "task_001.txt", 100, 2, max_steps)
+def make_env(task_id=1):
+    return DeliveryEnv(MAP_DIR / "map.txt", MAP_DIR / "tasks" / f"task_{task_id:03d}.txt")
 
 
-def test_grid_distance_features_follow_fixed_order():
+def test_room_features():
     env = make_env()
-    distance_scale = grid_diameter(env.grid)
-    assert distance_scale == 13
-    features = build_grid_distance_features(env.grid, env.start_pos, env.targets)
-    explicit = build_grid_distance_features(env.grid, env.start_pos, env.targets, distance_scale)
-    distances = (3, 4, 4, 5, 3, 3, 7, 8, 8, 7)
-    np.testing.assert_allclose(features, [1, *(distance / distance_scale for distance in distances)])
-    np.testing.assert_array_equal(features, explicit)
-    assert features.dtype == np.float64
+    allo = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0), "allocentric")
+    ego = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0))
+    np.testing.assert_allclose(allo, [1, 2, 1, 0, 0, 0])
+    np.testing.assert_allclose(ego, [1, 1 / 3, 2 / 3, 1, 1 / 3, 1, 2 / 3, 0, 0, 0])
+    assert allo.dtype == ego.dtype == np.float64
+
+    moved = build_room_distance_features(env.distances, env.targets["A2"], env.targets, (1, 0, 0))
+    assert moved[1] == 2 / 3  # 已完成 A1 的距离仍保留。
+    assert moved[2] == 0
+    np.testing.assert_allclose(moved[-3:], [0.5, 0, 0])
 
 
-def test_meta_policies_and_goal_progress():
-    weights = np.zeros((6, 11))
-    weights[2, 0] = 10
-    features = np.ones(11)
-    meta = MetaController(weights, selection_policy="argmax", rng=np.random.default_rng(0))
-
-    assert meta.select_pattern(features) == PATTERNS[2]
-    for progress, goal in [((0, 0), "A1"), ((1, 0), "A2"), ((1, 1), "B1"), ((2, 1), "B2"), ((2, 2), None)]:
-        assert meta.get_goal({"progress": progress}) == goal
-
-    ties = MetaController(np.zeros((6, 11)), selection_policy="argmax", rng=np.random.default_rng(0))
-    assert len({ties.select_pattern(features) for _ in range(20)}) > 1
-
-    softmax = MetaController(weights, selection_policy="softmax", rng=np.random.default_rng(0))
-    assert softmax.select_pattern(features) == PATTERNS[2]
-
-    explore = MetaController(weights, selection_policy="epsilon_greedy", epsilon=1.0, rng=np.random.default_rng(0))
-    assert len({explore.select_pattern(features) for _ in range(20)}) > 1
+def test_option_initiation_and_execution():
+    assert legal_options(OPTIONS, (1, 0, 2)) == ("A2", "B1", "P2", "Batch")
+    assert eligible_goals("P1", (0, 0, 0)) == ("A1",)
+    assert eligible_goals("P1", (1, 0, 0)) == ("B1",)
+    assert eligible_goals("P1", (2, 0, 0)) == ()
+    assert eligible_goals("A1", (1, 0, 0)) == ()
+    assert eligible_goals("Batch", (1, 0, 2)) == ("A2",)
+    assert eligible_goals("Batch", (1, 1, 2)) == ("B1", "B2")
+    assert eligible_goals("Batch", (2, 2, 2)) == ()
+    assert legal_options(OPTIONS, (2, 2, 2)) == ()
 
 
-def test_meta_update_pattern_updates_one_row():
-    weights = np.zeros((6, 11))
-    features = np.arange(1, 12, dtype=np.float64)
-    meta = MetaController(weights, selection_policy="argmax", alpha=0.1)
-
-    meta.update_pattern(4, features, 10)
-
-    expected = np.zeros((6, 11))
-    expected[4] = 0.1 * 10 * features
-    np.testing.assert_allclose(meta.weights, expected)
+@pytest.mark.parametrize("library,count", [("event", 6), ("package", 9), ("batch", 10)])
+@pytest.mark.parametrize("encoding,size", [("allocentric", 6), ("egocentric", 10)])
+def test_meta_weight_shapes(library, count, encoding, size):
+    meta = MetaController(library=library, encoding=encoding)
+    assert meta.weights.shape == (count, size)
+    assert not meta.weights.any()
 
 
-def test_sr_matrix_and_navigation_actions():
+@pytest.mark.parametrize("policy", ["argmax", "epsilon_greedy", "softmax"])
+def test_meta_selects_only_legal_options(policy):
+    meta = MetaController(library="package", selection_policy=policy, epsilon=0, temperature=0.01)
+    meta.weights[5, 0] = 1e6  # B3 尚不合法，即使分数最高也不能选择。
+    meta.weights[6, 0] = 10
+    features = np.ones(10)
+    assert meta.select_option(features, (0, 0, 0)) == "P1"
+
+
+def test_meta_exploration_and_uniform_ties():
+    features = np.ones(10)
+    for policy, epsilon in (("argmax", 0), ("epsilon_greedy", 1)):
+        meta = MetaController(library="package", selection_policy=policy, epsilon=epsilon, rng=np.random.default_rng(0))
+        # 数值误差范围内的差异按并列处理。
+        if policy == "argmax":
+            meta.weights[0, 0] = 1e-12
+        selected = [meta.select_option(features, (0, 0, 0)) for _ in range(600)]
+        legal = legal_options(meta.options, (0, 0, 0))
+        assert set(selected) == set(legal)
+        assert all(65 < selected.count(option) < 135 for option in legal)
+
+
+def test_td_update_uses_legal_continuation_and_start_features():
+    meta = MetaController(library="package", encoding="allocentric", alpha=0.1)
+    meta.weights[0, 0] = 1e6  # A1 已完成，不得用于 bootstrap。
+    meta.weights[1, 0] = 10
+    meta.weights[6, 0] = 2
+    features = np.array([1, 2, 1, 0, 0, 0], dtype=float)
+    next_features = np.array([1, 1, 2, 1, 0, 0], dtype=float)
+    before = meta.weights.copy()
+
+    error = meta.update("P1", features, -6, next_features, (2, 0, 0), False)
+    assert error == 2
+    np.testing.assert_allclose(meta.weights[6], before[6] + 0.2 * features)
+    np.testing.assert_array_equal(meta.weights[:6], before[:6])
+    np.testing.assert_array_equal(meta.weights[7:], before[7:])
+
+    before = meta.weights.copy()
+    expected = 98 - before[5] @ features
+    assert meta.update("B3", features, 98, None, (2, 2, 2), True) == expected
+    np.testing.assert_allclose(meta.weights[5], before[5] + 0.1 * expected * features)
+    np.testing.assert_array_equal(meta.weights[6:], before[6:])
+
+
+def test_sr_definition_and_action_readout():
     env = make_env()
-    sr = SRController(rng=np.random.default_rng(0))
-    sr.reset(env.grid)
-
-    index = sr.state_to_index[(1, 5)]
-    assert sr.next_indices[index, DeliveryEnv.Action.RIGHT] == index
+    sr = SRController(temperature=0.2, rng=np.random.default_rng(0))
+    sr.reset(env.neighbors)
     np.testing.assert_allclose(sr.transition_matrix.sum(axis=1), 1)
-    identity = np.eye(len(sr.states))
-    np.testing.assert_allclose((identity - sr.gamma * sr.transition_matrix) @ sr.sr_matrix, identity, atol=1e-12)
+    np.testing.assert_allclose(sr.transition_matrix[2, [0, 1]], [0.5, 0.5])
+    np.testing.assert_allclose(sr.transition_matrix[0, [1, 2, 7]], [1 / 3] * 3)
+    assert not np.diag(sr.transition_matrix).any()
+    np.testing.assert_allclose((np.eye(9) - sr.gamma * sr.transition_matrix) @ sr.sr_matrix, np.eye(9), atol=1e-14)
+    np.testing.assert_allclose(np.diag(sr.H), 1)
 
-    obs, _ = env.reset()
-    action = sr.get_action(obs, env.targets["A1"])
-    assert action in (DeliveryEnv.Action.UP, DeliveryEnv.Action.DOWN, DeliveryEnv.Action.LEFT, DeliveryEnv.Action.RIGHT)
+    probs = sr.get_action_probs(2, 0)
+    assert probs.sum() == pytest.approx(1)
+    assert probs[0] > probs[1]
+    sr.action_cost = 10
+    np.testing.assert_allclose(sr.get_action_probs(2, 0), probs)
+    assert {sr.get_action({"player_pos": 2}, 0) for _ in range(200)} == {0, 1}
 
 
-def test_agent_executes_pattern_and_resets_on_another_map(tmp_path):
+@pytest.mark.parametrize("library,count", [("event", 6), ("package", 3), ("batch", 1)])
+def test_agent_completes_task_and_preserves_weights_in_evaluation(library, count):
     env = make_env()
-    map_path = tmp_path / "map.txt"
-    task_path = tmp_path / "task.txt"
-    map_path.write_text("########\n#      #\n#  ##  #\n#      #\n########\n", encoding="utf-8")
-    task_path.write_text("player 1 1\nA1 1 2\nB1 1 6\nA2 3 2\nB2 3 6\n", encoding="utf-8")
-    next_env = DeliveryEnv(map_path, task_path, 100, 2, 100)
-    distance_scale = max(grid_diameter(env.grid), grid_diameter(next_env.grid))
-
-    weights = np.zeros((6, 11))
-    weights[2, 0] = 1
-    meta = MetaController(weights, selection_policy="argmax", rng=np.random.default_rng(0), alpha=0.05)
-    sr = SRController(rng=np.random.default_rng(0))
-    agent = HRLAgent(meta, sr)
-
+    meta = MetaController(library=library, selection_policy="argmax", rng=np.random.default_rng(0))
+    if library == "event":
+        for rank, option in enumerate(("A1", "B1", "A2", "B2", "A3", "B3")):
+            meta.weights[meta.options.index(option), 0] = 6 - rank
+    elif library == "package":
+        meta.weights[6:9, 0] = [30, 20, 10]
+    else:
+        meta.weights[9, 0] = 1
+    before = meta.weights.copy()
+    agent = HRLAgent(meta, SRController(rng=np.random.default_rng(0)))
     obs, _ = env.reset()
-    features = build_grid_distance_features(env.grid, env.start_pos, env.targets, distance_scale)
-    agent.reset(env, features)
-    first_size = len(sr.states)
-    events = []
+    agent.reset(env)
+    segments, events = [], []
+    total = 0
 
-    for _ in range(env.max_steps):
+    for _ in range(100):
         action = agent.get_action(obs)
         obs, reward, terminated, truncated, info = env.step(action)
-        if info["event"] is not None:
+        segment = agent.update(reward, obs, terminated, learn=False)
+        total += reward
+        if info["event"]:
             events.append(info["event"])
-        if terminated or truncated:
+        if segment is not None:
+            segments.append(segment)
+        if terminated:
             break
-
-    assert events == list(PATTERNS[2])
     assert terminated and not truncated
-    assert reward == env.completion_bonus - env.step_cost * info["step_count"]
-    assert agent.get_action(obs) is None
+    assert len(segments) == count
+    assert total == env.completion_bonus - env.step_cost * env.step_count
+    assert total == sum(segment["reward"] for segment in segments)
+    assert env.step_count == sum(segment["steps"] for segment in segments)
+    assert set(events) == {"A1", "A2", "A3", "B1", "B2", "B3"}
+    assert all(events.index(f"A{i}") < events.index(f"B{i}") for i in range(1, 4))
+    if library == "batch":
+        assert all(event[0] == "A" for event in events[:3])
+    np.testing.assert_array_equal(meta.weights, before)
+    assert agent.option is agent.goal is None
 
-    old_weights = meta.weights.copy()
-    agent.update(reward)
-    expected = old_weights.copy()
-    expected[2] += meta.alpha * (reward - old_weights[2] @ features) * features
-    np.testing.assert_allclose(meta.weights, expected)
 
+def test_batch_locks_goal_until_interaction():
+    env = make_env()
+    meta = MetaController(library="batch", selection_policy="argmax")
+    meta.weights[9, 0] = 1
+    agent = HRLAgent(meta, SRController(rng=np.random.default_rng(0)))
+    obs, _ = env.reset()
+    agent.reset(env)
+
+    action = agent.get_action(obs)
+    assert agent.goal == "A1"
+    obs, reward, done, _, _ = env.step(action)
+    assert agent.update(reward, obs, done, learn=False) is None
+    # 到目标后改变其他候选评分，也必须先完成当前目标交互。
+    agent.sr.H[obs["player_pos"], env.targets["A2"]] = 2
+    assert agent.get_action(obs) == env.Action.INTERACT
+    obs, reward, done, _, _ = env.step(env.Action.INTERACT)
+    assert agent.update(reward, obs, done, learn=False) is None
+    assert agent.option == "Batch" and agent.goal is None
+    agent.get_action(obs)
+    assert agent.goal == "A2"
+
+
+def test_package_keeps_control_after_pickup():
+    env = make_env()
+    meta = MetaController(library="package", selection_policy="argmax")
+    meta.weights[6, 0] = 10
+    agent = HRLAgent(meta, SRController(rng=np.random.default_rng(0)))
+    obs, _ = env.reset()
+    agent.reset(env)
+    for _ in range(10):
+        action = agent.get_action(obs)
+        obs, reward, done, _, info = env.step(action)
+        segment = agent.update(reward, obs, done, learn=False)
+        if info["event"] == "A1":
+            break
+    assert segment is None
+    assert agent.option == "P1"
+    assert "P1" not in legal_options(meta.options, obs["progress"])
+    meta.weights[1, 0] = 100  # 其他 option 分数变化不会中断已启动 Package。
+    agent.get_action(obs)
+    assert agent.goal == "B1"
+
+
+def test_agent_learns_only_at_boundary_and_resets_execution_state():
+    env = make_env()
+    meta = MetaController(library="batch", selection_policy="argmax", rng=np.random.default_rng(0))
+    meta.weights[9, 0] = 1
+    agent = HRLAgent(meta, SRController(rng=np.random.default_rng(0)))
+    obs, _ = env.reset()
+    agent.reset(env)
+    before = meta.weights.copy()
+
+    for _ in range(100):
+        action = agent.get_action(obs)
+        obs, reward, done, _, _ = env.step(action)
+        segment = agent.update(reward, obs, done)
+        if done:
+            break
+        assert segment is None
+        np.testing.assert_array_equal(meta.weights, before)
+    assert done
+    assert segment["td_error"] == segment["reward"] - 1
+    np.testing.assert_allclose(meta.weights[9], before[9] + meta.alpha * segment["td_error"] * agent.features)
+    np.testing.assert_array_equal(meta.weights[:9], before[:9])
+
+    learned = meta.weights.copy()
+    old_sr = agent.sr.sr_matrix
+    next_env = make_env(2)
     next_obs, _ = next_env.reset()
-    next_features = build_grid_distance_features(next_env.grid, next_env.start_pos, next_env.targets, distance_scale)
-    agent.reset(next_env, next_features)
-
-    assert len(sr.states) != first_size
-    assert meta.goal_index == 0
+    agent.reset(next_env)
+    assert agent.option is agent.goal is agent.features is None
+    assert agent.reward == agent.steps == 0
     assert agent.targets == next_env.targets
-    assert agent.get_action(next_obs) in tuple(DeliveryEnv.Action)
+    assert agent.sr.sr_matrix is not old_sr
+    np.testing.assert_array_equal(meta.weights, learned)
+    agent.get_action(next_obs)
+    np.testing.assert_allclose(agent.features[-3:], [0, 0, 0])

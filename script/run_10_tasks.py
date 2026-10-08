@@ -1,63 +1,56 @@
-"""在地图 1 上生成并执行十个取送任务。"""
-
-import random
+import argparse
 from pathlib import Path
 
 import numpy as np
 
-from cognitivemap.agent import HRLAgent, MetaController, SRController, build_grid_distance_features, grid_diameter
+from cognitivemap.agent import HRLAgent, MetaController, SRController
 from cognitivemap.task import DeliveryEnv
 
 
 def main():
-    map_dir = Path(__file__).resolve().parents[1] / "data" / "maps" / "map_001"
-    map_path = map_dir / "map.txt"
-    task_dir = map_dir / "tasks"
-    grid = map_path.read_text(encoding="utf-8").splitlines()
-    free = [(row, col) for row, line in enumerate(grid) for col, cell in enumerate(line) if cell == " "]
+    parser = argparse.ArgumentParser(description="用未训练的房间 HRL Agent 执行十个任务")
+    parser.add_argument("map_path", nargs="?", type=Path, default=Path("data/maps/rooms_001/map.txt"))
+    parser.add_argument("--task-dir", type=Path)
+    parser.add_argument("--library", choices=("event", "package", "batch"), default="batch")
+    parser.add_argument("--encoding", choices=("allocentric", "egocentric"), default="egocentric")
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+    task_dir = args.task_dir or args.map_path.parent / "tasks"
 
-    rng = random.Random(42)
-    names = ("player", "A1", "B1", "A2", "B2")
-    for number in range(2, 11):
-        positions = rng.sample(free, len(names))
-        task_path = task_dir / f"task_{number:03}.txt"
-        if not task_path.exists():
-            task_path.write_text(
-                "".join(f"{name} {row} {col}\n" for name, (row, col) in zip(names, positions)),
-                encoding="utf-8",
-            )
-
-    weights = np.zeros((6, 11))
-    weights[2, 0] = 1  # 固定选择 C3：A1 → A2 → B1 → B2
-    meta = MetaController(weights, selection_policy="argmax", rng=np.random.default_rng(0))
-    sr = SRController(rng=np.random.default_rng(0))
+    meta = MetaController(
+        library=args.library,
+        encoding=args.encoding,
+        selection_policy="argmax",
+        rng=np.random.default_rng(args.seed),
+    )
+    sr = SRController(rng=np.random.default_rng(args.seed + 1))
     agent = HRLAgent(meta, sr)
-    distance_scale = grid_diameter(grid)
 
-    for number in range(1, 11):
-        task_path = task_dir / f"task_{number:03}.txt"
-        env = DeliveryEnv(map_path, task_path, completion_bonus=100, step_cost=2, max_steps=500)
+    for task_id in range(1, 11):
+        env = DeliveryEnv(args.map_path, task_dir / f"task_{task_id:03d}.txt")
         obs, _ = env.reset()
-        features = build_grid_distance_features(env.grid, env.start_pos, env.targets, distance_scale)
-        agent.reset(env, features)
-        actions = []
-        positions = [tuple(obs["player_pos"])]
-
+        agent.reset(env)
+        actions, positions = [], [f"L{env.start_pos + 1}"]
+        options, events = [], []
+        total = 0.0
         while True:
             action = agent.get_action(obs)
-            obs, reward, terminated, truncated, info = env.step(action)
-            actions.append(action.name)
-            positions.append(tuple(obs["player_pos"]))
-            if terminated or truncated:
+            actions.append("INTERACT" if action == env.Action.INTERACT else f"L{action + 1}")
+            obs, reward, terminated, _, info = env.step(action)
+            total += reward
+            positions.append(f"L{env.player_pos + 1}")
+            if info["event"] is not None:
+                events.append(info["event"])
+            segment = agent.update(reward, obs, terminated, learn=False)
+            if segment is not None:
+                options.append(segment["option"])
+            if terminated:
                 break
-
-        print(f"{task_path.name}: {'成功' if terminated else '超时'}, {info['step_count']} 步, reward={reward}")
+        print(f"task_{task_id:03d} | 成功={terminated} | 步数={env.step_count} | 总奖励={total:.2f}")
+        print(f"option 序列: {options}")
+        print(f"事件序列: {events}")
         print(f"动作序列: {actions}")
         print(f"位置序列: {positions}")
-        if truncated:
-            raise RuntimeError(f"{task_path.name} 未在 {env.max_steps} 步内完成")
-
-    print("10 个任务全部完成")
 
 
 if __name__ == "__main__":
