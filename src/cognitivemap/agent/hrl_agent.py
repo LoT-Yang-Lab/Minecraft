@@ -9,9 +9,10 @@ from .options import eligible_goals
 class HRLAgent:
     """连接 option 选择、内部目标推进、单目标导航与交互。"""
 
-    def __init__(self, meta_controller, sr_controller):
+    def __init__(self, meta_controller, sr_controller, option_cost=1.0):
         self.meta = meta_controller
         self.sr = sr_controller
+        self.option_cost = option_cost
 
     def reset(self, env):
         self.targets = env.targets
@@ -33,6 +34,7 @@ class HRLAgent:
                 self.distances, room, self.targets, obs["progress"], self.meta.encoding
             )
             self.option = self.meta.select_option(self.features, obs["progress"])
+            self.reward = -self.option_cost
             self.start_pos = room
             self.start_progress = tuple(int(stage) for stage in obs["progress"])
             self.predicted = float(self.meta.weights[self.meta.options.index(self.option)] @ self.features)
@@ -42,8 +44,8 @@ class HRLAgent:
             if len(goals) == 1:
                 self.goal = goals[0]
             else:
-                values = self.sr.H[room, [self.targets[goal] for goal in goals]]
-                best = np.flatnonzero(np.isclose(values, values.max(), rtol=0, atol=1e-10))
+                distances = self.distances[room, [self.targets[goal] for goal in goals]]
+                best = np.flatnonzero(distances == distances.min())
                 self.goal = goals[int(self.sr.rng.choice(best))]
 
         target = self.targets[self.goal]
@@ -76,6 +78,7 @@ class HRLAgent:
             "end_pos": int(obs["player_pos"]),
             "end_progress": tuple(int(item) for item in obs["progress"]),
             "reward": self.reward,
+            "option_cost": self.option_cost,
             "steps": self.steps,
             "predicted": self.predicted,
             "td_error": error,

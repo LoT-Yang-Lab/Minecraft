@@ -2,16 +2,21 @@ import numpy as np
 
 
 class SRController:
-    """以共享的房间 SR 和固定 softmax 策略追踪单个目标。"""
+    """根据单目标奖励读出 SR 价值，并选择 Q 最大的邻居。"""
 
-    def __init__(self, gamma=0.9, temperature=0.01, action_cost=0.0, rng=None):
+    def __init__(self, gamma=0.9, action_cost=0.0, goal_reward=1.0, rng=None):
         self.gamma = gamma
-        self.temperature = temperature
         self.action_cost = action_cost
+        self.goal_reward = goal_reward
         self.rng = rng if rng is not None else np.random.default_rng()
+        self.key = None
 
     def reset(self, neighbors):
-        self.neighbors = tuple(np.asarray(items, dtype=np.int64) for items in neighbors)
+        graph = tuple(tuple(items) for items in neighbors)
+        key = (graph, self.gamma, self.action_cost, self.goal_reward)
+        if key == self.key:
+            return
+        self.neighbors = tuple(np.asarray(items, dtype=np.int64) for items in graph)
         count = len(self.neighbors)
         self.transition_matrix = np.zeros((count, count))
         for room, rooms in enumerate(self.neighbors):
@@ -19,13 +24,21 @@ class SRController:
 
         identity = np.eye(count)
         self.sr_matrix = np.linalg.solve(identity - self.gamma * self.transition_matrix, identity)
-        self.H = self.sr_matrix / np.diag(self.sr_matrix)[None, :]
+        self.action_probs = [[None] * count for _ in range(count)]
+        for goal in range(count):
+            reward = np.zeros(count)
+            reward[goal] = self.goal_reward
+            values = self.sr_matrix @ reward
+            for room, neighbors in enumerate(self.neighbors):
+                # V 包含当前状态奖励，Q 使用同一奖励时点。
+                q = reward[room] - self.action_cost + self.gamma * values[neighbors]
+                best = np.isclose(q, q.max(), rtol=0, atol=1e-10)
+                self.action_probs[room][goal] = best / best.sum()
+        self.key = key
 
     def get_action_probs(self, player_pos, target_pos):
-        scores = -self.action_cost + self.gamma * self.H[self.neighbors[player_pos], target_pos]
-        logits = (scores - scores.max()) / self.temperature
-        probs = np.exp(logits)
-        return probs / probs.sum()
+        """最大 Q 的动作均匀分配概率，供执行和 normative 基准共同使用。"""
+        return self.action_probs[player_pos][target_pos]
 
     def get_action(self, obs, target_pos):
         room = int(obs["player_pos"])

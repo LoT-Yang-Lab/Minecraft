@@ -24,8 +24,8 @@ def build_navigation_steps(sr):
     return steps
 
 
-def build_normative_values(env, sr, options, navigation_steps):
-    """按进度逆序计算合法 option 的期望收益，终止状态价值为零。"""
+def build_normative_values(env, sr, options, navigation_steps, option_cost=1.0):
+    """按进度逆序计算期望收益，每启动一个 option 扣一次成本。"""
     count = len(sr.neighbors)
     values = np.full((count, 27, len(options)), -np.inf, dtype=np.float64)
     best = np.zeros((count, 27), dtype=np.float64)
@@ -43,8 +43,8 @@ def build_normative_values(env, sr, options, navigation_steps):
                     continue
                 if option == "Batch":
                     goals = eligible_goals(option, progress)
-                    scores = np.asarray([sr.H[pos, env.targets[goal]] for goal in goals])
-                    ties = np.flatnonzero(np.isclose(scores, scores.max(), rtol=0, atol=1e-10))
+                    distances = np.asarray([env.distances[pos, env.targets[goal]] for goal in goals])
+                    ties = np.flatnonzero(distances == distances.min())
                     returns = []
                     for tie in ties:
                         goal = goals[tie]
@@ -57,7 +57,8 @@ def build_normative_values(env, sr, options, navigation_steps):
                             reward += env.completion_bonus
                         returns.append(reward + batch[target, next_index])
                     batch[pos, index] = np.mean(returns)
-                    values[pos, index, option_index] = batch[pos, index]
+                    # batch 表仅保存内部事件收益，内部换目标不再启动 option。
+                    values[pos, index, option_index] = batch[pos, index] - option_cost
                 else:
                     package = int(option[1]) - 1
                     next_progress = list(progress)
@@ -74,6 +75,6 @@ def build_normative_values(env, sr, options, navigation_steps):
                     reward = -env.step_cost * steps
                     if next_index == 26:
                         reward += env.completion_bonus
-                    values[pos, index, option_index] = reward + best[target, next_index]
+                    values[pos, index, option_index] = reward - option_cost + best[target, next_index]
             best[pos, index] = values[pos, index].max()
     return values

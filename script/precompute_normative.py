@@ -19,8 +19,9 @@ def main():
     parser.add_argument("--last-task", type=int, default=500)
     parser.add_argument("--completion-bonus", type=float, default=100)
     parser.add_argument("--step-cost", type=float, default=2)
+    parser.add_argument("--option-cost", type=float, default=1, help="每次选择 option 的固定成本")
     parser.add_argument("--gamma", type=float, default=0.9)
-    parser.add_argument("--temperature", type=float, default=0.01)
+    parser.add_argument("--goal-reward", type=float, default=1)
     parser.add_argument("--action-cost", type=float, default=0)
     parser.add_argument("--output", type=Path, help="输出 NPZ，默认保存到任务目录 normative_values.npz")
     args = parser.parse_args()
@@ -32,7 +33,7 @@ def main():
     results = {"event": [], "package": [], "batch": []}
     targets = []
     starts = []
-    sr = SRController(gamma=args.gamma, temperature=args.temperature, action_cost=args.action_cost)
+    sr = SRController(gamma=args.gamma, action_cost=args.action_cost, goal_reward=args.goal_reward)
 
     for task_id in task_ids:
         env = DeliveryEnv(
@@ -45,7 +46,9 @@ def main():
             sr.reset(env.neighbors)
             navigation_steps = build_navigation_steps(sr)
         for library, size in (("event", 6), ("package", 9), ("batch", 10)):
-            results[library].append(build_normative_values(env, sr, OPTIONS[:size], navigation_steps))
+            results[library].append(
+                build_normative_values(env, sr, OPTIONS[:size], navigation_steps, option_cost=args.option_cost)
+            )
         targets.append([env.targets[label] for label in labels])
         starts.append(env.start_pos)
 
@@ -64,8 +67,10 @@ def main():
         edges=np.asarray(edges),
         completion_bonus=args.completion_bonus,
         step_cost=args.step_cost,
+        option_cost=args.option_cost,
         gamma=args.gamma,
-        temperature=args.temperature,
+        goal_reward=args.goal_reward,
+        navigation_policy="argmax",
         action_cost=args.action_cost,
         meta_gamma=1.0,
     )
