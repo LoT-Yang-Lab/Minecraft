@@ -4,7 +4,7 @@ from .options import OPTIONS, legal_options
 
 
 class MetaController:
-    """用线性价值选择合法 option，并在执行边界进行 TD 更新。"""
+    """选择合法 option，逐段 TD 更新或用真实经验批量拟合价值。"""
 
     def __init__(
         self,
@@ -17,6 +17,8 @@ class MetaController:
         temperature=1.0,
         rng=None,
         beta=100.0,
+        update_rule="td",
+        ridge=1e-3,
     ):
         self.library = library
         self.encoding = encoding
@@ -30,6 +32,9 @@ class MetaController:
         self.rng = rng if rng is not None else np.random.default_rng()
         self.beta = beta
         self.counts = np.zeros(len(self.options), dtype=np.int64)
+        self.update_rule = update_rule
+        self.ridge = ridge
+        self.samples = [[] for _ in self.options]
 
     def select_option(self, features, progress):
         legal = legal_options(self.options, progress)
@@ -62,6 +67,43 @@ class MetaController:
         index = self.options.index(option)
         weights = self.weights[index]
         error = float(target - weights @ features)
-        weights += self.alpha * error * features
+        if self.update_rule == "td":
+            weights += self.alpha * error * features
+        else:
+            mask = np.zeros(len(self.options), dtype=bool)
+            next_state = np.zeros_like(features) if terminated else next_features.copy()
+            if not terminated:
+                mask[indices] = True
+            self.samples[index].append((features.copy(), reward, next_state, mask, terminated))
         self.counts[index] += 1
         return error
+
+    def fit(self, iterations=6):
+        """用累计真实 option 段拟合冻结 TD 目标；返回最后一轮回归残差。"""
+        data = []
+        for samples in self.samples:
+            if not samples:
+                data.append(None)
+                continue
+            features, rewards, next_features, masks, terminated = zip(*samples)
+            x = np.asarray(features)
+            data.append((x, np.asarray(rewards, dtype=np.float64), np.asarray(next_features), np.asarray(masks),
+                         ~np.asarray(terminated), x.T @ x + self.ridge * np.eye(x.shape[1])))
+
+        for _ in range(iterations):
+            previous = self.weights.copy()
+            fitted = previous.copy()
+            residual, count = 0.0, 0
+            for index, sample in enumerate(data):
+                if sample is None:
+                    continue
+                x, rewards, next_features, masks, continuing, gram = sample
+                targets = rewards.copy()
+                values = next_features[continuing] @ previous.T
+                values[~masks[continuing]] = -np.inf
+                targets[continuing] += values.max(axis=1)
+                fitted[index] = np.linalg.solve(gram, x.T @ targets)
+                residual += np.abs(targets - x @ fitted[index]).sum()
+                count += len(x)
+            self.weights[:] = fitted
+        return float(residual / count)

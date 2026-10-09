@@ -34,7 +34,7 @@ def test_room_features():
     assert moved[1] == 2 / 3  # 已完成 A1 的距离仍保留。
     assert moved[2] == 0
     np.testing.assert_allclose(moved[7:10], [0.5, 0, 0])
-    np.testing.assert_array_equal(moved[10:], ego[10:])
+    np.testing.assert_array_equal(moved[10:], ego[10:] * [0, 1, 1, 0, 0, 1, 1, 1, 1])
     assert np.all((ego >= 0) & (ego <= 1))
 
     # 不对称布局校验九个目标距离的固定顺序。
@@ -53,6 +53,99 @@ def test_option_initiation_and_execution():
     assert eligible_goals("Batch", (1, 1, 2)) == ("B1", "B2")
     assert eligible_goals("Batch", (2, 2, 2)) == ()
     assert legal_options(OPTIONS, (2, 2, 2)) == ()
+
+
+def test_target_distances_follow_remaining_stages_without_extra_features():
+    env = make_env(2)
+    initial = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0))
+    for progress in ((0, 0, 0), (1, 0, 2), (2, 2, 2)):
+        features = build_room_distance_features(env.distances, env.start_pos, env.targets, progress)
+        assert features.shape == (19,)
+        np.testing.assert_array_equal(features[:7], initial[:7])
+        np.testing.assert_array_equal(features[7:10], np.asarray(progress) / 2)
+        if progress == (0, 0, 0):
+            np.testing.assert_array_equal(features, initial)
+        elif progress == (1, 0, 2):
+            active = [0, 1, 0, 0, 0, 0, 1, 0, 0]
+            np.testing.assert_array_equal(features[10:], initial[10:] * active)
+        else:
+            np.testing.assert_array_equal(features[10:], np.zeros(9))
+    for library, count in (("event", 6), ("package", 9), ("batch", 10)):
+        assert MetaController(library=library).weights.shape == (count, 19)
+
+
+def test_fitted_update_records_actual_segments_and_freezes_targets():
+    meta = MetaController(library="batch", update_rule="fitted", ridge=1)
+    meta.weights[0, 0] = 1000  # A1 在结束状态非法，不得参与后续价值。
+    meta.weights[1, 0] = 10
+    start = np.zeros(19)
+    start[0] = 1
+    next_features = start.copy()
+    before = meta.weights.copy()
+    assert meta.update("P1", start, -6, next_features, (2, 0, 0), False) == 4
+    assert meta.update("B3", start, 98, None, (2, 2, 2), True) == 98
+    np.testing.assert_array_equal(meta.weights, before)
+    np.testing.assert_array_equal(meta.counts, [0, 0, 0, 0, 0, 1, 1, 0, 0, 0])
+    assert not meta.samples[6][0][3][0]
+    assert not meta.samples[5][0][3].any()
+    np.testing.assert_array_equal(meta.samples[5][0][2], np.zeros(19))
+    start[0] = 20  # 输入之后变化不能污染已经记录的起始特征。
+    next_features[0] = 20
+    assert meta.samples[6][0][0][0] == meta.samples[6][0][2][0] == 1
+    residual = meta.fit(iterations=1)
+    # ridge=1，单样本的一维解为 target/2；终止样本只使用自身奖励。
+    assert meta.weights[6, 0] == 2
+    assert meta.weights[5, 0] == 49
+    assert residual == 25.5
+    np.testing.assert_array_equal(meta.weights[[0, 1, 2, 3, 4, 7, 8, 9]], before[[0, 1, 2, 3, 4, 7, 8, 9]])
+    np.testing.assert_array_equal(meta.counts, [0, 0, 0, 0, 0, 1, 1, 0, 0, 0])
+
+
+@pytest.mark.parametrize("library", ["event", "package", "batch"])
+def test_fitted_agent_collects_only_training_and_keeps_samples_on_reset(library):
+    env = make_env()
+    meta = MetaController(library=library, update_rule="fitted",
+                          rng=np.random.default_rng(0))
+    agent = HRLAgent(meta, SRController(rng=np.random.default_rng(1)))
+    obs, _ = env.reset()
+    agent.reset(env)
+    total = 0
+    while True:
+        obs, reward, done, _, _ = env.step(agent.get_action(obs))
+        segment = agent.update(reward, obs, done)
+        if segment:
+            total += segment["reward"]
+        if done:
+            break
+    assert total == 100 - 2 * env.step_count - meta.counts.sum()
+    assert sum(map(len, meta.samples)) == meta.counts.sum()
+    assert not meta.weights.any()
+    assert np.isfinite(meta.fit())
+    learned, counts = meta.weights.copy(), meta.counts.copy()
+    sample_count = sum(map(len, meta.samples))
+    obs, _ = env.reset()
+    agent.reset(env)
+    while True:
+        obs, reward, done, _, _ = env.step(agent.get_action(obs))
+        agent.update(reward, obs, done, learn=False)
+        if done:
+            break
+    np.testing.assert_array_equal(meta.weights, learned)
+    np.testing.assert_array_equal(meta.counts, counts)
+    assert sum(map(len, meta.samples)) == sample_count
+
+
+def test_fitted_targets_use_the_same_previous_weights_for_all_rows():
+    meta = MetaController(library="package", update_rule="fitted", ridge=1)
+    features = np.zeros(19)
+    features[0] = 1
+    meta.weights[1, 0] = 20
+    meta.weights[4, 0] = 10
+    meta.update("A2", features, -3, features, (2, 1, 2), False)
+    meta.update("P1", features, -6, features, (2, 0, 2), False)
+    meta.fit(iterations=1)
+    assert meta.weights[1, 0] == 3.5  # -3 + 旧 B2 价值10，再除以2。
+    assert meta.weights[6, 0] == 7  # -6 + 旧 A2 价值20，不能使用已经拟合的3.5。
 
 
 @pytest.mark.parametrize("library,count", [("event", 6), ("package", 9), ("batch", 10)])

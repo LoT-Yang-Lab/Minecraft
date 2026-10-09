@@ -2,7 +2,7 @@ import numpy as np
 
 
 def build_room_distance_features(distances, player_pos, targets, progress, encoding="egocentric"):
-    """构造空间与进度特征；Egocentric 追加九个目标间距离，尺度为 3。"""
+    """构造房间特征；Egocentric 的九个目标间距离随剩余任务更新。"""
     layout = []
     if encoding == "allocentric":
         pickups = [targets[f"A{i}"] for i in range(1, 4)]
@@ -15,5 +15,11 @@ def build_room_distance_features(distances, player_pos, targets, progress, encod
         pairs = [(f"A{i}", f"B{i}") for i in range(1, 4)]
         pairs += [(f"{kind}{i}", f"{kind}{j}") for kind in "AB" for i, j in ((1, 2), (1, 3), (2, 3))]
         layout = [distances[targets[a], targets[b]] / 3 for a, b in pairs]
+        stages = np.asarray(progress)
+        pickup = stages == 0
+        delivery = stages < 2
+        active = list(pickup)
+        active += [flags[i] and flags[j] for flags in (pickup, delivery) for i, j in ((0, 1), (0, 2), (1, 2))]
+        layout = np.asarray(layout) * active
 
     return np.asarray([1, *spatial, *(np.asarray(progress) / 2), *layout], dtype=np.float64)
