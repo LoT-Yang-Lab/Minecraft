@@ -26,21 +26,17 @@ def test_room_features():
     allo = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0), "allocentric")
     ego = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0))
     np.testing.assert_allclose(allo, [1, 2, 1, 0, 0, 0])
-    np.testing.assert_allclose(ego, [1, 1 / 3, 2 / 3, 1, 1 / 3, 1, 2 / 3, 0, 0, 0,
-                                   1 / 3, 1 / 3, 1 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3])
+    np.testing.assert_allclose(ego, [1, 0, 0, 0, 0.5, 0.5, 1])
     assert allo.dtype == ego.dtype == np.float64
-
-    moved = build_room_distance_features(env.distances, env.targets["A2"], env.targets, (1, 0, 0))
-    assert moved[1] == 2 / 3  # 已完成 A1 的距离仍保留。
-    assert moved[2] == 0
-    np.testing.assert_allclose(moved[7:10], [0.5, 0, 0])
-    np.testing.assert_array_equal(moved[10:], ego[10:] * [0, 1, 1, 0, 0, 1, 1, 1, 1])
     assert np.all((ego >= 0) & (ego <= 1))
 
-    # 不对称布局校验九个目标距离的固定顺序。
+    allo = build_room_distance_features(env.distances, env.start_pos, env.targets, (1, 0, 2), "allocentric")
+    np.testing.assert_allclose(allo, [1, 2, 1, 0.5, 0, 1])
+
+    # 不对称布局：A 间距离为 3、2、1，B 间为 2、1、3，配对为 1、2、2。
     env = make_env(2)
     features = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0))
-    np.testing.assert_allclose(features[10:], np.asarray([1, 2, 2, 3, 2, 1, 2, 1, 3]) / 3)
+    np.testing.assert_allclose(features, [1, 0, 0, 0, 0.5, 0.5, 2 / 3])
 
 
 def test_option_initiation_and_execution():
@@ -55,30 +51,47 @@ def test_option_initiation_and_execution():
     assert legal_options(OPTIONS, (2, 2, 2)) == ()
 
 
-def test_target_distances_follow_remaining_stages_without_extra_features():
+@pytest.mark.parametrize("progress,c", [
+    ((0, 0, 0), (0.5, 0.5, 2 / 3)),
+    ((1, 0, 0), (1, 0.5, 0.5)),
+    ((2, 0, 0), (1, 0, 0.5)),
+    ((1, 0, 2), (0, 0.5, 0.5)),
+    ((0, 1, 2), (0, 0.5, 1)),
+    ((1, 1, 2), (0, 0.5, 0)),
+    ((1, 2, 2), (0, 0, 0)),
+    ((2, 2, 2), (0, 0, 0)),
+])
+def test_clustering_and_pairing_follow_remaining_stages(progress, c):
     env = make_env(2)
+    features = build_room_distance_features(env.distances, env.start_pos, env.targets, progress)
+    np.testing.assert_allclose(features, [1, *(np.asarray(progress) / 2), *c])
+
+
+@pytest.mark.parametrize("progress", [(0, 0, 0), (1, 0, 2), (1, 1, 1), (2, 2, 2)])
+def test_task_features_do_not_depend_on_player_position(progress):
+    env = make_env(2)
+    features = build_room_distance_features(env.distances, env.start_pos, env.targets, progress)
+    for room in range(len(env.distances)):
+        moved = build_room_distance_features(env.distances, room, env.targets, progress)
+        np.testing.assert_array_equal(moved, features)
+
+
+def test_pairing_changes_without_changing_pickup_or_delivery_clusters():
+    env = make_env()
     initial = build_room_distance_features(env.distances, env.start_pos, env.targets, (0, 0, 0))
-    for progress in ((0, 0, 0), (1, 0, 2), (2, 2, 2)):
-        features = build_room_distance_features(env.distances, env.start_pos, env.targets, progress)
-        assert features.shape == (19,)
-        np.testing.assert_array_equal(features[:7], initial[:7])
-        np.testing.assert_array_equal(features[7:10], np.asarray(progress) / 2)
-        if progress == (0, 0, 0):
-            np.testing.assert_array_equal(features, initial)
-        elif progress == (1, 0, 2):
-            active = [0, 1, 0, 0, 0, 0, 1, 0, 0]
-            np.testing.assert_array_equal(features[10:], initial[10:] * active)
-        else:
-            np.testing.assert_array_equal(features[10:], np.zeros(9))
-    for library, count in (("event", 6), ("package", 9), ("batch", 10)):
-        assert MetaController(library=library).weights.shape == (count, 19)
+    targets = env.targets.copy()
+    targets["B1"], targets["B2"] = targets["B2"], targets["B1"]
+    features = build_room_distance_features(env.distances, env.start_pos, targets, (0, 0, 0))
+    np.testing.assert_array_equal(features[:6], initial[:6])
+    assert initial[6] == 1
+    assert features[6] == pytest.approx(2 / 3)  # 配对距离从 1、1、1 变为 3、1、1。
 
 
 def test_fitted_update_records_actual_segments_and_freezes_targets():
     meta = MetaController(library="batch", update_rule="fitted", ridge=1)
     meta.weights[0, 0] = 1000  # A1 在结束状态非法，不得参与后续价值。
     meta.weights[1, 0] = 10
-    start = np.zeros(19)
+    start = np.zeros(7)
     start[0] = 1
     next_features = start.copy()
     before = meta.weights.copy()
@@ -88,7 +101,7 @@ def test_fitted_update_records_actual_segments_and_freezes_targets():
     np.testing.assert_array_equal(meta.counts, [0, 0, 0, 0, 0, 1, 1, 0, 0, 0])
     assert not meta.samples[6][0][3][0]
     assert not meta.samples[5][0][3].any()
-    np.testing.assert_array_equal(meta.samples[5][0][2], np.zeros(19))
+    np.testing.assert_array_equal(meta.samples[5][0][2], np.zeros(7))
     start[0] = 20  # 输入之后变化不能污染已经记录的起始特征。
     next_features[0] = 20
     assert meta.samples[6][0][0][0] == meta.samples[6][0][2][0] == 1
@@ -137,7 +150,7 @@ def test_fitted_agent_collects_only_training_and_keeps_samples_on_reset(library)
 
 def test_fitted_targets_use_the_same_previous_weights_for_all_rows():
     meta = MetaController(library="package", update_rule="fitted", ridge=1)
-    features = np.zeros(19)
+    features = np.zeros(7)
     features[0] = 1
     meta.weights[1, 0] = 20
     meta.weights[4, 0] = 10
@@ -149,7 +162,7 @@ def test_fitted_targets_use_the_same_previous_weights_for_all_rows():
 
 
 @pytest.mark.parametrize("library,count", [("event", 6), ("package", 9), ("batch", 10)])
-@pytest.mark.parametrize("encoding,size", [("allocentric", 6), ("egocentric", 19)])
+@pytest.mark.parametrize("encoding,size", [("allocentric", 6), ("egocentric", 7)])
 def test_meta_weight_shapes(library, count, encoding, size):
     meta = MetaController(library=library, encoding=encoding)
     assert meta.weights.shape == (count, size)
@@ -161,12 +174,12 @@ def test_meta_selects_only_legal_options(policy):
     meta = MetaController(library="package", selection_policy=policy, epsilon=0, temperature=0.01)
     meta.weights[5, 0] = 1e6  # B3 尚不合法，即使分数最高也不能选择。
     meta.weights[6, 0] = 10
-    features = np.ones(19)
+    features = np.ones(7)
     assert meta.select_option(features, (0, 0, 0)) == "P1"
 
 
 def test_meta_exploration_and_uniform_ties():
-    features = np.ones(19)
+    features = np.ones(7)
     for policy, epsilon in (("argmax", 0), ("epsilon_greedy", 1)):
         meta = MetaController(library="package", selection_policy=policy, epsilon=epsilon, rng=np.random.default_rng(0))
         # 数值误差范围内的差异按并列处理。
@@ -180,7 +193,7 @@ def test_meta_exploration_and_uniform_ties():
 
 def test_ucb_balances_counts_and_trades_off_value():
     meta = MetaController(library="package", selection_policy="ucb", epsilon=0, beta=10, rng=np.random.default_rng(0))
-    features = np.ones(19)
+    features = np.ones(7)
     for _ in range(600):
         option = meta.select_option(features, (0, 0, 0))
         meta.update(option, features, 0, None, (2, 2, 2), True)
@@ -201,7 +214,7 @@ def test_ucb_bootstrap_excludes_bonus_and_counts_only_executed_option():
     meta = MetaController(library="package", selection_policy="ucb", beta=100, alpha=0.1)
     meta.counts[6] = 100
     meta.weights[1, 0] = 10
-    features = np.ones(19)
+    features = np.ones(7)
     error = meta.update("P1", features, -6, features, (2, 0, 0), False)
     assert error == 4
     np.testing.assert_allclose(meta.weights[6], 0.4 * features)
@@ -209,7 +222,7 @@ def test_ucb_bootstrap_excludes_bonus_and_counts_only_executed_option():
 
 
 def test_ucb_preserves_random_exploration_and_zero_beta_matches_epsilon_greedy():
-    features = np.ones(19)
+    features = np.ones(7)
     meta = MetaController(library="package", selection_policy="ucb", epsilon=1, rng=np.random.default_rng(0))
     meta.weights[6, 0] = 1e6
     selected = [meta.select_option(features, (0, 0, 0)) for _ in range(600)]
@@ -505,7 +518,7 @@ def test_agent_learns_only_at_boundary_and_resets_execution_state():
     np.testing.assert_array_equal(meta.weights, learned)
     np.testing.assert_array_equal(meta.counts, counts)
     agent.get_action(next_obs)
-    np.testing.assert_allclose(agent.features[7:10], [0, 0, 0])
+    np.testing.assert_allclose(agent.features[1:4], [0, 0, 0])
 
 
 def test_option_cost_is_charged_once_when_selected():

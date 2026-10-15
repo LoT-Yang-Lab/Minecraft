@@ -23,7 +23,7 @@ class MetaController:
         self.library = library
         self.encoding = encoding
         self.options = OPTIONS[:{"event": 6, "package": 9, "batch": 10}[library]]
-        size = {"allocentric": 6, "egocentric": 19}[encoding]
+        size = {"allocentric": 6, "egocentric": 7}[encoding]
         self.weights = np.zeros((len(self.options), size)) if weights is None else np.asarray(weights, dtype=np.float64)
         self.selection_policy = selection_policy
         self.alpha = alpha
