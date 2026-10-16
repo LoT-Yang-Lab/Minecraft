@@ -1,14 +1,13 @@
-from .features import build_room_distance_features
+from .features import build_schema_features
 from .hrl_agent import HRLAgent
 from .meta_controller import MetaController
 from .normative import build_navigation_steps, build_normative_values
-from .options import OPTIONS, eligible_goals, legal_options
+from .schemas import SCHEMAS, eligible_goals
 from .sr_controller import SRController
 
 __all__ = [
-    "OPTIONS",
-    "build_room_distance_features",
-    "legal_options",
+    "SCHEMAS",
+    "build_schema_features",
     "eligible_goals",
     "HRLAgent",
     "MetaController",

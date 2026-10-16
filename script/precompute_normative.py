@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from cognitivemap.agent.normative import build_navigation_steps, build_normative_values
-from cognitivemap.agent.options import OPTIONS
+from cognitivemap.agent.schemas import SCHEMAS
 from cognitivemap.agent.sr_controller import SRController
 from cognitivemap.task import DeliveryEnv
 
@@ -19,7 +19,7 @@ def main():
     parser.add_argument("--last-task", type=int, default=500)
     parser.add_argument("--completion-bonus", type=float, default=100)
     parser.add_argument("--step-cost", type=float, default=2)
-    parser.add_argument("--option-cost", type=float, default=1, help="每次选择 option 的固定成本")
+    parser.add_argument("--schema-cost", type=float, default=0, help="每局入口选择 schema 的固定成本")
     parser.add_argument("--gamma", type=float, default=0.9)
     parser.add_argument("--goal-reward", type=float, default=1)
     parser.add_argument("--action-cost", type=float, default=0)
@@ -29,8 +29,8 @@ def main():
     task_dir = args.task_dir or args.map_path.parent / "tasks"
     output = args.output or task_dir / "normative_values.npz"
     task_ids = np.arange(args.first_task, args.last_task + 1)
-    labels = OPTIONS[:6]
-    results = {"event": [], "package": [], "batch": []}
+    labels = ("A1", "A2", "A3", "B1", "B2", "B3")
+    values = []
     targets = []
     starts = []
     sr = SRController(gamma=args.gamma, action_cost=args.action_cost, goal_reward=args.goal_reward)
@@ -45,10 +45,7 @@ def main():
         if not targets:
             sr.reset(env.neighbors)
             navigation_steps = build_navigation_steps(sr)
-        for library, size in (("event", 6), ("package", 9), ("batch", 10)):
-            results[library].append(
-                build_normative_values(env, sr, OPTIONS[:size], navigation_steps, option_cost=args.option_cost)
-            )
+        values.append(build_normative_values(env, sr, navigation_steps, schema_cost=args.schema_cost))
         targets.append([env.targets[label] for label in labels])
         starts.append(env.start_pos)
 
@@ -57,9 +54,8 @@ def main():
     np.savez_compressed(
         output,
         task_ids=task_ids,
-        Q_event=np.asarray(results["event"]),
-        Q_package=np.asarray(results["package"]),
-        Q_batch=np.asarray(results["batch"]),
+        Q_schema=np.asarray(values),
+        schema_names=np.asarray(SCHEMAS),
         navigation_steps=navigation_steps,
         target_labels=np.asarray(labels),
         targets=np.asarray(targets),
@@ -67,12 +63,11 @@ def main():
         edges=np.asarray(edges),
         completion_bonus=args.completion_bonus,
         step_cost=args.step_cost,
-        option_cost=args.option_cost,
+        schema_cost=args.schema_cost,
         gamma=args.gamma,
         goal_reward=args.goal_reward,
         navigation_policy="argmax",
         action_cost=args.action_cost,
-        meta_gamma=1.0,
     )
     print(f"已保存 {len(task_ids)} 个任务的 normative 价值到 {output}")
 
