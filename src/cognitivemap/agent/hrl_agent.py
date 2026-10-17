@@ -7,7 +7,7 @@ from .schemas import SCHEMAS, eligible_goals
 
 
 class HRLAgent:
-    """入口选择 schema，内部按最近目标执行，固定 SR 负责导航。"""
+    """入口选择 schema，按规则与 SR 价值选目标，固定 SR 负责导航。"""
 
     def __init__(self, meta_controller, sr_controller, schema_cost=0.0):
         self.meta = meta_controller
@@ -40,8 +40,8 @@ class HRLAgent:
 
         if self.goal is None:
             goals = eligible_goals(self.schema, obs["progress"], self.package)
-            distances = self.distances[room, [self.targets[goal] for goal in goals]]
-            best = np.flatnonzero(distances == distances.min())
+            values = self.sr.get_goal_values(room, [self.targets[goal] for goal in goals])
+            best = np.flatnonzero(np.isclose(values, values.max(), rtol=0, atol=1e-10))
             self.goal = goals[int(self.sr.rng.choice(best))]
             if self.schema == "Package-all":
                 self.package = int(self.goal[1]) - 1

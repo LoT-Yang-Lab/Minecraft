@@ -36,6 +36,10 @@ class SRController:
                 self.action_probs[room][goal] = best / best.sum()
         self.key = key
 
+    def get_goal_values(self, player_pos, target_positions):
+        """分别读出各单目标奖励的当前状态价值，不合并候选奖励。"""
+        return self.goal_reward * self.sr_matrix[player_pos, target_positions]
+
     def get_action_probs(self, player_pos, target_pos):
         """最大 Q 的动作均匀分配概率，供执行和 normative 基准共同使用。"""
         return self.action_probs[player_pos][target_pos]

@@ -1,4 +1,4 @@
-"""预先计算房间任务在固定 SR 下的精确 normative 价值。"""
+"""预先计算三种模式在固定 SR 目标选择和导航下的精确期望价值。"""
 
 import argparse
 from pathlib import Path
@@ -66,6 +66,7 @@ def main():
         schema_cost=args.schema_cost,
         gamma=args.gamma,
         goal_reward=args.goal_reward,
+        goal_selection="sr_value",
         navigation_policy="argmax",
         action_cost=args.action_cost,
     )

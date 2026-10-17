@@ -17,7 +17,7 @@ def make_env(task=1):
 
 
 def make_agent(schema, cost=0):
-    weights = np.zeros((2, 4))
+    weights = np.zeros((len(SCHEMAS), 4))
     weights[SCHEMAS.index(schema), 0] = 1
     meta = MetaController(weights=weights, selection_policy="argmax", rng=np.random.default_rng(0))
     return HRLAgent(meta, SRController(rng=np.random.default_rng(1)), schema_cost=cost)
@@ -40,13 +40,15 @@ def test_schema_features_follow_remaining_targets(progress, values):
 
 
 def test_schemas_define_choices_and_package_commitment():
-    assert SCHEMAS == ("Package-all", "Batch")
+    assert SCHEMAS == ("Package-all", "Batch", "Free")
     assert eligible_goals("Package-all", (0, 0, 0)) == ("A1", "A2", "A3")
     assert eligible_goals("Package-all", (1, 0, 0), package=0) == ("B1",)
     assert eligible_goals("Package-all", (2, 0, 1)) == ("A2", "B3")
     assert eligible_goals("Batch", (1, 0, 0)) == ("A2", "A3")
     assert eligible_goals("Batch", (1, 1, 2)) == ("B1", "B2")
     assert eligible_goals("Batch", (2, 2, 2)) == ()
+    assert eligible_goals("Free", (1, 0, 2)) == ("B1", "A2")
+    assert eligible_goals("Free", (2, 2, 2)) == ()
 
 
 def test_episode_regression_uses_only_observed_returns_and_defers_fit():
@@ -58,7 +60,7 @@ def test_episode_regression_uses_only_observed_returns_and_defers_fit():
     meta.update("Package-all", x, 10)
     meta.update("Batch", x, 80)
     np.testing.assert_array_equal(meta.weights, before)
-    np.testing.assert_array_equal(meta.counts, [2, 1])
+    np.testing.assert_array_equal(meta.counts, [2, 1, 0])
     x[0] = 50
     assert meta.samples[0][0][0][0] == 1
     error = meta.fit()
@@ -83,12 +85,13 @@ def test_schema_policies_choose_higher_value(policy):
     assert meta.select_schema(np.ones(4)) == "Batch"
 
 
-def test_ties_and_exploration_sample_both_schemas():
+def test_ties_and_exploration_sample_all_three_schemas():
     x = np.ones(4)
     meta = MetaController(selection_policy="argmax", rng=np.random.default_rng(0))
     meta.weights[0, 0] = 1e-12
     chosen = [meta.select_schema(x) for _ in range(400)]
-    assert 160 < chosen.count("Batch") < 240
+    assert set(chosen) == set(SCHEMAS)
+    assert all(100 < chosen.count(schema) < 170 for schema in SCHEMAS)
     meta.selection_policy = "epsilon_greedy"
     meta.epsilon = 1
     meta.weights[0, 0] = 1000
@@ -96,7 +99,7 @@ def test_ties_and_exploration_sample_both_schemas():
     meta.selection_policy = "ucb"
     meta.epsilon = 0
     meta.weights[:] = 0
-    meta.counts[:] = [100, 1]
+    meta.counts[:] = [100, 1, 100]
     assert meta.select_schema(x) == "Batch"
     meta.beta = 0
     meta.weights[0, 0] = 1
@@ -141,7 +144,7 @@ def test_agent_selects_once_and_records_only_at_trial_end(schema, cost, learn, m
     if schema == "Package-all":
         for a, b in zip(events[::2], events[1::2]):
             assert a[0] == "A" and b == "B" + a[1]
-    else:
+    elif schema == "Batch":
         assert all(event[0] == "A" for event in events[:3])
         assert all(event[0] == "B" for event in events[3:])
     counts = agent.meta.counts.copy()
@@ -152,7 +155,7 @@ def test_agent_selects_once_and_records_only_at_trial_end(schema, cost, learn, m
     np.testing.assert_array_equal(agent.meta.counts, counts)
 
 
-def test_package_all_chooses_nearest_pickup_instead_of_total_pair_cost():
+def test_package_all_selects_by_sr_pickup_value_instead_of_total_pair_cost():
     env = make_env()
     env.targets = dict(zip(("A1", "B1", "A2", "B2", "A3", "B3"), (0, 5, 3, 4, 8, 6)))
     obs, _ = env.reset()
@@ -162,7 +165,8 @@ def test_package_all_chooses_nearest_pickup_instead_of_total_pair_cost():
     assert env.distances[env.start_pos, 0] < env.distances[env.start_pos, 3]
     assert (env.distances[env.start_pos, 0] + env.distances[0, 5]
             > env.distances[env.start_pos, 3] + env.distances[3, 4])
-    assert agent.goal == "A1" and agent.package == 0
+    scores = agent.sr.get_goal_values(env.start_pos, [env.targets[f"A{i}"] for i in range(1, 4)])
+    assert agent.goal == f"A{scores.argmax() + 1}" and agent.package == scores.argmax()
 
 
 def test_package_pickup_does_not_reselect_closer_other_package():
@@ -282,3 +286,68 @@ def test_sr_reuses_map_and_rebuilds_after_map_or_parameter_changes():
     sr.action_cost = 1
     sr.reset(((1, 2), (0, 2), (0, 1)))
     assert sr.action_probs is not probs
+
+
+@pytest.mark.parametrize("schema", SCHEMAS)
+def test_goal_selection_uses_raw_sr_instead_of_nearest_distance(schema):
+    env = make_env()
+    env.targets = dict(zip(("A1", "B1", "A2", "B2", "A3", "B3"), (8, 1, 4, 3, 5, 6)))
+    env.reset()
+    env.player_pos = 0
+    obs = env._get_obs()
+    agent = make_agent(schema)
+    agent.reset(env)
+    agent.get_action(obs)
+    assert env.distances[0, env.targets["A1"]] < env.distances[0, env.targets["A2"]]
+    assert agent.goal == "A2"
+
+
+def test_goal_values_equal_separate_one_hot_reward_readouts():
+    env = make_env()
+    sr = SRController(goal_reward=2)
+    sr.reset(env.neighbors)
+    targets = [0, 4, 8]
+    for room in range(9):
+        expected = []
+        for target in targets:
+            reward = np.zeros(9)
+            reward[target] = 2
+            expected.append((sr.sr_matrix @ reward)[room])
+        np.testing.assert_allclose(sr.get_goal_values(room, targets), expected)
+
+
+def test_goal_value_ties_use_tolerance_and_uniform_sampling(monkeypatch):
+    env = make_env()
+    agent = make_agent("Free")
+    monkeypatch.setattr(agent.sr, "get_goal_values", lambda room, targets: np.array([1., 1. + 5e-11, 0.]))
+    chosen = []
+    for _ in range(400):
+        obs, _ = env.reset()
+        agent.reset(env)
+        agent.get_action(obs)
+        chosen.append(agent.goal)
+    assert set(chosen) == {"A1", "A2"}
+    assert 160 < chosen.count("A1") < 240
+
+
+def test_free_reconsiders_both_pickups_and_deliveries_after_interaction(monkeypatch):
+    env = make_env()
+    env.reset()
+    env.player_pos = env.targets["A1"]
+    agent = make_agent("Free")
+    agent.reset(env)
+    assert agent.get_action(env._get_obs()) == DeliveryEnv.Action.INTERACT
+    obs, reward, done, _, _ = env.step(DeliveryEnv.Action.INTERACT)
+    agent.update(reward, obs, done, learn=False)
+    seen = []
+    def values(room, targets):
+        seen.append(targets)
+        return np.array([0., 2., 1.])
+    monkeypatch.setattr(agent.sr, "get_goal_values", values)
+    agent.get_action(obs)
+    assert seen == [[env.targets[label] for label in ("B1", "A2", "A3")]]
+    assert agent.goal == "A2" and agent.package is None
+    # 移动后保持目标，即使另一个合法事件此时价值更高。
+    obs = {"player_pos": env.targets["B1"], "progress": obs["progress"]}
+    agent.get_action(obs)
+    assert len(seen) == 1 and agent.goal == "A2"

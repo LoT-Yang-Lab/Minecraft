@@ -25,7 +25,7 @@ def build_navigation_steps(sr):
 
 
 def build_normative_values(env, sr, navigation_steps, schema_cost=0.0):
-    """计算入口 schema 的完整剩余收益，内部按最近目标执行。"""
+    """计算入口 schema 的完整剩余收益，内部选择 SR 价值最大的合法目标。"""
     count = len(sr.neighbors)
     values = np.zeros((count, 27, len(SCHEMAS)), dtype=np.float64)
     states = sorted(product(range(3), repeat=3), key=sum, reverse=True)
@@ -37,8 +37,8 @@ def build_normative_values(env, sr, navigation_steps, schema_cost=0.0):
         for pos in range(count):
             for schema_index, schema in enumerate(SCHEMAS):
                 goals = eligible_goals(schema, progress)
-                distances = np.asarray([env.distances[pos, env.targets[goal]] for goal in goals])
-                ties = np.flatnonzero(distances == distances.min())
+                scores = sr.get_goal_values(pos, [env.targets[goal] for goal in goals])
+                ties = np.flatnonzero(np.isclose(scores, scores.max(), rtol=0, atol=1e-10))
                 returns = []
                 for tie in ties:
                     goal = goals[tie]

@@ -9,7 +9,7 @@ from cognitivemap.task import DeliveryEnv
 
 
 def main():
-    parser = argparse.ArgumentParser(description="用零权重入口 schema Agent 执行十个任务")
+    parser = argparse.ArgumentParser(description="用三模式入口选择和 SR 目标选择执行十个任务")
     parser.add_argument("map_path", nargs="?", type=Path, default=Path("data/maps/rooms_001/map.txt"))
     parser.add_argument("--task-dir", type=Path)
     parser.add_argument("--schema", choices=SCHEMAS, help="固定入口 schema，默认零权重随机打破并列")

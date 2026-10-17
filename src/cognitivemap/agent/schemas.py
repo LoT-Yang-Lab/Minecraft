@@ -1,10 +1,10 @@
-SCHEMAS = ("Package-all", "Batch")
+SCHEMAS = ("Package-all", "Batch", "Free")
 
 
 def eligible_goals(schema, progress, package=None):
-    """返回 schema 当前允许的目标；已选包裹必须连续完成取送。"""
-    if schema == "Package-all":
-        items = range(3) if package is None else (package,)
+    """返回模式允许的目标；Package-all 对已选包裹保持取送承诺。"""
+    if schema in ("Package-all", "Free"):
+        items = (package,) if schema == "Package-all" and package is not None else range(3)
         return tuple(f"{'A' if progress[i] == 0 else 'B'}{i + 1}" for i in items if progress[i] < 2)
     pickups = tuple(f"A{i + 1}" for i, stage in enumerate(progress) if stage == 0)
     return pickups or tuple(f"B{i + 1}" for i, stage in enumerate(progress) if stage == 1)

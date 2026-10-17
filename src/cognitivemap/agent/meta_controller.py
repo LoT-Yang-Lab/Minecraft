@@ -8,15 +8,15 @@ class MetaController:
 
     def __init__(self, weights=None, selection_policy="ucb", epsilon=0.1, beta=100.0,
                  temperature=1.0, ridge=1e-3, rng=None):
-        self.weights = np.zeros((2, 4)) if weights is None else np.asarray(weights, dtype=np.float64)
+        self.weights = np.zeros((len(SCHEMAS), 4)) if weights is None else np.asarray(weights, dtype=np.float64)
         self.selection_policy = selection_policy
         self.epsilon = epsilon
         self.beta = beta
         self.temperature = temperature
         self.ridge = ridge
         self.rng = rng if rng is not None else np.random.default_rng()
-        self.counts = np.zeros(2, dtype=np.int64)
-        self.samples = [[], []]
+        self.counts = np.zeros(len(SCHEMAS), dtype=np.int64)
+        self.samples = [[] for _ in SCHEMAS]
 
     def select_schema(self, features):
         values = self.weights @ features
@@ -25,9 +25,9 @@ class MetaController:
         if self.selection_policy == "softmax":
             logits = (values - values.max()) / self.temperature
             probs = np.exp(logits)
-            selected = self.rng.choice(2, p=probs / probs.sum())
+            selected = self.rng.choice(len(SCHEMAS), p=probs / probs.sum())
         elif self.selection_policy in ("epsilon_greedy", "ucb") and self.rng.random() < self.epsilon:
-            selected = self.rng.choice(2)
+            selected = self.rng.choice(len(SCHEMAS))
         elif self.selection_policy in ("argmax", "epsilon_greedy", "ucb"):
             best = np.flatnonzero(np.isclose(values, values.max(), rtol=0, atol=1e-10))
             selected = self.rng.choice(best)

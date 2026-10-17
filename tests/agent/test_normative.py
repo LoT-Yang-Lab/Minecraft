@@ -1,5 +1,7 @@
-"""校验固定 SR、入口 schema 和内部最近贪心的精确价值。"""
+"""校验入口三模式、SR 目标选择及固定执行规则的精确价值。"""
 
+from functools import lru_cache
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,7 +40,10 @@ def make_line(layout):
         completion_bonus=100,
         step_cost=2,
     )
-    sr = SimpleNamespace(neighbors=tuple(() for _ in range(9)))
+    sr = SimpleNamespace(
+        neighbors=tuple(() for _ in range(9)),
+        get_goal_values=lambda pos, targets: -distances[pos, targets].astype(float),
+    )
     return env, sr, distances
 
 
@@ -70,7 +75,7 @@ def test_final_event_counts_interaction_and_terminal_values_are_zero():
     for schema in range(len(SCHEMAS)):
         np.testing.assert_allclose(values[:, index, schema], expected)
     assert values[target, index, 0] == env.completion_bonus - env.step_cost
-    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 2)))
+    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 3)))
 
 
 def test_schema_returns_use_navigation_expectations_instead_of_shortest_steps():
@@ -79,12 +84,13 @@ def test_schema_returns_use_navigation_expectations_instead_of_shortest_steps():
     walk = SimpleNamespace(
         neighbors=neighbors,
         get_action_probs=lambda pos, goal: np.ones(len(neighbors[pos])) / len(neighbors[pos]),
+        get_goal_values=lambda pos, targets: -env.distances[pos, targets].astype(float),
     )
     steps = build_navigation_steps(walk)
     assert steps[0, 8] == pytest.approx(64)
     assert env.distances[0, 8] == 8
     values = build_normative_values(env, walk, steps)
-    np.testing.assert_allclose(values[0, 17], [100 - 2 * 65, 100 - 2 * 65])
+    np.testing.assert_allclose(values[0, 17], np.full(3, 100 - 2 * 65))
 
 
 def test_package_all_finishes_selected_package_before_another_pickup():
@@ -97,17 +103,20 @@ def test_package_all_finishes_selected_package_before_another_pickup():
     assert values[0, 2, 1] == 100 - 2 * (1 + 1 + 1 + 5 + 4)
 
 
-def test_package_all_chooses_nearest_next_event_with_partly_picked_packages():
+def test_package_all_chooses_highest_value_next_event_with_partly_picked_packages():
     env, sr, steps = make_line((0, 8, 1, 2, 5, 6))
     values = build_normative_values(env, sr, steps)
     # (1, 0, 2)：A2 比 B1 更近，先完整取送包裹 2，再交付包裹 1。
     assert values[0, 11, 0] == 100 - 2 * (1 + 1 + 6 + 3)
 
 
-def test_nearest_ties_average_complete_branch_returns():
+def test_sr_value_ties_average_complete_branch_returns():
     env, sr, steps = make_line((3, 0, 5, 6, 1, 8))
+    sr.get_goal_values = lambda pos, targets: (
+        -env.distances[pos, targets].astype(float) + (np.asarray(targets) == 3) * 5e-11
+    )
     values = build_normative_values(env, sr, steps)
-    # (0, 0, 2)，从 4 出发，到 A1、A2 均为 1 步。
+    # (0, 0, 2)，到 A1、A2 的价值只差 5e-11，仍按 1e-10 容差均匀选择。
     # Package-all 两条分支移动 10、8 步，均有 4 次交互。
     package_returns = [100 - 2 * 14, 100 - 2 * 12]
     assert values[4, 2, 0] == pytest.approx(np.mean(package_returns))
@@ -117,16 +126,15 @@ def test_nearest_ties_average_complete_branch_returns():
     assert values[4, 2, 1] == pytest.approx(np.mean(batch_returns))
 
 
-def test_schemas_choose_nearest_room_even_when_h_prefers_farther_room():
+def test_schemas_use_raw_sr_values_even_when_the_selected_room_is_farther():
     env, sr, steps = make_reference((0, 8, 3, 4, 6, 1))
     assert env.distances[0, 8] == 2
     assert env.distances[0, 4] == 3
-    h = sr.sr_matrix / np.diag(sr.sr_matrix)[None, :]
-    assert h[0, 8] < h[0, 4]
+    assert sr.get_goal_values(0, [8, 4])[0] < sr.get_goal_values(0, [8, 4])[1]
     values = build_normative_values(env, sr, steps)
-    expected = env.completion_bonus - env.step_cost * (steps[0, 8] + steps[8, 4] + 2)
-    # (1, 1, 2)：只剩 B1、B2，两个 schema 均先去最近的 B1。
-    np.testing.assert_allclose(values[0, 14], [expected, expected])
+    expected = env.completion_bonus - env.step_cost * (steps[0, 4] + steps[4, 8] + 2)
+    # (1, 1, 2)：只剩 B1、B2，三种模式均先去 SR 价值更大的 B2。
+    np.testing.assert_allclose(values[0, 14], np.full(3, expected))
 
 
 def test_schema_cost_is_charged_once_for_every_nonterminal_start():
@@ -135,7 +143,7 @@ def test_schema_cost_is_charged_once_for_every_nonterminal_start():
     values = build_normative_values(env, sr, steps, schema_cost=cost)
     free = build_normative_values(env, sr, steps)
     np.testing.assert_allclose(values[:, :26], free[:, :26] - cost)
-    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 2)))
+    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 3)))
 
 
 def test_success_bonus_is_counted_once_for_every_nonterminal_start():
@@ -144,13 +152,58 @@ def test_success_bonus_is_counted_once_for_every_nonterminal_start():
     env.completion_bonus = 0
     no_bonus = build_normative_values(env, sr, steps)
     np.testing.assert_allclose(values[:, :26] - no_bonus[:, :26], 100)
-    np.testing.assert_array_equal(values[:, 26] - no_bonus[:, 26], np.zeros((9, 2)))
+    np.testing.assert_array_equal(values[:, 26] - no_bonus[:, 26], np.zeros((9, 3)))
 
 
 @pytest.mark.parametrize("layout", [(0, 1, 3, 4, 6, 7), (0, 1, 4, 7, 6, 3)])
 def test_all_schema_state_values_are_finite(layout):
     env, sr, steps = make_reference(layout)
     values = build_normative_values(env, sr, steps)
-    assert SCHEMAS == ("Package-all", "Batch")
-    assert values.shape == (9, 27, 2)
+    assert SCHEMAS == ("Package-all", "Batch", "Free")
+    assert values.shape == (9, 27, 3)
     assert np.isfinite(values).all()
+
+
+def test_free_can_deliver_before_all_pickups_and_can_postpone_a_selected_packages_delivery():
+    env, sr, steps = make_line((1, 3, 2, 8, 5, 6))
+    values = build_normative_values(env, sr, steps)
+    # (0, 0, 2)：Free 走 A1→A2→B1→B2，共 8 次移动、4 次交互。
+    # Package-all 走 A1→B1→A2→B2，共 10 次移动、4 次交互。
+    assert values[0, 2, 2] == 100 - 2 * (8 + 4)
+    assert values[0, 2, 0] == 100 - 2 * (10 + 4)
+
+
+@pytest.mark.parametrize("layout", [(0, 1, 3, 4, 6, 7), (0, 8, 3, 4, 6, 1)])
+def test_dynamic_program_matches_independent_event_recursion_for_every_state(layout):
+    env, sr, steps = make_reference(layout)
+
+    @lru_cache(None)
+    def expected(pos, progress, schema, package=None):
+        if progress == (2, 2, 2):
+            return 0.0
+        if schema == "Package-all" and package is not None:
+            candidates = (package,)
+        elif schema == "Batch" and 0 in progress:
+            candidates = tuple(i for i, stage in enumerate(progress) if stage == 0)
+        else:
+            candidates = tuple(i for i, stage in enumerate(progress) if stage < 2)
+        goals = tuple(env.targets[f"{'A' if progress[i] == 0 else 'B'}{i + 1}"] for i in candidates)
+        scores = sr.sr_matrix[pos, list(goals)] * sr.goal_reward
+        choices = np.flatnonzero(np.isclose(scores, scores.max(), rtol=0, atol=1e-10))
+        returns = []
+        for choice in choices:
+            item, target = candidates[choice], goals[choice]
+            following = list(progress)
+            following[item] += 1
+            following = tuple(following)
+            reward = -env.step_cost * (steps[pos, target] + 1)
+            if following == (2, 2, 2):
+                reward += env.completion_bonus
+            committed = item if schema == "Package-all" and following[item] == 1 else None
+            returns.append(reward + expected(target, following, schema, committed))
+        return np.mean(returns)
+
+    values = build_normative_values(env, sr, steps)
+    for pos, progress, schema_index in product(range(9), product(range(3), repeat=3), range(3)):
+        index = 9 * progress[0] + 3 * progress[1] + progress[2]
+        assert values[pos, index, schema_index] == pytest.approx(expected(pos, progress, SCHEMAS[schema_index]))
