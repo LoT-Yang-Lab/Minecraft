@@ -5,29 +5,29 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from .rooms import load_room_map
+from .rooms import load_grid_map
 
 
 class DeliveryEnv(gym.Env):
-    """九房间中的三包裹取件、配送环境。"""
+    """九个 3×3 房间中的三包裹取件、配送环境。"""
 
     class Action(IntEnum):
-        INTERACT = 9
+        INTERACT = 81
 
-    def __init__(self, map_path, task_path, completion_bonus=100, step_cost=2):
-        self.neighbors, self.distances = load_room_map(map_path)
+    def __init__(self, map_path, task_path, completion_bonus=100, step_cost=1):
+        self.neighbors, self.distances = load_grid_map(map_path)
         positions = {
-            name: int(room[1:]) - 1
-            for name, room in (line.split() for line in Path(task_path).read_text(encoding="utf-8").splitlines())
+            name: 9 * (int(room[1:]) - 1) + 3 * int(row) + int(col)
+            for name, room, row, col in (line.split() for line in Path(task_path).read_text(encoding="utf-8").splitlines())
         }
         self.start_pos = positions["player"]
         self.targets = {name: positions[name] for name in ("A1", "A2", "A3", "B1", "B2", "B3")}
         self.completion_bonus = completion_bonus
         self.step_cost = step_cost
 
-        self.action_space = spaces.Discrete(10)
+        self.action_space = spaces.Discrete(82)
         self.observation_space = spaces.Dict(
-            {"player_pos": spaces.Discrete(9), "progress": spaces.MultiDiscrete([3, 3, 3])}
+            {"player_pos": spaces.Discrete(81), "progress": spaces.MultiDiscrete([3, 3, 3])}
         )
 
     def reset(self, *, seed=None, options=None):

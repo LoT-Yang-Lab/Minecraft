@@ -8,7 +8,7 @@ class MetaController:
 
     def __init__(self, weights=None, selection_policy="ucb", epsilon=0.1, beta=100.0,
                  temperature=1.0, ridge=1e-3, rng=None):
-        self.weights = np.zeros((len(SCHEMAS), 4)) if weights is None else np.asarray(weights, dtype=np.float64)
+        self.weights = np.zeros((len(SCHEMAS), 5)) if weights is None else np.asarray(weights, dtype=np.float64)
         self.selection_policy = selection_policy
         self.epsilon = epsilon
         self.beta = beta
@@ -50,7 +50,7 @@ class MetaController:
                 continue
             features, rewards = zip(*samples)
             x, y = np.asarray(features), np.asarray(rewards, dtype=np.float64)
-            self.weights[index] = np.linalg.solve(x.T @ x + self.ridge * np.eye(4), x.T @ y)
+            self.weights[index] = np.linalg.solve(x.T @ x + self.ridge * np.eye(5), x.T @ y)
             residual += np.abs(y - x @ self.weights[index]).sum()
             count += len(y)
         return float(residual / count)

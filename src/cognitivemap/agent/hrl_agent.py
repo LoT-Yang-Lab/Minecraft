@@ -3,18 +3,20 @@ import numpy as np
 from cognitivemap.task import DeliveryEnv
 
 from .features import build_schema_features
-from .schemas import SCHEMAS, eligible_goals
+from .schemas import SCHEMAS, SCHEMA_UNITS, eligible_goals
 
 
 class HRLAgent:
     """入口选择 schema，按规则与 SR 价值选目标，固定 SR 负责导航。"""
 
-    def __init__(self, meta_controller, sr_controller, schema_cost=0.0):
+    def __init__(self, meta_controller, sr_controller, cognitive_cost=1.0):
         self.meta = meta_controller
         self.sr = sr_controller
-        self.schema_cost = schema_cost
+        self.cognitive_cost = cognitive_cost
 
-    def reset(self, env):
+    def reset(self, env, cognitive_cost=None):
+        if cognitive_cost is not None:
+            self.cognitive_cost = cognitive_cost
         self.targets = env.targets
         self.distances = env.distances
         self.sr.reset(env.neighbors)
@@ -25,15 +27,21 @@ class HRLAgent:
         self.start_pos = None
         self.start_progress = None
         self.predicted = None
+        self.cognitive_units = 0
+        self.cognitive_penalty = 0.0
         self.reward = 0.0
         self.steps = 0
 
     def get_action(self, obs):
         room = int(obs["player_pos"])
         if self.schema is None:
-            self.features = build_schema_features(self.distances, self.targets, obs["progress"])
+            self.features = build_schema_features(
+                self.distances, self.targets, obs["progress"], self.cognitive_cost,
+            )
             self.schema = self.meta.select_schema(self.features)
-            self.reward = -self.schema_cost
+            self.cognitive_units = SCHEMA_UNITS[self.schema]
+            self.cognitive_penalty = self.cognitive_cost * self.cognitive_units
+            self.reward = -self.cognitive_penalty
             self.start_pos = room
             self.start_progress = tuple(int(stage) for stage in obs["progress"])
             self.predicted = float(self.meta.weights[SCHEMAS.index(self.schema)] @ self.features)
@@ -68,7 +76,9 @@ class HRLAgent:
             "end_pos": int(obs["player_pos"]),
             "end_progress": tuple(int(stage) for stage in obs["progress"]),
             "reward": self.reward,
-            "schema_cost": self.schema_cost,
+            "cognitive_units": self.cognitive_units,
+            "cognitive_cost": self.cognitive_cost,
+            "cognitive_penalty": self.cognitive_penalty,
             "steps": self.steps,
             "predicted": self.predicted,
             "prediction_error": error,

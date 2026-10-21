@@ -1,145 +1,95 @@
-# 九房间、三包裹：入口 Schema 选择
+# 九个 3×3 房间：包含认知成本特征的三层 HRL Agent
 
-当前模型分三层：**每局入口选择 Package-all／Batch／Free → 按模式规则与 SR 价值选择目标 → 给定目标后 SR 导航与交互**。入口使用四维特征 `[1, C_A, C_B, C_P]`，各模式四个权重，共十二个参数；只有入口价值学习。
+当前流程：**入口选择 Package-all／Batch／Free → 按模式规则与 SR 价值选目标 → SR 导航与交互**。输入为 `[1,C_A,C_B,C_P,cognitive_cost]`，三个模式共 **15 个自由学习参数**；同一个模型覆盖五种认知成本。
 
 完整数学定义见 [当前模型说明](docs/current_model.md)。
 
-本文对应 2026-10-17 更新后的工作区模型。入口选择的是执行规则；选定后，内部逐步决定包裹或 goal，整局保持同一个 schema。下面的候选集合和 SR 目标选择规则是本项目确定的具体设定。
+## 地图与任务
 
-## 执行规则
+九个房间保持十二边拓扑，每个房间 3×3 格子，房间内上下左右移动；相邻房间通过最靠近对方的侧边中点连接，跨门算一步。完整图共 81 格、120 条无向边，最短路径直径 13。
 
-| Schema | 内部选择与执行 |
-|---|---|
-| Package-all | 比较剩余包裹取件点 Ai 的 SR 价值，选最高者，连续执行 Ai→Bi；送达后再选包裹 |
-| Batch | 在剩余 A 中选择 SR 价值最高者；全部取完后，在剩余 B 中按同样规则选择 |
-| Free | 在全部合法取件与配送事件中选择 SR 价值最高者，允许交错取送 |
+数据位于 `data/maps/rooms_grid_001/`。六个目标占据六个不同房间，位于任意局部格；player 从其余房间随机选格。每个小三角形有一个 A、一个 B。
 
-候选目标 g 的价值为 `V_g(x) = (Ψ @ r_g)[x] = Ψ[x,g]`，奖励向量只在 g 处为 1；并列均匀选择。原始 SR 价值包含图上的占据偏好，不等同于最近目标，也不保证全路线最短。目标选定后保持到成功交互；整局不切换 schema。部分进度入口下，Package-all 对已携带包裹直接追踪 Bi；当前训练全部从 `000` 开始。
+任务行格式为 `名称 房间 行 列`，局部行列从 0 开始，例如 `A1 L3 1 0`。内部位置为 `9*room+3*row+col`，展示为 `L3(1,0)`；移动动作指向相邻格，`INTERACT=81`。
 
-## 成本设置
-
-| 项目 | 当前值 |
-|---|---:|
-| 一步房间移动的损失 | 2 |
-| 一次取件或配送交互的损失 | 2 |
-| 一次入口 schema 选择的认知损失 | 0 |
-| 内部选包裹、切换目标的额外损失 | 0 |
-| 全部送达的成功奖金 | 100 |
-
-`schema_cost` 参数保留，默认和当前实验均为 0；实际没有认知扣分。整局收益为 $R=100-2T$，其中 $T$ 包括移动和交互。最后一次配送交互的单步奖励为 98。SR 的目标内部奖励不进入环境收益。
-
-## 入口特征
-
-四维特征的接近度为 `k(d)=(3-d)/2`：
-
-| 特征 | 定义 |
-|---|---|
-| `1` | 偏置 |
-| `C_A` | 剩余未取 A 目标之间，两两接近度的均值 |
-| `C_B` | 剩余未送达 B 目标之间，两两接近度的均值 |
-| `C_P` | 尚未取件包裹的 Ai–Bi 接近度均值 |
-
-只对有效项取平均，空集合为零。特征在每局入口计算一次，不含 player 位置或单个目标距离。`C_A/C_B/C_P` 沿用前版聚簇定义，已删除三个显式进度特征。
-
-## 地图与数据
-
-数据位于 `data/maps/rooms_001/`。房间 L1–L9 组成三个小三角形，连接边为 L2–L4、L5–L7、L8–L1；共有十二条无向边、直径 3。环境内部使用索引 `0..8`，文件与图中使用 `L1..L9`。
-
-任务包含 player 和六个目标。每个小三角形有一个 A 和一个 B，配送身份可以跨三角形排列；所有目标互异，player 位于剩余房间。当前数据不包含 AAA/BBB 同角布局。
-
-固定 `task_split.json` 保存 1,000 个训练布局和 100 个测试布局。仓库跟踪前十个任务样例；已有完整数据时无需再次生成。缺少完整数据时追加：
+现有 2000 个不同目标格子布局，固定划分 1800 训练／200 测试。仓库跟踪地图、划分和前十个样例；缺少完整数据时按原种子重建：
 
 ```bash
-PYTHONPATH=src python script/generate_tasks.py data/maps/rooms_001/map.txt 1090 --seed 42
+PYTHONPATH=src python script/generate_tasks.py data/maps/rooms_grid_001/map.txt 1990 --seed 42
 ```
 
-`count` 表示新增数量，已有任务不覆盖。直接执行生成脚本默认追加十个任务。
+完整数据已存在时无需再生成。生成脚本直接运行会追加 2000 个任务，不覆盖已有文件。
 
-## 运行 Agent
+## 五维入口与三模式
 
-```python
-from cognitivemap.agent import HRLAgent, MetaController, SRController
-from cognitivemap.task import DeliveryEnv
+CA、CB、CP 分别描述 A–A、B–B、匹配 A–B 的平均接近度。使用实际格子最短距离，接近度 `k(d)=(13-d)/12`。成本 c 为第五项，当前训练值为 **0、0.2、0.5、0.7、1**。
 
-env = DeliveryEnv("data/maps/rooms_001/map.txt", "data/maps/rooms_001/tasks/task_001.txt")
-meta = MetaController(selection_policy="ucb", epsilon=0.1, beta=100, ridge=0.001)
-agent = HRLAgent(meta, SRController(), schema_cost=0)
-obs, _ = env.reset()
-agent.reset(env)
-while True:
-    action = agent.get_action(obs)
-    obs, reward, terminated, _, info = env.step(action)
-    episode = agent.update(reward, obs, terminated, learn=True)
-    if terminated:
-        break
-# 实际训练每执行完一轮任务，再用累计真实经验拟合一次。
-meta.fit()
-```
+每局计算 `Q_C=w_C @ [1,CA,CB,CP,c]` 并选择一次模式。五个系数全部自由学习，选择时不额外减一次认知费用。
 
-`agent.update` 每一步都调用，整局结束时才返回记录。测试设 `learn=False`，仍推进目标状态，但不改变权重、计数或训练经验。`reset(env)` 清空执行状态，保留权重和累计经验。
+| 模式 | 内部规则 | 固定认知单元数 |
+|---|---|---:|
+| Package-all | 选择包裹 Ai，连续完成 Ai→Bi，再选下一包裹 | 3 |
+| Batch | 先所有剩余 A，再所有剩余 B | 2 |
+| Free | 从全部合法取件、配送事件中选择 | 6 |
 
-演示十个任务：
+内部目标按单目标 SR 值 `Ψ[x,g]` 最大选择，保持到交互完成；动作按给定目标的 SR-Q 最大选择，平局均匀。它不保证全路线最短。
 
-```bash
-PYTHONPATH=src python script/run_10_tasks.py
-PYTHONPATH=src python script/run_10_tasks.py --schema Package-all
-```
+实际动作成本为 1（含移动、跨门、交互），成功奖金 100，认知费用按模式只记账一次：
 
-默认零权重、argmax 并列随机选择；每局输出 schema、事件序列、动作 list、含起点的位置 list、步数与收益。
+$$
+R=100-T-N_Cc.
+$$
 
-## 学习与图表
+训练标签已经扣认知费用。第五列的理论参考为 −3、−2、−6，但不固定、不作为约束。SR 内部动作成本为 1，只用于动作评分，不再计入实际扣款。
 
-用 CogMap 内核从头运行 [训练 notebook](notebooks/train_meta.ipynb)。
+## 联合训练与评估
 
 | 项目 | 设置 |
 |---|---|
-| 输入与参数 | 四维入口特征，三个 schema，共十二个线性参数；零权重开始 |
-| 训练 | 1,000 任务 × 50 epoch，每轮打乱；每局真实执行一次 |
-| 探索 | UCB 计数加分 beta=100，加 epsilon=0.1 随机选择 |
-| 拟合 | 每轮使用全部累计真实整局收益，各 schema 独立 ridge 回归；lambda=0.001 |
-| 奖励 | 成功奖金 100，移动或交互每步成本 2，schema_cost=0 |
-| SR | gamma=0.9，目标内部奖励 1，动作成本 0；argmax 并列均匀选择 |
-| 测试 | 完成训练后独立评估；100 个测试任务各重复十次 |
-| 基线 | 固定 Package-all、固定 Batch、固定 Free、随机选择 schema |
+| 训练盘面 | 1800 个，保持与测试盘面隔离 |
+| 训练条件 | 每盘面覆盖五成本，共 9000 个“盘面×成本”条件 |
+| 执行 | 50 epoch，每轮打乱全部条件，共 450,000 局真实训练 |
+| 学习 | 共享 3×5 零权重；UCB beta=100、epsilon=0.1；累计实际收益 ridge=0.001 |
+| 测试 | 五成本 × 五策略 × 200 盘面 × 10 次，共 50,000 局 |
 
-入口 Q 估计实际整局收益。只记录本局选择的 schema，不生成其余两个 schema 的反事实标签。拟合目标直接是实际收益，没有 bootstrap、FQI 迭代或在线 TD 学习率。内部模式规则、SR 目标选择和导航均不学习。
+所有成本共享同一组拟合权重，没有按成本分别训练，也没有使用 normative 收益标签训练。测试使用独立 RNG，不学习；训练成本变化使 cost 不再与恒为 1 的偏置完全共线。
 
-每轮先执行完 1,000 个 trial，再调用一次 `meta.fit()`；整局完成时 `meta.update()` 只保存样本、增加计数。50 轮共采集 50,000 条实际入口样本，权重在 epoch 末统一更新。
+本次已完成全部训练和测试。下表是同一组权重在 200 个测试盘面上各重复 10 次的结果：
 
-新结果保存到 `data/maps/rooms_001/results_schema4_sr3_cost0/`：包含权重、训练历史、schema 次数、最终对照、5,000 条测试轨迹和图表。元数据为 `feature_definition="schema_cluster4"`、`feature_count=4`、`update_rule="episode_return"`、`goal_selection="sr_value"`。旧结果保留在各自目录。
+| 单位认知成本 | 平均净收益 | Package | Batch | Free |
+|---:|---:|---:|---:|---:|
+| 0 | 60.623 | 17% | 0% | 83% |
+| 0.2 | 59.538 | 20% | 0% | 80% |
+| 0.5 | 57.975 | 34.5% | 2% | 63.5% |
+| 0.7 | 57.211 | 50% | 16% | 34% |
+| 1 | 56.013 | 63% | 37% | 0% |
 
-本次 seed=0 的结果如下，五组均使用相同的 100 个测试任务，每任务十次执行：
+学到的成本系数依次为 **−2.947、−1.826、−5.991**，接近理论扣款斜率。成本升高时，Free 占比下降，Package 和 Batch 占比上升。成本1的收益比旧单成本拟合低0.010，本次结果支持单一模型适应多种成本，不能据此声称每个成本下的拟合都改善。
 
-| 策略 | 平均实际收益 | 平均步数 | Package-all／Batch／Free 比例 |
-|---|---:|---:|---|
-| 学习选择 | 69.068 | 15.466 | 44%／3%／53% |
-| 固定 Package-all | 68.700 | 15.650 | 100%／0%／0% |
-| 固定 Batch | 66.508 | 16.746 | 0%／100%／0% |
-| 固定 Free | 69.014 | 15.493 | 0%／0%／100% |
-| 随机 schema | 68.068 | 15.966 | 34.8%／33.5%／31.7% |
-
-三个固定模式的完全信息入口期望基准为 69.540；学习策略所选模式的精确期望为 69.070，选择差为 0.470，实际收益另低 0.002。学习策略仅比固定 Free 高 0.054，单个训练种子不足以说明稳定优势。当前四维特征会合并最优模式不同的任务，不能保证达到完整信息基准。
-
-[行为 notebook](notebooks/analyze_agent_behavior.ipynb) 直接读取上述最终轨迹，生成事件序列、转移概率、携带量、布局与选择关系、经验序列重合，以及任务地图和 Q/概率矩阵。三进度价值矩阵中，`000` 是训练入口；`100`、`210` 是未用于训练的部分进度入口探针，均假设从该状态新启动 schema，不代表执行中重新选择。学习 Q 因不含 player 位置而在九列相同。
-
-两份 notebook 从头运行即可生成图表；[任务可视化 notebook](notebooks/visualize_tasks.ipynb) 继续支持指定地图、任务范围和分页。
-
-## 精确期望基准
-
-`build_normative_values` 计算固定 SR 目标价值、SR 导航、并列均匀规则下，三个 schema 分别完成全部剩余任务的精确期望收益。内部不会改变 schema，也不枚举或优化全部事件顺序。逐任务取三个入口价值的最大值，得到完全信息的 schema 选择基准，仅用于评价和绘图。
+## 运行与图表
 
 ```bash
-PYTHONPATH=src python script/precompute_normative.py data/maps/rooms_001/map.txt --last-task 1100
-```
-
-输出数组 `Q_schema` 的维度为 `任务 × 9位置 × 27进度 × 3schema`，进度索引为 `9*s1+3*s2+s3`，终态价值为零。它与旧版可反复选择 Event/Package/Batch 的基准不同，不能沿用旧的 70.88。
-
-## 验证与历史
-
-```bash
+PYTHONPATH=src python script/run_10_tasks.py --cognitive-cost 0.2
+PYTHONPATH=src python script/precompute_normative.py --last-task 2000 --cognitive-cost 0.7
 PYTHONPATH=src python -m pytest
 ```
 
-修改 Python 模块后，请重启 notebook 内核，再从头执行。当前 schema 接口直接替换旧 API；旧七维、十九维与 FQI 实验可查阅历史提交 `6eba65d`，不把旧权重加载到当前模型。两模式最近规则版本的数据仍在 `results_schema4_greedy_cost0/`，其矩阵列数及执行规则与当前不同。`notebooks/improve_meta.ipynb` 是旧接口的历史探索记录。
+十任务演示输出模式、事件序列、动作 list、含起点的位置 list 与实际收益。每局可通过 `agent.reset(env, cognitive_cost=c)` 设置成本；同一模型权重可以直接用于不同成本。
 
-当前只使用一个训练 seed，测试重复体现执行中的随机平局，不是跨训练种子的置信区间。入口四维特征丢失起点和物品身份信息，学习策略不保证每个具体任务都达到完全信息基准。
+| Notebook | 内容 |
+|---|---|
+| [train_meta.ipynb](notebooks/train_meta.ipynb) | 联合训练、跨成本收益与模式选择、3×5 权重和成本系数 |
+| [train_cluster_agents.ipynb](notebooks/train_cluster_agents.ipynb) | 三类任务分别拟合，训练预算相同，在共同测试集比较权重和行为 |
+| [analyze_agent_behavior.ipynb](notebooks/analyze_agent_behavior.ipynb) | `analysis_cost` 指定成本的轨迹分析，以及跨成本对照 |
+| [visualize_tasks.ipynb](notebooks/visualize_tasks.ipynb) | 指定范围查看房间、格子和任务 |
+| [cluster_tasks.ipynb](notebooks/cluster_tasks.ipynb) | 独立采样2万任务，CA／CB／CP逐项标准化后聚类，成本不参与 |
+
+按三类任务分别拟合的结果保存在 `data/maps/rooms_grid_001/results_cluster_agents_cost_sweep/`：每套450,000局真实训练，三套共1,350,000局；共同测试70,000局。完整权重、训练样本、按测试任务类别分组的结果与图表均可核查。
+
+新结果根目录为 `data/maps/rooms_grid_001/results_schema5_sr3_cost_sweep/`。根目录保存共享权重、训练历史、25 行最终对照和跨成本图；五个 `cost_*/` 子目录分别保存该成本的参数、基准和 10,000 条轨迹。
+
+元数据使用 `feature_definition="schema_grid_cluster5_cost"`、五列 feature_names、成本列表和距离尺度13。每个成本的基准形状为 `200×81×27×3`，只比较当前三个固定执行模式，不搜索全局最短路线；基准在训练结束后才用于评价。
+
+Q／概率矩阵按房间九格分页，完整81格导出CSV。`000` 为训练入口，`100/210` 为未训练的部分进度探针；假设新入口，仍收费一次。收益最优模式的步数不等于所有路线的最小步数。
+
+旧单成本结果保留。四维旧权重不能直接用于五维模型；改模块后重启内核再从头执行。只使用一个训练种子，成本范围外的外推尚未验证；历史探索 notebook 不作为当前入口。

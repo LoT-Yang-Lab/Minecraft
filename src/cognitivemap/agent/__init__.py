@@ -2,11 +2,12 @@ from .features import build_schema_features
 from .hrl_agent import HRLAgent
 from .meta_controller import MetaController
 from .normative import build_navigation_steps, build_normative_values
-from .schemas import SCHEMAS, eligible_goals
+from .schemas import SCHEMAS, SCHEMA_UNITS, eligible_goals
 from .sr_controller import SRController
 
 __all__ = [
     "SCHEMAS",
+    "SCHEMA_UNITS",
     "build_schema_features",
     "eligible_goals",
     "HRLAgent",

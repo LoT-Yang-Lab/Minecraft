@@ -6,23 +6,25 @@ from pathlib import Path
 import numpy as np
 
 from cognitivemap.agent.normative import build_navigation_steps, build_normative_values
-from cognitivemap.agent.schemas import SCHEMAS
+from cognitivemap.agent.schemas import SCHEMAS, SCHEMA_UNITS
 from cognitivemap.agent.sr_controller import SRController
 from cognitivemap.task import DeliveryEnv
 
 
 def main():
     parser = argparse.ArgumentParser(description="计算房间任务的精确 normative 价值")
-    parser.add_argument("map_path", type=Path, help="房间地图文件路径")
+    parser.add_argument("map_path", nargs="?", type=Path,
+                        default=Path(__file__).resolve().parents[1] / "data/maps/rooms_grid_001/map.txt",
+                        help="房间地图文件路径")
     parser.add_argument("--task-dir", type=Path, help="任务目录，默认是地图旁的 tasks 目录")
     parser.add_argument("--first-task", type=int, default=1)
-    parser.add_argument("--last-task", type=int, default=500)
+    parser.add_argument("--last-task", type=int, default=2000)
     parser.add_argument("--completion-bonus", type=float, default=100)
-    parser.add_argument("--step-cost", type=float, default=2)
-    parser.add_argument("--schema-cost", type=float, default=0, help="每局入口选择 schema 的固定成本")
+    parser.add_argument("--step-cost", type=float, default=1)
+    parser.add_argument("--cognitive-cost", type=float, default=1, help="每个认知单元的成本；Package-all/Batch/Free 固定为 3/2/6 个单元")
     parser.add_argument("--gamma", type=float, default=0.9)
     parser.add_argument("--goal-reward", type=float, default=1)
-    parser.add_argument("--action-cost", type=float, default=0)
+    parser.add_argument("--action-cost", type=float, default=1)
     parser.add_argument("--output", type=Path, help="输出 NPZ，默认保存到任务目录 normative_values.npz")
     args = parser.parse_args()
 
@@ -45,7 +47,7 @@ def main():
         if not targets:
             sr.reset(env.neighbors)
             navigation_steps = build_navigation_steps(sr)
-        values.append(build_normative_values(env, sr, navigation_steps, schema_cost=args.schema_cost))
+        values.append(build_normative_values(env, sr, navigation_steps, cognitive_cost=args.cognitive_cost))
         targets.append([env.targets[label] for label in labels])
         starts.append(env.start_pos)
 
@@ -63,9 +65,17 @@ def main():
         edges=np.asarray(edges),
         completion_bonus=args.completion_bonus,
         step_cost=args.step_cost,
-        schema_cost=args.schema_cost,
+        cognitive_cost=args.cognitive_cost,
+        cognitive_units=np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]),
+        cognitive_penalties=np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]) * args.cognitive_cost,
         gamma=args.gamma,
         goal_reward=args.goal_reward,
+        cell_count=len(sr.neighbors),
+        room_shape=np.array([3, 3]),
+        distance_scale=env.distances.max(),
+        feature_definition="schema_grid_cluster5_cost",
+        feature_count=5,
+        feature_names=np.asarray(["bias", "C_A", "C_B", "C_P", "cognitive_cost"]),
         goal_selection="sr_value",
         navigation_policy="argmax",
         action_cost=args.action_cost,

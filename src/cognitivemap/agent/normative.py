@@ -4,7 +4,7 @@ from itertools import product
 
 import numpy as np
 
-from .schemas import SCHEMAS, eligible_goals
+from .schemas import SCHEMAS, SCHEMA_UNITS, eligible_goals
 
 
 def build_navigation_steps(sr):
@@ -24,8 +24,8 @@ def build_navigation_steps(sr):
     return steps
 
 
-def build_normative_values(env, sr, navigation_steps, schema_cost=0.0):
-    """计算入口 schema 的完整剩余收益，内部选择 SR 价值最大的合法目标。"""
+def build_normative_values(env, sr, navigation_steps, cognitive_cost=1.0):
+    """按 SR 规则计算剩余收益，每次非终态入口扣一次该模式的固定认知成本。"""
     count = len(sr.neighbors)
     values = np.zeros((count, 27, len(SCHEMAS)), dtype=np.float64)
     states = sorted(product(range(3), repeat=3), key=sum, reverse=True)
@@ -34,30 +34,30 @@ def build_normative_values(env, sr, navigation_steps, schema_cost=0.0):
         index = 9 * progress[0] + 3 * progress[1] + progress[2]
         if index == 26:
             continue
-        for pos in range(count):
-            for schema_index, schema in enumerate(SCHEMAS):
-                goals = eligible_goals(schema, progress)
-                scores = sr.get_goal_values(pos, [env.targets[goal] for goal in goals])
-                ties = np.flatnonzero(np.isclose(scores, scores.max(), rtol=0, atol=1e-10))
-                returns = []
-                for tie in ties:
-                    goal = goals[tie]
-                    package = int(goal[1]) - 1
-                    target = env.targets[goal]
-                    steps = navigation_steps[pos, target] + 1
-                    next_progress = list(progress)
-                    next_progress[package] += 1
-                    if schema == "Package-all" and progress[package] == 0:
-                        delivery = env.targets[f"B{package + 1}"]
-                        steps += navigation_steps[target, delivery] + 1
-                        target = delivery
-                        next_progress[package] = 2
-                    next_index = 9 * next_progress[0] + 3 * next_progress[1] + next_progress[2]
-                    reward = -env.step_cost * steps
-                    if next_index == 26:
-                        reward += env.completion_bonus
-                    returns.append(reward + values[target, next_index, schema_index])
-                values[pos, index, schema_index] = np.mean(returns)
+        for schema_index, schema in enumerate(SCHEMAS):
+            goals = eligible_goals(schema, progress)
+            targets = [env.targets[goal] for goal in goals]
+            scores = sr.get_goal_values(slice(None), targets)
+            ties = np.isclose(scores, scores.max(axis=1, keepdims=True), rtol=0, atol=1e-10)
+            returns = []
+            for goal, target in zip(goals, targets):
+                package = int(goal[1]) - 1
+                steps = navigation_steps[:, target] + 1
+                next_progress = list(progress)
+                next_progress[package] += 1
+                if schema == "Package-all" and progress[package] == 0:
+                    delivery = env.targets[f"B{package + 1}"]
+                    steps = steps + navigation_steps[target, delivery] + 1
+                    target = delivery
+                    next_progress[package] = 2
+                next_index = 9 * next_progress[0] + 3 * next_progress[1] + next_progress[2]
+                reward = -env.step_cost * steps
+                if next_index == 26:
+                    reward = reward + env.completion_bonus
+                returns.append(reward + values[target, next_index, schema_index])
+            # 各起点独立按相同规则选择目标，同时计算以免逐格重复递归。
+            values[:, index, schema_index] = (np.stack(returns, axis=1) * ties).sum(axis=1) / ties.sum(axis=1)
     # 递归表只含环境收益，入口成本在完整剩余价值上扣一次。
-    values[:, :26] -= schema_cost
+    penalties = np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]) * cognitive_cost
+    values[:, :26] -= penalties
     return values

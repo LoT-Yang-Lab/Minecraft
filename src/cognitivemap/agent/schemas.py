@@ -1,4 +1,5 @@
 SCHEMAS = ("Package-all", "Batch", "Free")
+SCHEMA_UNITS = {"Package-all": 3, "Batch": 2, "Free": 6}
 
 
 def eligible_goals(schema, progress, package=None):

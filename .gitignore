@@ -264,6 +264,14 @@ docs/build/
 /data/maps/rooms_001/tasks/*
 !/data/maps/rooms_001/tasks/task_00[1-9].txt
 !/data/maps/rooms_001/tasks/task_010.txt
+!/data/maps/rooms_grid_001/
+/data/maps/rooms_grid_001/*
+!/data/maps/rooms_grid_001/map.txt
+!/data/maps/rooms_grid_001/task_split.json
+!/data/maps/rooms_grid_001/tasks/
+/data/maps/rooms_grid_001/tasks/*
+!/data/maps/rooms_grid_001/tasks/task_00[1-9].txt
+!/data/maps/rooms_grid_001/tasks/task_010.txt
 
 # 新版学习和规范基准结果
 *.npz
