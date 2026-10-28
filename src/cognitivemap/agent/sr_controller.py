@@ -4,7 +4,7 @@ import numpy as np
 class SRController:
     """根据单目标奖励读出 SR 价值，并选择 Q 最大的邻居。"""
 
-    def __init__(self, gamma=0.9, action_cost=1.0, goal_reward=1.0, rng=None):
+    def __init__(self, gamma=0.9, action_cost=0.1, goal_reward=1.0, rng=None):
         self.gamma = gamma
         self.action_cost = action_cost
         self.goal_reward = goal_reward

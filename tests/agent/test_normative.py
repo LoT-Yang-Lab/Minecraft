@@ -2,30 +2,33 @@
 
 from functools import lru_cache
 from itertools import product
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from cognitivemap.agent import build_initial_steps, build_initial_values
 from cognitivemap.agent.normative import build_navigation_steps, build_normative_values
 from cognitivemap.agent.schemas import SCHEMAS, SCHEMA_UNITS
 from cognitivemap.agent.sr_controller import SRController
-from cognitivemap.task import DeliveryEnv
-from cognitivemap.task.rooms import load_room_map
 
 
-MAP_PATH = Path(__file__).resolve().parents[2] / "data/maps/rooms_001/map.txt"
 LABELS = ("A1", "B1", "A2", "B2", "A3", "B3")
 
 
-def make_reference(layout=(0, 1, 3, 4, 6, 7)):
-    neighbors, distances = load_room_map(MAP_PATH)
+def make_reference(layout=(0, 1, 2, 3, 4, 6)):
+    """自包含的七节点分叉图，覆盖不同度数和 SR 目标选择。"""
+    neighbors = ((1,), (0, 2, 3), (1,), (1, 4, 5), (3,), (3, 6), (5,))
+    count = len(neighbors)
+    distances = np.full((count, count), count)
+    np.fill_diagonal(distances, 0)
+    for pos, adjacent in enumerate(neighbors):
+        distances[pos, list(adjacent)] = 1
+    for pos in range(count):
+        distances = np.minimum(distances, distances[:, pos, None] + distances[None, pos, :])
     env = SimpleNamespace(
-        targets=dict(zip(LABELS, layout)),
-        distances=distances,
-        completion_bonus=100,
-        step_cost=2,
+        targets=dict(zip(LABELS, layout)), distances=distances,
+        completion_bonus=100, step_cost=2,
     )
     sr = SRController()
     sr.reset(neighbors)
@@ -56,11 +59,14 @@ def test_navigation_steps_match_random_walk_and_policy_equations():
     )
     np.testing.assert_allclose(build_navigation_steps(walk), [[0, 1, 4], [3, 0, 3], [4, 1, 0]])
 
-    _, sr, steps = make_reference()
-    _, distances = load_room_map(MAP_PATH)
+    # 对称四边形中两条最短路并列，argmax 策略的期望仍等于最短距离。
+    sr = SRController()
+    sr.reset(((1, 2), (0, 3), (0, 3), (1, 2)))
+    steps = build_navigation_steps(sr)
+    distances = np.array([[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]])
     np.testing.assert_allclose(steps, distances)
-    np.testing.assert_array_equal(np.diag(steps), np.zeros(9))
-    for goal in range(9):
+    np.testing.assert_array_equal(np.diag(steps), np.zeros(4))
+    for goal in range(4):
         for pos, targets in enumerate(sr.neighbors):
             if pos != goal:
                 continuation = sr.get_action_probs(pos, goal) @ steps[list(targets), goal]
@@ -76,7 +82,7 @@ def test_final_event_counts_interaction_and_terminal_values_are_zero():
     for schema in range(len(SCHEMAS)):
         np.testing.assert_allclose(values[:, index, schema], expected)
     assert values[target, index, 0] == env.completion_bonus - env.step_cost
-    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 3)))
+    np.testing.assert_array_equal(values[:, 26], np.zeros((len(sr.neighbors), 3)))
 
 
 def test_schema_returns_use_navigation_expectations_instead_of_shortest_steps():
@@ -128,12 +134,12 @@ def test_sr_value_ties_average_complete_branch_returns():
 
 
 def test_schemas_use_raw_sr_values_even_when_the_selected_room_is_farther():
-    env, sr, steps = make_reference((0, 8, 3, 4, 6, 1))
-    assert env.distances[0, 8] == 2
-    assert env.distances[0, 4] == 3
-    assert sr.get_goal_values(0, [8, 4])[0] < sr.get_goal_values(0, [8, 4])[1]
+    env, sr, steps = make_reference((1, 2, 3, 5, 4, 6))
+    assert env.distances[0, 2] == 2
+    assert env.distances[0, 5] == 3
+    assert sr.get_goal_values(0, [2, 5])[0] < sr.get_goal_values(0, [2, 5])[1]
     values = build_normative_values(env, sr, steps, cognitive_cost=0)
-    expected = env.completion_bonus - env.step_cost * (steps[0, 4] + steps[4, 8] + 2)
+    expected = env.completion_bonus - env.step_cost * (steps[0, 5] + steps[5, 2] + 2)
     # (1, 1, 2)：只剩 B1、B2，三种模式均先去 SR 价值更大的 B2。
     np.testing.assert_allclose(values[0, 14], np.full(3, expected))
 
@@ -146,7 +152,7 @@ def test_fixed_cognitive_units_are_charged_once_for_every_nonterminal_start():
     penalties = np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]) * cost
     np.testing.assert_array_equal(penalties, [9, 6, 18])
     np.testing.assert_allclose(values[:, :26], free[:, :26] - penalties)
-    np.testing.assert_array_equal(values[:, 26], np.zeros((9, 3)))
+    np.testing.assert_array_equal(values[:, 26], np.zeros((len(sr.neighbors), 3)))
 
 
 def test_success_bonus_is_counted_once_for_every_nonterminal_start():
@@ -155,15 +161,44 @@ def test_success_bonus_is_counted_once_for_every_nonterminal_start():
     env.completion_bonus = 0
     no_bonus = build_normative_values(env, sr, steps, cognitive_cost=0)
     np.testing.assert_allclose(values[:, :26] - no_bonus[:, :26], 100)
-    np.testing.assert_array_equal(values[:, 26] - no_bonus[:, 26], np.zeros((9, 3)))
+    np.testing.assert_array_equal(values[:, 26] - no_bonus[:, 26], np.zeros((len(sr.neighbors), 3)))
 
 
-@pytest.mark.parametrize("layout", [(0, 1, 3, 4, 6, 7), (0, 1, 4, 7, 6, 3)])
+def test_initial_steps_separate_execution_from_reward_and_cognitive_cost(small_env):
+    env = small_env
+    sr = SRController()
+    sr.reset(env.neighbors)
+    navigation = build_navigation_steps(sr)
+    steps = build_initial_steps(env, sr, navigation)
+    assert steps.shape == (3,) and steps.dtype == np.float64
+    assert np.all(steps >= 6)
+    units = np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS])
+    for step_cost, bonus, cost in [(0.1, 100, 0), (0.1, 100, 0.08), (2, 30, 0.16)]:
+        env.step_cost, env.completion_bonus = step_cost, bonus
+        np.testing.assert_array_equal(build_initial_steps(env, sr, navigation), steps)
+        values = build_initial_values(env, sr, navigation, cognitive_cost=cost)
+        np.testing.assert_allclose(values, bonus - step_cost * steps - cost * units)
+        full = build_normative_values(env, sr, navigation, cognitive_cost=cost)
+        np.testing.assert_allclose(values, full[env.start_pos, 0])
+
+
+def test_initial_steps_match_full_recursion_including_goal_ties():
+    env, sr, navigation = make_line((3, 0, 5, 6, 1, 8))
+    env.start_pos = 4
+    sr.get_goal_values = lambda pos, targets: (
+        -env.distances[pos, targets].astype(float) + (np.asarray(targets) == 3) * 5e-11
+    )
+    expected = build_normative_values(env, sr, navigation, cognitive_cost=0)[env.start_pos, 0]
+    steps = build_initial_steps(env, sr, navigation)
+    np.testing.assert_allclose(steps, (env.completion_bonus - expected) / env.step_cost)
+
+
+@pytest.mark.parametrize("layout", [(0, 1, 2, 3, 4, 6), (0, 6, 1, 4, 2, 5)])
 def test_all_schema_state_values_are_finite(layout):
     env, sr, steps = make_reference(layout)
     values = build_normative_values(env, sr, steps, cognitive_cost=0)
     assert SCHEMAS == ("Package-all", "Batch", "Free")
-    assert values.shape == (9, 27, 3)
+    assert values.shape == (7, 27, 3)
     assert np.isfinite(values).all()
 
 
@@ -176,16 +211,14 @@ def test_free_can_deliver_before_all_pickups_and_can_postpone_a_selected_package
     assert values[0, 2, 0] == 100 - 2 * (10 + 4)
 
 
-@pytest.mark.parametrize("layout", [(0, 1, 3, 4, 6, 7), (0, 8, 3, 4, 6, 1), "grid"])
-def test_dynamic_program_matches_independent_event_recursion_for_every_state(layout):
+@pytest.mark.parametrize("layout", [(0, 1, 2, 3, 4, 6), (0, 6, 1, 4, 2, 5), "grid"])
+def test_dynamic_program_matches_independent_event_recursion_for_every_state(layout, small_env):
     if layout == "grid":
-        data = MAP_PATH.parent.parent / "rooms_grid_001"
-        env = DeliveryEnv(data / "map.txt", data / "tasks/task_001.txt")
+        env = small_env
         sr = SRController()
         sr.reset(env.neighbors)
         steps = build_navigation_steps(sr)
-        assert np.max(steps - env.distances) == pytest.approx(1)
-        for goal in range(81):
+        for goal in range(len(sr.neighbors)):
             for pos, neighbors in enumerate(sr.neighbors):
                 if pos != goal:
                     assert steps[pos, goal] == pytest.approx(1 + sr.get_action_probs(pos, goal) @ steps[neighbors, goal])
@@ -226,11 +259,10 @@ def test_dynamic_program_matches_independent_event_recursion_for_every_state(lay
 
 @pytest.mark.parametrize("schema", SCHEMAS)
 @pytest.mark.parametrize("cost", [0, 0.2, 0.5, 0.7, 1])
-def test_partial_episode_actual_return_matches_normative_fixed_cognitive_penalty(schema, cost):
+def test_partial_episode_actual_return_matches_normative_fixed_cognitive_penalty(schema, cost, small_env):
     from cognitivemap.agent import HRLAgent, MetaController
 
-    data = MAP_PATH.parent.parent / "rooms_grid_001"
-    env = DeliveryEnv(data / "map.txt", data / "tasks/task_001.txt", step_cost=1)
+    env = small_env
     env.reset()
     env.progress = (1, 2, 2)
     env.player_pos = env.targets["B1"]
@@ -252,5 +284,5 @@ def test_partial_episode_actual_return_matches_normative_fixed_cognitive_penalty
     assert record["cognitive_cost"] == cost
     assert agent.features[-1] == cost
     assert record["cognitive_penalty"] == pytest.approx(penalty)
-    assert record["reward"] == pytest.approx(100 - 1 - penalty)
+    assert record["reward"] == pytest.approx(100 - env.step_cost - penalty)
     assert record["reward"] == pytest.approx(values[env.player_pos, 17, SCHEMAS.index(schema)])

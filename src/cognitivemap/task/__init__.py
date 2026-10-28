@@ -1,5 +1,5 @@
 from .env import DeliveryEnv
-from .rooms import ROOM_CENTERS, load_grid_map, load_room_map, position_name
+from .grid import build_grid, build_grid_distances, measure_grid
 from .visualization import plot_task
 
-__all__ = ["DeliveryEnv", "ROOM_CENTERS", "load_grid_map", "load_room_map", "position_name", "plot_task"]
+__all__ = ["DeliveryEnv", "build_grid", "build_grid_distances", "measure_grid", "plot_task"]

@@ -1,7 +1,0 @@
-player L7
-A1 L1
-B1 L5
-A2 L6
-B2 L2
-A3 L9
-B3 L8

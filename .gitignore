@@ -252,27 +252,16 @@ docs/build/
 *.pdf
 
 # Local data and generated intermediates
+/figures/
 /data/*
 !/data/maps/
 /data/maps/*
-!/data/maps/rooms_001/
-/data/maps/rooms_001/*
-!/data/maps/rooms_001/map.txt
-!/data/maps/rooms_001/task_split.json
-!/data/maps/rooms_001/learning_experiments.json
-!/data/maps/rooms_001/tasks/
-/data/maps/rooms_001/tasks/*
-!/data/maps/rooms_001/tasks/task_00[1-9].txt
-!/data/maps/rooms_001/tasks/task_010.txt
-!/data/maps/rooms_grid_001/
-/data/maps/rooms_grid_001/*
-!/data/maps/rooms_grid_001/map.txt
-!/data/maps/rooms_grid_001/task_split.json
-!/data/maps/rooms_grid_001/tasks/
-/data/maps/rooms_grid_001/tasks/*
-!/data/maps/rooms_grid_001/tasks/task_00[1-9].txt
-!/data/maps/rooms_grid_001/tasks/task_010.txt
+!/data/maps/rooms_center_001/
+/data/maps/rooms_center_001/*
+!/data/maps/rooms_center_001/grid_layout.json
+!/data/maps/rooms_center_001/grid.txt
+!/data/maps/rooms_center_001/grid_metrics.json
 
-# 新版学习和规范基准结果
+# 生成的数值结果
 *.npz
 /results/

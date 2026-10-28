@@ -1,6 +1,7 @@
 """固定 SR 执行规则下的精确剩余任务价值。"""
 
 from itertools import product
+from functools import lru_cache
 
 import numpy as np
 
@@ -24,7 +25,7 @@ def build_navigation_steps(sr):
     return steps
 
 
-def build_normative_values(env, sr, navigation_steps, cognitive_cost=1.0):
+def build_normative_values(env, sr, navigation_steps, cognitive_cost=0.02):
     """按 SR 规则计算剩余收益，每次非终态入口扣一次该模式的固定认知成本。"""
     count = len(sr.neighbors)
     values = np.zeros((count, 27, len(SCHEMAS)), dtype=np.float64)
@@ -61,3 +62,39 @@ def build_normative_values(env, sr, navigation_steps, cognitive_cost=1.0):
     penalties = np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]) * cognitive_cost
     values[:, :26] -= penalties
     return values
+
+
+def build_initial_steps(env, sr, navigation_steps):
+    """求初始状态三模式的期望总步数，含交互，不依赖收益或认知成本。"""
+    @lru_cache(None)
+    def remaining_steps(pos, progress, schema):
+        if progress == (2, 2, 2):
+            return 0.0
+        goals = eligible_goals(schema, progress)
+        scores = sr.get_goal_values(pos, [env.targets[goal] for goal in goals])
+        best = np.isclose(scores, scores.max(), rtol=0, atol=1e-10)
+        costs = []
+        for goal, selected in zip(goals, best):
+            if not selected:
+                continue
+            package = int(goal[1]) - 1
+            target = env.targets[goal]
+            steps = navigation_steps[pos, target] + 1
+            next_progress = list(progress)
+            next_progress[package] += 1
+            if schema == "Package-all" and progress[package] == 0:
+                delivery = env.targets[f"B{package + 1}"]
+                steps += navigation_steps[target, delivery] + 1
+                target = delivery
+                next_progress[package] = 2
+            costs.append(steps + remaining_steps(target, tuple(next_progress), schema))
+        return float(np.mean(costs))
+
+    return np.asarray([remaining_steps(env.start_pos, (0, 0, 0), schema) for schema in SCHEMAS])
+
+
+def build_initial_values(env, sr, navigation_steps, cognitive_cost=0.02):
+    """由实际执行期望步数计算净收益，固定认知单元只扣费一次。"""
+    steps = build_initial_steps(env, sr, navigation_steps)
+    penalties = np.asarray([SCHEMA_UNITS[schema] for schema in SCHEMAS]) * cognitive_cost
+    return env.completion_bonus - env.step_cost * steps - penalties

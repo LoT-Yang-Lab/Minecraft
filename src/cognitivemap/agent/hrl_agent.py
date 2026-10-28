@@ -3,24 +3,24 @@ import numpy as np
 from cognitivemap.task import DeliveryEnv
 
 from .features import build_schema_features
-from .schemas import SCHEMAS, SCHEMA_UNITS, eligible_goals
+from .schemas import SCHEMA_UNITS, eligible_goals
 
 
 class HRLAgent:
     """入口选择 schema，按规则与 SR 价值选目标，固定 SR 负责导航。"""
 
-    def __init__(self, meta_controller, sr_controller, cognitive_cost=1.0):
+    def __init__(self, meta_controller, sr_controller, cognitive_cost=0.02):
         self.meta = meta_controller
         self.sr = sr_controller
         self.cognitive_cost = cognitive_cost
 
-    def reset(self, env, cognitive_cost=None):
+    def reset(self, env, cognitive_cost=None, schema=None):
         if cognitive_cost is not None:
             self.cognitive_cost = cognitive_cost
         self.targets = env.targets
         self.distances = env.distances
         self.sr.reset(env.neighbors)
-        self.schema = None
+        self.schema = schema
         self.goal = None
         self.package = None
         self.features = None
@@ -34,17 +34,18 @@ class HRLAgent:
 
     def get_action(self, obs):
         room = int(obs["player_pos"])
-        if self.schema is None:
+        if self.features is None:
             self.features = build_schema_features(
                 self.distances, self.targets, obs["progress"], self.cognitive_cost,
             )
-            self.schema = self.meta.select_schema(self.features)
+            if self.schema is None:
+                self.schema = self.meta.select_schema(self.features)
             self.cognitive_units = SCHEMA_UNITS[self.schema]
             self.cognitive_penalty = self.cognitive_cost * self.cognitive_units
             self.reward = -self.cognitive_penalty
             self.start_pos = room
             self.start_progress = tuple(int(stage) for stage in obs["progress"])
-            self.predicted = float(self.meta.weights[SCHEMAS.index(self.schema)] @ self.features)
+            self.predicted = float(self.meta.get_values(self.features)[self.meta.schemas.index(self.schema)])
 
         if self.goal is None:
             goals = eligible_goals(self.schema, obs["progress"], self.package)

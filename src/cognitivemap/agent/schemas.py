@@ -1,4 +1,10 @@
 SCHEMAS = ("Package-all", "Batch", "Free")
+AGENT_SCHEMAS = {
+    "free": ("Free",),
+    "package": ("Package-all", "Free"),
+    "batch": ("Batch", "Free"),
+    "all": SCHEMAS,
+}
 SCHEMA_UNITS = {"Package-all": 3, "Batch": 2, "Free": 6}
 
 
