@@ -1,18 +1,18 @@
 # 固定地图、真实格子任务与成本分类
 
-## 当前入口：真实格子任务在认知成本区间内稳定最优
+## 当前入口：全局最优与固定SR贪心执行一致
 
 基础任务和等量分类数据使用以下入口：
 
 ```bash
 python script/generate_grid_tasks.py
-python script/build_classification_dataset.py
-python script/compare_task_classifiers.py
+python script/build_classification_dataset.py --output-dir data/maps/rooms_center_001/task_classification/sequential_dataset
+python script/train_sequential_agent.py
 ```
 
 生成器只读取 `grid_layout.json`。遍历外围九房间的全部A/B/空占位及配对，每个具体布局采样20个六目标实际格子组合；目标每房至多一个，player固定S中心。房间用来约束放置和分组隔离，**不先计算房间中心类别，不限制格子类别与中心类别一致。**
 
-共生成201,600个具体候选，保存于 `data/maps/rooms_center_001/grid_tasks/`。对每个具体任务，根据真实格子BFS距离精确比较全部90条合法事件顺序，再按动作cost=0.1、认知单位cost闭区间[0,0.1]筛选。只有整个区间内全部最优事件顺序都属于同一类型，才归入该类基础任务。
+共生成201,600个具体候选，保存于 `data/maps/rooms_center_001/grid_tasks/`。对每个具体任务，根据真实格子BFS距离精确比较全部90条合法事件顺序，再按动作cost=0.5、认知单位cost闭区间[0,0.1]筛选。整个区间内全部最优事件顺序都属于同一类型时，通过第一阶段。随后比较固定三模式SR执行的期望收益，并检查最佳模式全部事件分支结构；两阶段均通过才进入基础任务集。
 
 ### 三类的事件规则
 
@@ -32,7 +32,7 @@ python script/compare_task_classifiers.py
 
 \[
 T_C=\min_{e\in\mathcal E_C}M(e)+6,
-\qquad J_C(c)=0.1T_C+N_Cc,
+\qquad J_C(c)=0.5T_C+N_Cc,
 \qquad (N_P,N_B,N_F)=(3,2,6).
 \]
 
@@ -50,29 +50,55 @@ T_C=\min_{e\in\mathcal E_C}M(e)+6,
 
 | 类别 | 等价的严格距离条件 |
 |---|---|
-| Package | $T_B-T_P>1$ 且 $T_F-T_P>0$ |
+| Package | $T_B-T_P>0.2$ 且 $T_F-T_P>0$ |
 | Batch | $T_P-T_B>0$ 且 $T_F-T_B>0$ |
-| Free | $T_P-T_F>3$ 且 $T_B-T_F>4$ |
+| Free | $T_P-T_F>0.6$ 且 $T_B-T_F>0.8$ |
 
 边界等号意味着区间端点跨类并列，必须排除。修改范围可用 `python script/generate_grid_tasks.py --cost-range 0 0.1`；这不会改变抽样的具体任务坐标。
 
+### SR贪心执行一致性
+
+固定Package-all、Batch、Free分别执行，导航与目标选择完全使用当前SR规则：单目标奖励读出价值，argmax并列按`rtol=0, atol=1e-10`识别并均匀选择。先解吸收链得到每个起点到目标的期望移动步数，再按事件进度递归、按各决策分支概率计算三模式期望动作数，包含六次交互。
+
+在当前单点认知成本$c_g=0.10$下，计算
+
+\[
+R_C^{\mathrm{SR}}=100-0.5\,\mathbb E[T_C^{\mathrm{SR}}]-c_gN_C.
+\]
+
+唯一最高期望收益模式必须等于全局区间类别。随后完整展开该模式的所有目标并列分支，要求每条完整事件顺序均属于该类。目标一旦确定就保持到交互；经过其他目标格不会自动交互，所以不同导航轨迹不改变事件顺序，无需逐条枚举格子路线。
+
+Free执行模式允许全部90条合法顺序，不能仅凭它收益最高就称为Free任务：其任意目标分支产生Package或Batch结构时，仍排除该任务。Package、Batch继续按既定规则执行。比较的是期望收益，不要求每条随机执行都严格优于其他模式，也不要求贪心步数等于全局最少步数。
+
+全局类别稳定性覆盖整个`[0,0.1]`；SR收益一致性只针对`--cognitive-cost`指定的单点。更改该成本需重新筛选。最高收益并列记`greedy_tie`；最佳模式错配记`greedy_mode_mismatch`；最佳模式出现异类顺序记`greedy_structure_mismatch`，均不转投其他类别。
+
 ### 当前基础任务与输出
 
-| 类别 | 仅物理最短结构数量 | 区间稳定最优基础任务数 |
-|---|---:|---:|
-| Package | 15,906 | 15,905 |
-| Batch | 47,457 | 47,457 |
-| Free | 124,229 | 96,362 |
+| 类别 | 仅物理最短结构数量 | 区间稳定最优数 | 同时通过SR检查 |
+|---|---:|---:|---:|
+| Package | 15,906 | 15,906 | 12,926 |
+| Batch | 47,457 | 47,457 | 43,866 |
+| Free | 124,229 | 124,229 | 62,123 |
 
-共159,724个任务通过。未通过共41,876个：端点并列24,999个、最优结构切换16,877个。原始候选中的物理mixed有14,008个，均包含在未通过者中。
+全局阶段187,592个任务通过，排除14,008个物理跨类并列任务。动作成本0.5大于区间内最大的认知成本差0.4，因此所有物理纯类都通过区间检查。SR阶段另排除68,677个，最终保留118,915个，合计排除82,685个。候选坐标、编号、物理最优信息和布局划分保持原样；区间类别与SR结果按新成本重新计算。
 
 - `structure_class`保留无认知费的物理最短结构，跨类并列为mixed。
-- `class`、`robust_class`为当前严格区间类别，未通过为excluded；`accepted`标记0/1。
-- `candidates.csv`保留全部201,600候选及坐标、原始物理最优顺序、区间两端成本、最小领先差和排除原因。
+- `robust_class`为原全局区间类别；`class`为最终类别，SR失败也记excluded；`accepted`标记最终通过状态。
+- `candidates.csv`保留全部201,600候选、全局判定，以及三模式SR期望步数/收益、最佳模式、全部可能事件顺序、收益领先差和排除原因。
 - `package.csv`、`batch.csv`、`free.csv`是当前三类基础任务；`excluded.csv`保留全部未通过候选。
 - `optimal_sequences.csv`引用全部候选的物理最短顺序，`sequences.csv`定义90条合法顺序；通过者的这些最优顺序在整个区间都保持最优。
 
-### 等量监督分类数据集
+`greedy_sequence_ids`引用唯一最佳模式的所有可能事件顺序；`greedy_types`保存其类型集合。`planning_gap`为该模式SR期望步数与其模式内精确规划最少步数之差（Free模式使用全部90条）。全局失败者不计算SR，贪心字段为空；收益并列者没有唯一最佳模式，事件序列字段为空、计数为0。
+
+### 当前基础池的奖励范围
+
+动作成本0.5、认知单位成本0.10下，对全部118,915个通过任务分别固定三模式，枚举所有364,736条目标并列分支。合法任务的导航分支均严格缩短目标距离；总成本最小36.6、最大99.8。历史顺序学习实验选择固定成功奖金100，保证当前池的所有实际分支净收益处于[0.2,63.4]。这是保证全正的最小整数奖金，计算不读取学习后的权重或测试预测。完整见证保存在 `grid_tasks/reward_audit.json`。
+
+### 此前冻结的等量监督分类数据集
+
+以下 `task_classification/datasets/` 的6,000任务划分、分类模型和分析1—3保存结果尚未按新增SR规则重建。它们来自先前的全局区间标签，不作为新版基础池的实验结果。
+
+历史顺序学习实验曾从当时的基础池构造 `task_classification/sequential_dataset/`，沿用相同配额和占位布局边界：每类训练1,600、验证200、测试200。6,000个任务的12,000个全局区间端点及6,000次SR执行条件均重新核验通过，三份集合布局重叠为0。该历史40局训练读取 `task_classification/sequential_selection/` 的冻结清单：从基础池整个训练侧筛选相对Free收益优势至少20%的任务，种子0，按布局轮转无放回选20个Package、20个Batch，不限于上述4,800个训练任务。测试仍使用原600个任务及原顺序，不做优势筛选；训练与测试占位布局互不重叠。三模式期望收益仅用于筛选和核对，学习只接收实际所选模式的真实整局奖励。当前独立block学习协议见 [模型说明](current_model.md)。
 
 下游仅从三类通过者抽样，不按成本领先差再筛选，输出至 `data/maps/rooms_center_001/task_classification/datasets/`。先复用基础任务 `split.json` 的占位布局80%/10%/10%边界，再在每个“类别×集合”中按布局轮转、布局内无放回抽样，避免单个大布局主导样本。
 
@@ -114,7 +140,7 @@ f(d)=\frac{L-d}{L-1}.
 
 模型结果位于 `task_classification/models/`：`metrics.csv`记录逐次训练/验证/测试指标，`comparison.csv`汇总种子，`confusion.csv`保存三类混淆矩阵，`history.csv`记录MLP过程，`predictions.csv`保存逐任务分数，`models.joblib`保存模型及Scaler，`summary.json`记录设置、来源指纹和验证选择。
 
-图统一输出到 `figures/task_classification/`，每张同时保存PNG与SVG：`feature_accuracy`比较五组特征×三个模型的训练/验证/测试准确率，`best_confusion`展示验证选出方案的测试混淆矩阵，`mlp_learning`显示MLP训练损失和验证准确率。[分类Notebook](../notebooks/classify_tasks.ipynb)调用同一脚本函数并展示结果。
+图统一输出到 `figures/task_classification/`，每张同时保存PNG与SVG：`feature_accuracy`比较五组特征×三个模型的训练/验证/测试准确率，`best_confusion`展示验证选出方案的测试混淆矩阵，`mlp_learning`显示MLP训练损失和验证准确率。[分类Notebook](../notebooks/1_task_classification.ipynb)调用同一脚本函数并展示结果。
 
 ### 本轮结果与核验
 
@@ -124,7 +150,7 @@ f(d)=\frac{L-d}{L-1}.
 
 ### 与Agent训练的关系
 
-当前特征分类以区间稳定的`class`为标签，保证全局规划的最优结构，不依赖SR。正式Agent仍按局部贪心选目标时，可能没有执行该结构中的最短顺序，训练和收益评估仍须使用其真实执行结果。
+此前冻结的特征分类只以全局区间标签训练，不依赖SR。新版基础池额外保证固定认知成本下、当前SR执行的唯一最佳模式及其全部事件顺序与全局类别一致；重新抽取下游数据后应按这一新定义描述实验。正式Agent的学习仍只读取实际执行奖励，筛选过程中计算的反事实收益不送入训练。
 
 这是独立监督诊断，不是RL学习成绩，不改变正式Agent的单点认知成本、参数或既有训练结果。旧收益标签回归和房间预筛选分类结果不混入本轮对照。固定布局边界曾用于前期探索；当前成绩适用于固定地图及区间稳定三类等量分布，不作为新数据上的确认性证据。
 

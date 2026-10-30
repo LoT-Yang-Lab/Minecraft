@@ -97,6 +97,8 @@ def test_dataset_balances_classes_preserves_source_and_isolates_layouts(dataset)
     assert summary["label_checks"] == 30 and summary["endpoint_checks"] == 60
     assert summary["label_mismatches"] == summary["duplicate_task_count"] == 0
     assert set(summary["layout_overlap_counts"].values()) == {0}
+    assert summary["source_dataset_kind"] == "base" and summary["execution_filter"] is False
+    assert "未按20%收益优势筛选" in summary["sampling_rule"]
 
 
 def test_labels_hold_for_all_sequences_throughout_cost_interval(dataset):
@@ -154,3 +156,28 @@ def test_builder_uses_source_cost_interval_and_rejects_upper_endpoint_tie(datase
     assert result["class"] == "excluded" and result["exclusion_reason"] == "endpoint_tie"
     with pytest.raises(AssertionError):
         build_dataset(changed, work / "endpoint_tie_output", train_per_class=8, evaluation_per_class=1)
+
+
+def test_source_pool_description_is_preserved_without_changing_samples(dataset):
+    work, source, output, _ = dataset
+    changed = work / "described_source"
+    changed.mkdir()
+    for path in source.iterdir():
+        (changed / path.name).write_bytes(path.read_bytes())
+    metadata = json.loads((changed / "summary.json").read_text(encoding="utf-8"))
+    metadata["pool_description"] = "原基础池，不按相对收益优势筛选"
+    (changed / "summary.json").write_text(json.dumps(metadata), encoding="utf-8")
+    repeated = work / "described_output"
+    summary = build_dataset(changed, repeated, train_per_class=8, evaluation_per_class=1, seed=0)
+    assert summary["source_pool_description"] == metadata["pool_description"]
+    for name in ("dataset.csv", "train.csv", "validation.csv", "test.csv"):
+        assert (repeated / name).read_bytes() == (output / name).read_bytes()
+
+
+def test_builder_rejects_explicit_high_gain_source(tmp_path):
+    source = tmp_path / "high_gain"
+    source.mkdir()
+    (source / "summary.json").write_text(json.dumps({"source_dataset_kind": "high_gain"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="必须从原基础池抽样"):
+        build_dataset(source, tmp_path / "output")
+    assert not (tmp_path / "output").exists()

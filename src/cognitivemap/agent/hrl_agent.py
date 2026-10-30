@@ -37,6 +37,7 @@ class HRLAgent:
         if self.features is None:
             self.features = build_schema_features(
                 self.distances, self.targets, obs["progress"], self.cognitive_cost,
+                feature_set=self.meta.feature_set,
             )
             if self.schema is None:
                 self.schema = self.meta.select_schema(self.features)

@@ -1,4 +1,4 @@
-"""独立枚举合法顺序，核对格子任务的成本区间筛选与可复现生成。"""
+"""独立枚举合法顺序，核对区间分类、SR执行筛选与可复现生成。"""
 
 from collections import Counter, defaultdict
 import csv
@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cognitivemap.agent import SRController
 from cognitivemap.task.grid import build_grid, build_grid_distances
 from cognitivemap.task.optimal import CLASSES, EVENTS, EVENT_SEQUENCES
 from script import generate_grid_tasks as generator
@@ -34,6 +35,57 @@ def enumerate_costs(distances, start, targets):
         moves = sum(int(distances[a, b]) for a, b in zip(positions, positions[1:]))
         records.append((order, kind, moves))
     return records
+
+
+def independent_navigation_steps(sr, goals):
+    """直接解各目标的吸收链，不调用生产代码的导航期望函数。"""
+    size = len(sr.neighbors)
+    steps = np.full((size, size), np.nan)
+    for goal in goals:
+        transition = np.zeros((size, size))
+        remaining = np.array([pos for pos in range(size) if pos != goal])
+        for pos in remaining:
+            transition[pos, list(sr.neighbors[pos])] = sr.get_action_probs(pos, goal)
+        steps[remaining, goal] = np.linalg.solve(
+            np.eye(len(remaining)) - transition[np.ix_(remaining, remaining)],
+            np.ones(len(remaining)),
+        )
+        steps[goal, goal] = 0
+    return steps
+
+
+def independent_greedy_sequences(sr, navigation_steps, start, targets, records):
+    """从90条完整排列的前缀推导候选，不复用模式状态机或执行筛选器。"""
+    branches = {}
+    for mode in CLASSES:
+        allowed = [(i, order, kind) for i, (order, kind, _) in enumerate(records, 1)
+                   if mode == "free" or kind == mode]
+        next_events = defaultdict(set)
+        for _, order, _ in allowed:
+            for i, event in enumerate(order):
+                next_events[order[:i]].add(event)
+        choices = {}
+        for prefix, following in next_events.items():
+            pos = targets[prefix[-1]] if prefix else start
+            events = sorted(following)
+            scores = sr.get_goal_values(pos, [targets[event] for event in events])
+            choices[prefix] = {event for event, score in zip(events, scores)
+                               if np.isclose(score, max(scores), rtol=0, atol=1e-10)}
+        branches[mode] = []
+        for sequence_id, order, kind in allowed:
+            probability = 1.0
+            for i, event in enumerate(order):
+                best = choices[order[:i]]
+                if event not in best:
+                    probability = 0
+                    break
+                probability /= len(best)
+            if probability:
+                positions = (start, *(targets[event] for event in order))
+                steps = sum(navigation_steps[a, b] + 1 for a, b in zip(positions, positions[1:]))
+                branches[mode].append((sequence_id, kind, probability, steps))
+        assert sum(probability for _, _, probability, _ in branches[mode]) == pytest.approx(1)
+    return branches
 
 
 @pytest.fixture
@@ -128,12 +180,11 @@ def test_interval_classes_match_independent_sequence_enumeration(generated):
             assert row[f"interval_{endpoint}_class"] == expected_class
             for name, value in zip(CLASSES, costs):
                 assert float(row[f"{endpoint}_cost_{name}"]) == pytest.approx(value)
-        accepted = all(len(winners) == 1 for winners in endpoint_winners) and endpoint_winners[0][0] == endpoint_winners[1][0]
-        kind = CLASSES[endpoint_winners[0][0]] if accepted else "excluded"
-        assert row["class"] == row["robust_class"] == kind
-        assert int(row["accepted"]) == int(accepted)
-        if accepted:
-            assert row["exclusion_reason"] == ""
+        interval_accepted = all(len(winners) == 1 for winners in endpoint_winners) and endpoint_winners[0][0] == endpoint_winners[1][0]
+        kind = CLASSES[endpoint_winners[0][0]] if interval_accepted else "excluded"
+        assert row["robust_class"] == kind
+        if interval_accepted:
+            assert row["class"] in {kind, "excluded"}
             assert float(row["interval_min_margin"]) > 0
             # 区间内部也逐条比较全部90条顺序，独立核对端点结论。
             for cost in np.linspace(*summary["cost_range"], 5):
@@ -143,11 +194,13 @@ def test_interval_classes_match_independent_sequence_enumeration(generated):
                                  if np.isclose(value, min(all_costs), rtol=0, atol=1e-10)}
                 assert winning_types == {kind}
         else:
+            assert row["class"] == "excluded"
+            assert row["accepted"] == "0"
             assert row["exclusion_reason"] in {"endpoint_tie", "class_switch"}
     actual = read_csv(output / "optimal_sequences.csv")
     assert {(row["task_id"], row["sequence_id"]) for row in actual} == expected_sequences
     assert summary["optimal_sequence_records"] == len(actual) == len(expected_sequences)
-    assert any(int(row["optimal_count"]) > 1 and row["class"] in CLASSES for row in rows)
+    assert any(int(row["optimal_count"]) > 1 and row["robust_class"] in CLASSES for row in rows)
     kinds = (*CLASSES, "excluded")
     exported = [row for kind in kinds for row in read_csv(output / f"{kind}.csv")]
     assert sorted(exported, key=lambda row: int(row["task_id"])) == rows
@@ -155,11 +208,73 @@ def test_interval_classes_match_independent_sequence_enumeration(generated):
     assert summary["exclusion_reasons"] == dict(Counter(row["exclusion_reason"] for row in rows if row["class"] == "excluded"))
     for kind in kinds:
         assert summary["class_counts"][kind] == sum(row["class"] == kind for row in rows)
+        assert summary["robust_class_counts"][kind] == sum(row["robust_class"] == kind for row in rows)
         assert all(row["class"] == kind for row in read_csv(output / f"{kind}.csv"))
+    for kind in CLASSES:
+        assert summary["execution_counts"][kind] == dict(Counter(
+            row["exclusion_reason"] or "accepted" for row in rows if row["robust_class"] == kind
+        ))
     for kind in (*CLASSES, "mixed"):
         assert summary["structure_counts"][kind] == sum(row["structure_class"] == kind for row in rows)
     sequence_rows = read_csv(output / "sequences.csv")
     assert {int(row["sequence_id"]): tuple(row["event_order"].split()) for row in sequence_rows} == dict(enumerate(EVENT_SEQUENCES, 1))
+
+
+def test_execution_matches_independent_weighted_sequence_enumeration(generated):
+    output, summary, _ = generated
+    layout = json.loads(LAYOUT_PATH.read_text(encoding="utf-8"))
+    cells, distances = build_grid_distances(build_grid(layout))
+    indices = {tuple(pos): i for i, pos in enumerate(cells)}
+    start = indices[tuple(layout["rooms"]["L10"])]
+    rows = read_csv(output / "candidates.csv")
+    targets_by_id = {
+        row["task_id"]: {event: indices[int(row[f"{event}_row"]), int(row[f"{event}_col"])] for event in EVENTS}
+        for row in rows
+    }
+    sr = SRController(action_cost=summary["step_cost"])
+    sr.reset(tuple(tuple(np.flatnonzero(row == 1)) for row in distances))
+    goals = {goal for row in rows if row["robust_class"] in CLASSES
+             for goal in targets_by_id[row["task_id"]].values()}
+    navigation_steps = independent_navigation_steps(sr, goals)
+    for row in rows:
+        if row["robust_class"] == "excluded":
+            assert all(value == "" for key, value in row.items()
+                       if key.startswith("greedy_") or key == "planning_gap")
+            continue
+        targets = targets_by_id[row["task_id"]]
+        records = enumerate_costs(distances, start, targets)
+        branches = independent_greedy_sequences(sr, navigation_steps, start, targets, records)
+        steps = np.array([sum(probability * steps for _, _, probability, steps in branches[mode])
+                          for mode in CLASSES])
+        rewards = summary["completion_bonus"] - summary["step_cost"] * steps - summary["cognitive_cost"] * np.array([3, 2, 6])
+        for mode, expected_steps, reward in zip(CLASSES, steps, rewards):
+            assert float(row[f"greedy_steps_{mode}"]) == pytest.approx(expected_steps)
+            assert float(row[f"greedy_reward_{mode}"]) == pytest.approx(reward)
+        assert float(row["greedy_margin"]) == pytest.approx(np.sort(rewards)[-1] - np.sort(rewards)[-2])
+        winners = np.flatnonzero(np.isclose(rewards, max(rewards), rtol=0, atol=1e-10))
+        reason = "greedy_tie"
+        if len(winners) != 1:
+            assert row["greedy_best_mode"] == "mixed"
+            assert row["greedy_sequence_ids"] == row["greedy_types"] == row["planning_gap"] == ""
+            assert row["greedy_sequence_count"] == "0"
+        else:
+            winner = CLASSES[winners[0]]
+            support = branches[winner]
+            types = {kind for _, kind, _, _ in support}
+            assert row["greedy_best_mode"] == winner
+            assert row["greedy_sequence_ids"] == "+".join(str(i) for i, _, _, _ in support)
+            assert int(row["greedy_sequence_count"]) == len(support)
+            assert row["greedy_types"] == "+".join(kind for kind in CLASSES if kind in types)
+            minimum = min(moves for _, kind, moves in records if winner == "free" or kind == winner)
+            assert float(row["planning_gap"]) == pytest.approx(steps[winners[0]] - minimum - 6)
+            reason = ("greedy_mode_mismatch" if winner != row["robust_class"] else
+                      "greedy_structure_mismatch" if types != {row["robust_class"]} else "")
+        assert row["exclusion_reason"] == reason
+        assert int(row["accepted"]) == int(not reason)
+        assert row["class"] == ("excluded" if reason else row["robust_class"])
+    assert any(row["robust_class"] in CLASSES and row["class"] == "excluded" for row in rows)
+    assert any(int(row["greedy_sequence_count"]) > 1 and row["accepted"] == "1"
+               for row in rows if row["greedy_sequence_count"])
 
 
 def test_fixed_layout_split_and_seed_reproduce_all_rows(generated):
@@ -181,8 +296,10 @@ def test_fixed_layout_split_and_seed_reproduce_all_rows(generated):
     for row in rows:
         assert int(row["layout_id"]) in split[f"{row['split']}_layout_ids"]
     assert json.loads((output / "summary.json").read_text(encoding="utf-8")) == summary
-    assert summary["step_cost"] == 0.1
+    assert summary["step_cost"] == 0.5
     assert summary["cost_range"] == [0, 0.1]
+    assert summary["cognitive_cost"] == 0.10
+    assert summary["completion_bonus"] == 100
     assert summary["sequence_type_counts"] == {"package": 6, "batch": 36, "free": 48}
     assert (output / "grid_layout.json").read_bytes() == LAYOUT_PATH.read_bytes()
 
@@ -192,7 +309,8 @@ def test_cost_range_changes_filter_without_changing_physical_tasks(generated):
     zero = output.parent / "zero"
     wider = output.parent / "wider"
     generator.generate_tasks(LAYOUT_PATH, zero, candidates_per_layout=4, cost_range=(0.0, 0.0))
-    generator.generate_tasks(LAYOUT_PATH, wider, candidates_per_layout=4, cost_range=(0.0, 1.0))
+    # 上限随动作成本扩大5倍，保留原样例的成本比例与类别切换覆盖。
+    generator.generate_tasks(LAYOUT_PATH, wider, candidates_per_layout=4, cost_range=(0.0, 5.0))
     original = read_csv(output / "candidates.csv")
     zero_rows = read_csv(zero / "candidates.csv")
     wider_rows = read_csv(wider / "candidates.csv")
@@ -200,8 +318,40 @@ def test_cost_range_changes_filter_without_changing_physical_tasks(generated):
         for field in ("task_id", "structure_class", "optimal_sequence_ids", "min_moves",
                       *[name for event in EVENTS for name in (f"{event}_row", f"{event}_col")]):
             assert row[field] == at_zero[field] == wide[field]
-        assert at_zero["class"] == (row["structure_class"] if row["structure_class"] in CLASSES else "excluded")
+        assert at_zero["robust_class"] == (row["structure_class"] if row["structure_class"] in CLASSES else "excluded")
+        if wide["robust_class"] in CLASSES:
+            assert wide["robust_class"] == row["robust_class"]
         if wide["class"] in CLASSES:
             assert wide["class"] == row["class"]
-    assert any(row["class"] != wide["class"] for row, wide in zip(original, wider_rows))
+    assert any(row["robust_class"] != wide["robust_class"] for row, wide in zip(original, wider_rows))
     assert all(row["class"] != "free" for row in wider_rows)
+
+
+def test_execution_cost_changes_rewards_without_changing_global_tasks(generated):
+    output, summary, _ = generated
+    changed = output.parent / "execution_cost"
+    # 维持认知成本/动作成本为10，确保样例跨过执行模式切换点。
+    changed_summary = generator.generate_tasks(LAYOUT_PATH, changed, candidates_per_layout=4, cognitive_cost=5.0)
+    original = read_csv(output / "candidates.csv")
+    changed_rows = read_csv(changed / "candidates.csv")
+    assert summary["robust_class_counts"] == changed_summary["robust_class_counts"]
+    assert (output / "split.json").read_bytes() == (changed / "split.json").read_bytes()
+    for before, after in zip(original, changed_rows):
+        for field in before:
+            if field not in {"class", "accepted", "exclusion_reason", "planning_gap"} and not field.startswith("greedy_"):
+                assert before[field] == after[field]
+        if before["robust_class"] in CLASSES:
+            for mode, units in zip(CLASSES, (3, 2, 6)):
+                assert before[f"greedy_steps_{mode}"] == after[f"greedy_steps_{mode}"]
+                assert float(before[f"greedy_reward_{mode}"]) - float(after[f"greedy_reward_{mode}"]) == pytest.approx(
+                    (5.0 - summary["cognitive_cost"]) * units
+                )
+    assert any(before["class"] != after["class"] for before, after in zip(original, changed_rows))
+
+
+def test_parallel_generation_preserves_candidates_and_order(generated):
+    output, _, _ = generated
+    parallel = output.parent / "parallel"
+    generator.generate_tasks(LAYOUT_PATH, parallel, candidates_per_layout=4, workers=2)
+    for name in ("candidates", *CLASSES, "excluded", "optimal_sequences", "sequences"):
+        assert (output / f"{name}.csv").read_bytes() == (parallel / f"{name}.csv").read_bytes()

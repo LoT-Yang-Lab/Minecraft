@@ -56,8 +56,6 @@ def test_agent_libraries_expose_only_available_schemas(library, schemas, policy)
     assert meta.library == library and meta.schemas == schemas
     assert meta.weights.shape == (len(schemas), 5)
     assert meta.counts.shape == (len(schemas),)
-    assert meta.gram.shape == (len(schemas), 5, 5)
-    assert meta.target.shape == (len(schemas), 5)
     choices = {meta.select_schema(np.ones(5)) for _ in range(128)}
     assert choices == set(schemas)
 
@@ -65,32 +63,27 @@ def test_agent_libraries_expose_only_available_schemas(library, schemas, policy)
 @pytest.mark.parametrize("library,schema", [
     (library, schema) for library, schemas in AGENT_SCHEMAS.items() for schema in schemas
 ])
-def test_restricted_library_maps_selection_and_regression_rows(library, schema):
-    meta = MetaController(library=library, selection_policy="argmax", ridge=1)
+def test_restricted_library_maps_selection_and_update_rows(library, schema):
+    meta = MetaController(library=library, selection_policy="argmax", alpha=0.5)
     index = meta.schemas.index(schema)
     meta.weights[index, 0] = 1
     features = np.array([1., 0, 0, 0, 0])
     assert meta.select_schema(features) == schema
     assert meta.update(schema, features, 10) == 9
     assert meta.counts[index] == 1 and meta.counts.sum() == 1
-    assert meta.gram[index, 0, 0] == meta.gram.sum() == 1
-    assert meta.target[index, 0] == meta.target.sum() == 10
-    meta.fit()
     expected = np.zeros_like(meta.weights)
-    expected[index, 0] = 5
+    expected[index, 0] = 5.5
     np.testing.assert_array_equal(meta.weights, expected)
 
 
-def test_agents_do_not_share_weights_counts_or_statistics():
+def test_agents_do_not_share_weights_or_counts():
     weights = np.zeros((2, 5))
     first = MetaController(library="package", weights=weights)
     second = MetaController(library="package", weights=weights)
     first.update("Free", np.ones(5), 10)
-    first.fit()
     assert first.weights.any() and first.counts.sum() == 1
     np.testing.assert_array_equal(second.weights, weights)
     assert not second.counts.any()
-    assert not second.gram.any() and not second.target.any() and not second.reward_square.any()
     assert not np.shares_memory(first.weights, second.weights)
     assert not np.shares_memory(first.weights, weights)
 
@@ -118,64 +111,16 @@ def test_restricted_agents_finish_and_preserve_weights_during_evaluation(library
     assert record["cognitive_units"] == SCHEMA_UNITS[schema]
     np.testing.assert_array_equal(meta.weights, weights)
     assert not meta.counts.any()
-    assert not meta.gram.any() and not meta.target.any() and not meta.reward_square.any()
     agent.reset(env)
     assert agent.schema is agent.goal is agent.package is None
     np.testing.assert_array_equal(meta.weights, weights)
 
 
-def test_episode_regression_uses_only_observed_returns_and_defers_fit():
-    meta = MetaController(ridge=1)
-    meta.weights[:] = 1000
-    x = np.array([1., 0, 0, 0, 0])
-    before = meta.weights.copy()
-    assert meta.update("Package-all", x, 10) == -990
-    meta.update("Package-all", x, 10)
-    meta.update("Batch", x, 80)
-    np.testing.assert_array_equal(meta.weights, before)
-    np.testing.assert_array_equal(meta.counts, [2, 1, 0])
-    x[0] = 50
-    assert meta.gram[0, 0, 0] == 2 and meta.target[0, 0] == 20
-    error = meta.fit()
-    np.testing.assert_allclose(meta.weights[0], [20 / 3, 0, 0, 0, 0])
-    np.testing.assert_allclose(meta.weights[1], [40, 0, 0, 0, 0])
-    assert error == pytest.approx(np.sqrt((2 * (10 - 20 / 3) ** 2 + 40 ** 2) / 3))
-
-
-def test_cumulative_regression_matches_batch_ridge_at_every_update_boundary():
-    rng = np.random.default_rng(4)
-    meta = MetaController(ridge=1e-3)
-    x = np.column_stack((np.ones(231), rng.random((231, 3)), np.full(231, 0.08)))
-    rows = rng.integers(0, 3, len(x))
-    truth = rng.normal(size=(3, 5))
-    y = np.sum(truth[rows] * x, axis=1) + rng.normal(scale=0.2, size=len(x))
-    for end, (row, features, reward) in enumerate(zip(rows, x, y), 1):
-        prediction = meta.weights[row] @ features
-        assert meta.update(SCHEMAS[row], features, reward) == pytest.approx(reward - prediction)
-        if end not in (1, 17, 100, 200, len(x)):
-            continue
-        squared_error = 0.0
-        actual = meta.fit()
-        for index in range(3):
-            selected = rows[:end] == index
-            if not selected.any():
-                continue
-            observed, rewards = x[:end][selected], y[:end][selected]
-            expected = np.linalg.solve(observed.T @ observed + meta.ridge * np.eye(5), observed.T @ rewards)
-            np.testing.assert_allclose(meta.weights[index], expected, atol=1e-9)
-            np.testing.assert_allclose(meta.gram[index], observed.T @ observed, atol=1e-12)
-            np.testing.assert_allclose(meta.target[index], observed.T @ rewards, atol=1e-12)
-            squared_error += np.sum((rewards - observed @ expected) ** 2)
-        assert actual == pytest.approx(np.sqrt(squared_error / end), abs=1e-9)
-        assert meta.counts.sum() == end
-
-
 def test_unobserved_schema_keeps_its_weights():
-    meta = MetaController(ridge=1)
+    meta = MetaController()
     meta.weights[1] = [4, 3, 2, 1, 0]
     before = meta.weights[1].copy()
     meta.update("Package-all", np.array([1., 0, 0, 0, 0]), 10)
-    meta.fit()
     np.testing.assert_array_equal(meta.weights[1], before)
 
 
@@ -245,15 +190,14 @@ def test_agent_selects_once_and_records_only_at_trial_end(schema, cost, learn, m
     assert record["reward"] == pytest.approx(total - penalty)
     assert record["reward"] == pytest.approx(100 - env.step_cost * env.step_count - penalty)
     assert calls[0].shape == (5,) and calls[0][-1] == cost
+    expected_weights = weights.copy()
     if learn:
         index = SCHEMAS.index(schema)
-        np.testing.assert_allclose(agent.meta.gram[index], np.outer(calls[0], calls[0]))
-        np.testing.assert_allclose(agent.meta.target[index], calls[0] * record["reward"])
-        assert agent.meta.reward_square[index] == pytest.approx(record["reward"] ** 2)
-    else:
-        assert not agent.meta.gram.any() and not agent.meta.target.any()
-        assert not agent.meta.reward_square.any()
-    np.testing.assert_array_equal(agent.meta.weights, weights)
+        error = record["reward"] - weights[index] @ calls[0]
+        expected_weights[index] += agent.meta.alpha * error * calls[0]
+        assert record["prediction_error"] == pytest.approx(error)
+    np.testing.assert_allclose(agent.meta.weights, expected_weights)
+    weights = agent.meta.weights.copy()
     assert agent.meta.counts.sum() == int(learn)
     if schema == "Package-all":
         for a, b in zip(events[::2], events[1::2]):
@@ -481,7 +425,6 @@ def test_free_reconsiders_both_pickups_and_deliveries_after_interaction(monkeypa
     assert len(seen) == 1 and agent.goal == "A2"
 
 
-
 def test_grid_features_use_cell_positions_and_fixed_full_map_diameter(small_env):
     env = small_env
     features = build_schema_features(env.distances, env.targets, (0, 0, 0), cognitive_cost=0.5)
@@ -545,12 +488,12 @@ def test_cost_is_not_subtracted_again_from_meta_values(small_env):
 
 
 def test_cost_coefficient_is_learned_without_a_fixed_schema_slope():
-    meta = MetaController(ridge=1e-9)
-    for cost in (0., 0.2, 0.5, 0.7, 1.):
-        features = np.array([1, 0, 0, 0, cost])
-        meta.update("Package-all", features, 20 - 7 * cost)
-    meta.fit()
-    # 第五列是自由参数：该合成数据应拟合 -7，而非写死的 -3。
+    meta = MetaController(alpha=0.1)
+    for _ in range(1000):
+        for cost in (0., 0.2, 0.5, 0.7, 1.):
+            features = np.array([1, 0, 0, 0, cost])
+            meta.update("Package-all", features, 20 - 7 * cost)
+    # 第五列是自由参数，真实反馈能学到 -7，而非写死的 -3。
     np.testing.assert_allclose(meta.weights[0], [20, 0, 0, 0, -7], atol=1e-7)
 
 

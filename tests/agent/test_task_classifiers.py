@@ -1,5 +1,6 @@
 import csv
 import importlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -161,3 +162,80 @@ def test_mlp_uses_validation_checkpoint_and_ignores_test(comparison, monkeypatch
     assert model.epoch == checkpoint["best_epoch"] == 3
     assert checkpoint["epochs_run"] == len(history) == 5
     assert history[2]["training_loss"] == pytest.approx(1 / 3)
+
+
+@pytest.fixture
+def balanced_rows():
+    return [{"task_id": part_index * 3 + kind_index, "layout_id": part_index * 3 + kind_index,
+             "class": kind, "split": part}
+            for part_index, part in enumerate(("train", "validation", "test"))
+            for kind_index, kind in enumerate(("package", "batch", "free"))]
+
+
+@pytest.fixture
+def balanced_split(balanced_rows):
+    return {f"{part}_layout_ids": [row["layout_id"] for row in balanced_rows if row["split"] == part]
+            for part in ("train", "validation", "test")}
+
+
+@pytest.mark.parametrize("invalid, message", [
+    ("duplicate", "task_id重复"), ("overlap", "占位布局不能跨split"),
+    ("wrong_side", "归属不一致"), ("unbalanced", "等量"), ("unknown_split", "未知split"),
+])
+def test_comparison_rejects_duplicate_tasks_and_invalid_splits(comparison, balanced_rows, balanced_split,
+                                                            invalid, message):
+    if invalid == "duplicate":
+        balanced_rows.append(dict(balanced_rows[0]))
+    elif invalid == "overlap":
+        balanced_split["validation_layout_ids"].append(balanced_split["train_layout_ids"][0])
+    elif invalid == "wrong_side":
+        balanced_rows[3]["layout_id"] = balanced_rows[0]["layout_id"]
+    elif invalid == "unbalanced":
+        balanced_rows.pop()
+    else:
+        balanced_rows[0]["split"] = "block_1"
+    with pytest.raises(ValueError, match=message):
+        comparison.validate_dataset(balanced_rows, balanced_split)
+
+
+@pytest.mark.parametrize("source_metadata, expected_filter", [
+    ({"execution_filter": True, "execution_rule": "固定SR执行一致"}, True),
+    ({"execution_rule": "固定SR执行一致"}, True),
+    ({}, False),
+])
+def test_comparison_records_base_source_and_loads_legacy_metadata(
+        comparison, feature_inputs, balanced_rows, balanced_split, tmp_path, monkeypatch,
+        source_metadata, expected_filter):
+    frame, env = feature_inputs
+    rows = [{**frame[0], **row} for row in balanced_rows]
+    for name, selected in (("dataset", rows), *(
+            (part, [row for row in rows if row["split"] == part])
+            for part in ("train", "validation", "test"))):
+        with (tmp_path / f"{name}.csv").open("w", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(selected)
+    (tmp_path / "summary.json").write_text(json.dumps({
+        "step_cost": 0.1, "cost_range": [0, 0.1], **source_metadata,
+    }), encoding="utf-8")
+    (tmp_path / "split.json").write_text(json.dumps(balanced_split), encoding="utf-8")
+    (tmp_path / "grid_layout.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(comparison, "DeliveryEnv", lambda *args: env)
+    monkeypatch.setattr(comparison, "check_distance_features", lambda *args: {"tasks": len(args[0])})
+
+    class ProtocolSaved(Exception):
+        pass
+
+    def stop_before_fitting(**kwargs):
+        raise ProtocolSaved
+
+    monkeypatch.setattr(comparison, "LogisticRegression", stop_before_fitting)
+    output = tmp_path / "models"
+    with pytest.raises(ProtocolSaved):
+        comparison.run_comparison(tmp_path, output, tmp_path / "figures")
+    protocol = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+    assert protocol["source_dataset_kind"] == "base"
+    assert protocol["execution_filter"] is expected_filter
+    assert "未按20%优势筛选" in protocol["scope"]
+    assert "不核验SR执行一致性" in protocol["full21_label_check_scope"]
+    assert ("固定SR执行一致" in protocol["target"]) is expected_filter

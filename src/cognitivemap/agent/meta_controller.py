@@ -1,37 +1,32 @@
 import numpy as np
 
-from .features import RBF_CENTERS, VALUE_FEATURE_NAMES, build_value_features
+from .features import RELATION_FEATURE_NAMES, SPATIAL_FEATURE_NAMES, VALUE_FEATURE_NAMES
 from .schemas import AGENT_SCHEMAS
 
 
 class MetaController:
-    """每局选择一次 schema，用实际整局收益回归其入口价值。"""
+    """每局选择一次 schema，用实际整局收益在线学习线性入口价值。"""
 
     def __init__(self, weights=None, selection_policy="ucb", epsilon=0.1, beta=100.0,
-                 temperature=1.0, ridge=1e-3, rng=None, library="all", value_model="linear"):
+                 temperature=1.0, rng=None, library="all", feature_set="aggregate3", alpha=0.01):
         self.library = library
         self.schemas = AGENT_SCHEMAS[library]
-        self.value_model = value_model
-        size = build_value_features(np.zeros(5), value_model).shape[-1]
-        self.feature_names = VALUE_FEATURE_NAMES
-        if value_model == "rbf":
-            self.feature_names += tuple(f"RBF_{a:g}_{b:g}_{p:g}" for a, b, p in RBF_CENTERS)
-        self.weights = (np.zeros((len(self.schemas), size)) if weights is None
-                        else np.array(weights, dtype=np.float64, copy=True))
+        self.alpha = alpha
+        self.feature_set = feature_set
+        self.feature_names = {"aggregate3": VALUE_FEATURE_NAMES, "spatial3": SPATIAL_FEATURE_NAMES,
+                              "relations9": RELATION_FEATURE_NAMES}[feature_set]
         self.selection_policy = selection_policy
         self.epsilon = epsilon
         self.beta = beta
         self.temperature = temperature
-        self.ridge = ridge
         self.rng = rng if rng is not None else np.random.default_rng()
         self.counts = np.zeros(len(self.schemas), dtype=np.int64)
-        self.gram = np.zeros((len(self.schemas), size, size))
-        self.target = np.zeros((len(self.schemas), size))
-        self.reward_square = np.zeros(len(self.schemas))
+        self.weights = (np.zeros((len(self.schemas), len(self.feature_names))) if weights is None
+                        else np.array(weights, dtype=np.float64, copy=True))
 
     def get_values(self, features):
-        """由原始五维入口特征预测各 schema 的整局收益，支持批次。"""
-        return build_value_features(features, self.value_model) @ self.weights.T
+        """线性预测各 schema 的整局收益，支持单任务和批次输入。"""
+        return np.asarray(features, dtype=np.float64) @ self.weights.T
 
     def select_schema(self, features):
         values = self.get_values(features)
@@ -51,24 +46,10 @@ class MetaController:
         return self.schemas[int(selected)]
 
     def update(self, schema, features, reward):
+        """每局反馈后只更新实际执行的 schema 参数，返回更新前的预测误差。"""
         index = self.schemas.index(schema)
-        features = build_value_features(features, self.value_model)
-        error = float(reward - self.weights[index] @ features)
-        self.gram[index] += np.outer(features, features)
-        self.target[index] += features * reward
-        self.reward_square[index] += reward ** 2
+        features = np.asarray(features, dtype=np.float64)
+        error = float(reward - self.get_values(features)[index])
+        self.weights[index] += self.alpha * error * features
         self.counts[index] += 1
         return error
-
-    def fit(self):
-        """用累计统计做 ridge 回归，返回全部已观察样本的均方根误差。"""
-        residual = 0.0
-        for index, count in enumerate(self.counts):
-            if not count:
-                continue
-            gram, target = self.gram[index], self.target[index]
-            weights = np.linalg.solve(gram + self.ridge * np.eye(len(self.feature_names)), target)
-            self.weights[index] = weights
-            residual += self.reward_square[index] - 2 * weights @ target + weights @ gram @ weights
-        # 近乎精确拟合时，平方和相减可能产生极小的负舍入误差。
-        return float(np.sqrt(max(residual, 0.0) / self.counts.sum()))

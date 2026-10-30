@@ -1,6 +1,7 @@
 """使用认知成本区间内稳定的结构标签，比较五组特征的监督分类效果。"""
 
 import argparse
+from collections import Counter
 import copy
 import csv
 import hashlib
@@ -79,7 +80,7 @@ def build_features(frame, env):
 
 
 def check_distance_features(values, columns, labels, scale, step_cost=0.1, cost_range=(0.0, 0.1)):
-    """从21维距离恢复两端点最优结构；线性成本保证全区间稳定。"""
+    """只复核全局最优结构的区间稳定性；不核验SR执行一致性或收益优势。"""
     points = ("player", "A1", "A2", "A3", "B1", "B2", "B3")
     distances = np.zeros((len(values), 7, 7), dtype=np.int64)
     restored = np.rint(scale - (scale - 1) * values).astype(np.int64)
@@ -130,6 +131,26 @@ def score_predictions(scores, labels):
     }, confusion
 
 
+def validate_dataset(dataset, split):
+    """分类只使用唯一任务，且三类等量、占位布局不跨集合。"""
+    parts = ("train", "validation", "test")
+    if any(row["split"] not in parts for row in dataset):
+        raise ValueError("分类任务包含未知split")
+    if len({int(row["task_id"]) for row in dataset}) != len(dataset):
+        raise ValueError("分类任务task_id重复；不能将block重复题作为独立样本")
+    layout_sets = {part: set(map(int, split[f"{part}_layout_ids"])) for part in parts}
+    if any(layout_sets[a] & layout_sets[b] for a, b in combinations(parts, 2)):
+        raise ValueError("占位布局不能跨split")
+    frames = {part: [row for row in dataset if row["split"] == part] for part in parts}
+    for part, rows in frames.items():
+        counts = Counter(row["class"] for row in rows)
+        if set(counts) != set(KINDS) or len(set(counts.values())) != 1:
+            raise ValueError(f"{part}必须包含等量的Package、Batch、Free任务")
+        if not {int(row["layout_id"]) for row in rows} <= layout_sets[part]:
+            raise ValueError(f"{part}任务布局与split.json归属不一致")
+    return frames
+
+
 def plot_comparison(summary, confusions, history, protocol, figure_dir):
     """使用同一色标比较准确率；最佳配置与学习曲线只由验证集选择。"""
     import matplotlib
@@ -169,9 +190,12 @@ def plot_comparison(summary, confusions, history, protocol, figure_dir):
     fig.suptitle("五组格子距离特征：三类任务的监督分类", fontsize=15)
     fig.colorbar(im, ax=axes, shrink=0.8, format=PercentFormatter(1), label="分类准确率")
     lower, upper = protocol["cost_range"]
+    source_rule = ("全局区间稳定＋固定SR执行一致" if protocol["execution_filter"]
+                   else "全局区间稳定；历史来源未声明SR执行一致性筛选")
     fig.text(0.5, -0.01,
              "三类等量；占位布局不跨集合；输入不含最优序列或成本优势；随机分类基线33.3%\n"
-             f"标签不依赖SR；每动作成本{protocol['step_cost']:g}，认知成本c∈[{lower:g}, {upper:g}]；MLP：三个种子均值±样本标准差（非置信区间）\n"
+             f"{source_rule}；分类数据来自基础池，未按20%优势筛选\n"
+             f"每动作成本{protocol['step_cost']:g}，认知成本c∈[{lower:g}, {upper:g}]；MLP：三个种子均值±样本标准差（非置信区间）\n"
              "MLP只用验证集选epoch；普通SVM未加入编号对称核；这些结果是特征诊断，不是RL成绩",
              ha="center", va="top", fontsize=10, color="#475569")
     save(fig, "feature_accuracy")
@@ -228,12 +252,16 @@ def run_comparison(data_dir=BASE / "task_classification/datasets",
     data_dir, output_dir = Path(data_dir), Path(output_dir)
     data_summary = json.loads((data_dir / "summary.json").read_text(encoding="utf-8"))
     step_cost, cost_range = data_summary["step_cost"], tuple(data_summary["cost_range"])
+    source_dataset_kind = data_summary.get("source_dataset_kind", "base")
+    if source_dataset_kind != "base":
+        raise ValueError("监督分类比较须使用基础池数据")
+    execution_filter = data_summary.get("execution_filter", "execution_rule" in data_summary)
     figures = Path(figure_dir) if figure_dir else BASE.parents[2] / "figures/task_classification"
     output_dir.mkdir(parents=True, exist_ok=True)
     with (data_dir / "dataset.csv").open(newline="", encoding="utf-8") as file:
         dataset = list(csv.DictReader(file))
-    frames = {part: [row for row in dataset if row["split"] == part]
-              for part in ("train", "validation", "test")}
+    split = json.loads((data_dir / "split.json").read_text(encoding="utf-8"))
+    frames = validate_dataset(dataset, split)
     env = DeliveryEnv(data_dir / "grid_layout.json", frames["train"][0])
     built = {part: build_features(rows, env) for part, rows in frames.items()}
     labels = {part: np.asarray([KINDS.index(row["class"]) for row in rows]) for part, rows in frames.items()}
@@ -242,19 +270,23 @@ def run_comparison(data_dir=BASE / "task_classification/datasets",
     paths = [data_dir / name for name in ("dataset.csv", "train.csv", "validation.csv", "test.csv", "summary.json", "grid_layout.json", "split.json")]
     protocol = {
         "status": "protocol_locked", "data_dir": str(data_dir.resolve()), "classes": list(KINDS),
+        "source_dataset_kind": source_dataset_kind, "execution_filter": execution_filter,
+        "source_pool_description": data_summary.get("source_pool_description", data_summary.get("label_rule", "")),
         "task_counts": {part: len(rows) for part, rows in frames.items()},
-        "target": "90条合法顺序互斥分为Package6/Batch36/Free48；认知成本区间全部最优顺序同类，不使用SR",
+        "target": "90条合法顺序互斥分为Package6/Batch36/Free48；全局认知成本区间全部最优顺序同类"
+                  + ("；固定SR执行一致" if execution_filter else "；历史来源未声明SR执行一致性筛选"),
         "step_cost": step_cost, "cost_range": list(cost_range),
         "groups": {group: {"label": GROUPS[group], "dimension": len(names), "columns": names}
                    for group, names in built["train"][1].items()},
         "feature_rule": "固定格子地图直径L；c=(L-d)/(L-1)，仅由目标和起点的格子BFS距离计算",
         "scale": int(env.distances.max()), "full21_label_check": checks,
+        "full21_label_check_scope": "仅复核全局最优结构的区间稳定性；不核验SR执行一致性或收益优势",
         "models": {"logistic": {"C": 1.0, "max_iter": 3000, "solver": "lbfgs"},
                    "svm": {"C": 10.0, "gamma": "scale", "kernel": "rbf", "break_ties": True, "decision_function_shape": "ovr"},
                    "mlp": {**MLP_PARAMS, "seeds": [0, 1, 2], "max_epochs": 500, "patience": 40}},
         "preprocessing": "各特征组StandardScaler仅拟合train，所有模型共享该组Scaler",
         "selection": "配置预先固定；MLP逐epoch按外部validation准确率优先、交叉熵其次选检查点；全部锁定后才评test",
-        "scope": "完整外围房间占位与配对布局生成格子任务，不按房间中心类别预筛选；每房至多一个目标、player固定中心，仅保留认知成本全区间稳定结构后等量抽样；划分和模型比较属探索性监督诊断，不是RL成绩；21维规则核验不是学习成绩",
+        "scope": "完整外围房间占位与配对布局生成格子任务，不按房间中心类别预筛选；每房至多一个目标、player固定中心；分类数据来自基础池，未按20%优势筛选；划分和模型比较属探索性监督诊断，不是RL成绩；21维规则核验仅覆盖全局区间稳定阶段，不是学习成绩",
         "input_sha256": {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths},
         "code_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "versions": {name: version(name) for name in ("numpy", "scikit-learn", "joblib")},

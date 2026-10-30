@@ -7,9 +7,13 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+from types import SimpleNamespace
 
 import numpy as np
 
+from cognitivemap.agent import SRController
+from cognitivemap.agent.normative import build_navigation_steps
+from cognitivemap.agent.task_filter import classify_execution
 from cognitivemap.task.grid import build_grid, build_grid_distances
 from cognitivemap.task.optimal import CLASSES, EVENTS, classify_cost_interval
 
@@ -39,10 +43,12 @@ def sample_layouts(rows, count, rng):
 
 def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classification/datasets",
                   train_per_class=1600, evaluation_per_class=200, seed=0):
-    """复用基础任务的占位布局划分，等量抽样并逐个重新核验成本区间标签。"""
+    """从原基础池等量抽样；复用占位布局划分，不按20%收益优势筛选。"""
     source_dir, output_dir = Path(source_dir), Path(output_dir)
     layout_path, split_path = source_dir / "grid_layout.json", source_dir / "split.json"
     source_summary = json.loads((source_dir / "summary.json").read_text(encoding="utf-8"))
+    if source_summary.get("source_dataset_kind", "base") != "base":
+        raise ValueError("监督分类数据必须从原基础池抽样，不能使用高优势池")
     step_cost, cost_range = source_summary["step_cost"], tuple(source_summary["cost_range"])
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     split = json.loads(split_path.read_text(encoding="utf-8"))
@@ -52,6 +58,13 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
     assert all(not layout_sets[a] & layout_sets[b] for a, b in pairs)
     cells, distances = build_grid_distances(build_grid(layout))
     indices = {tuple(pos): i for i, pos in enumerate(cells)}
+    execution_filter = "execution_rule" in source_summary
+    if execution_filter:
+        sr = SRController(gamma=source_summary["gamma_sr"], action_cost=step_cost,
+                          goal_reward=source_summary["navigation_goal_reward"])
+        sr.reset(tuple(tuple(np.flatnonzero(row == 1)) for row in distances))
+        navigation_steps = build_navigation_steps(sr)
+        env = SimpleNamespace(step_cost=step_cost, completion_bonus=source_summary["completion_bonus"])
     frames, capacity = {part: [] for part in parts}, {part: {} for part in parts}
     source_paths = [layout_path, source_dir / "summary.json", split_path]
     for kind_index, kind in enumerate(CLASSES):
@@ -77,6 +90,14 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
                 assert result["optimal_types"] == (kind,) and result["interval_min_margin"] > 0
                 for name in ("min_moves", "total_steps", "min_package", "min_batch", "min_free", "optimal_count"):
                     assert int(row[name]) == result[name]
+                if execution_filter:
+                    env.start_pos, env.targets = start, targets
+                    execution = classify_execution(env, sr, navigation_steps, kind, source_summary["cognitive_cost"])
+                    assert execution["accepted"] and execution["greedy_best_mode"] == row["greedy_best_mode"] == kind
+                    assert "+".join(map(str, execution["greedy_sequence_ids"])) == row["greedy_sequence_ids"]
+                    for mode in CLASSES:
+                        assert np.isclose(execution[f"greedy_reward_{mode}"], float(row[f"greedy_reward_{mode}"]),
+                                          rtol=0, atol=1e-10)
                 frames[part].append({**row, "split": part,
                                      "optimal_sequence_ids": "+".join(map(str, result["optimal_sequence_ids"]))})
 
@@ -107,8 +128,14 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
     shutil.copyfile(layout_path, output_dir / "grid_layout.json")
     shutil.copyfile(split_path, output_dir / "split.json")
     code_paths = [Path(__file__), ROOT / "src/cognitivemap/task/optimal.py", ROOT / "src/cognitivemap/task/grid.py"]
+    if execution_filter:
+        code_paths.extend(ROOT / f"src/cognitivemap/agent/{name}.py"
+                          for name in ("task_filter", "normative", "sr_controller", "schemas"))
     summary = {
         "seed": seed, "train_per_class": train_per_class, "evaluation_per_class": evaluation_per_class,
+        "source_dataset_kind": "base", "execution_filter": execution_filter,
+        "source_pool_description": source_summary.get("pool_description", source_summary.get(
+            "class_rule", "全局认知成本区间稳定；历史来源未声明SR执行一致性筛选")),
         "task_count": len(dataset), "class_counts": dict(Counter(row["class"] for row in dataset)),
         "step_cost": step_cost, "cost_range": list(cost_range),
         "cognitive_units": {"package": 3, "batch": 2, "free": 6},
@@ -118,7 +145,7 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
         "source_dir": str(source_dir.resolve()), "split_path": str(split_path.resolve()),
         "label_rule": "具体格子90条合法顺序按互斥Package6/Batch36/Free48计费；认知成本区间两个端点全部最优顺序同类，严格优于其他类别；允许同类并列",
         "class_rule": "Package为三个连续AiBi块；Batch为AAABBB；Free为其余合法事件结构",
-        "sampling_rule": "复用源任务的占位layout_id划分；每类每集合按布局轮转、布局内无放回抽取，不按成本优势额外筛选",
+        "sampling_rule": "从原基础池复用占位layout_id划分；每类每集合按布局轮转、布局内无放回抽取，未按20%收益优势筛选",
         "feature_scope": "输入只由任务坐标构造；类别、顺序、步数、成本和任务编号均不作为特征",
         "source_scope": "真实格子任务直接按最优序列分类，不按房间中心类别预筛选；每房至多一个目标，player固定中心",
         "input_sha256": {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() for path in source_paths},
@@ -126,6 +153,12 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
         "output_sha256": {name: hashlib.sha256((output_dir / name).read_bytes()).hexdigest()
                           for name in ("dataset.csv", "train.csv", "validation.csv", "test.csv", "grid_layout.json", "split.json")},
     }
+    if execution_filter:
+        summary.update({name: source_summary[name] for name in
+                        ("cognitive_cost", "completion_bonus", "gamma_sr", "navigation_goal_reward",
+                         "tie_rtol", "tie_atol", "execution_rule")})
+        summary["label_rule"] += "；固定SR唯一收益最佳模式及其全部事件分支结构必须同类"
+        summary["execution_checks"] = len(seen_tasks)
     (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return summary
 
