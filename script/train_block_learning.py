@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.agent.features import RELATION_FEATURE_NAMES
 from cognitivemap.task import DeliveryEnv
 from script.agent_execution import build_navigation_routes, load_tasks, prepare_features, run_episode
 
@@ -42,13 +43,16 @@ def _sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def make_meta(alpha=0.01, epsilon=0.5, initial_value=30.0, seed=0, block=1):
+def make_meta(alpha=0.01, epsilon=0.5, initial_value=30.0, seed=0, block=1,
+              feature_set="spatial3", rbf_centers=None, rbf_width=1.0):
     """每个条件均以相同三行截距初始化；block之间使用独立随机流。"""
-    initial = np.zeros((3, 4))
+    size = len(RELATION_FEATURE_NAMES) if feature_set == "relations9" else len(FEATURES)
+    initial = np.zeros((3, size + (len(rbf_centers) if rbf_centers is not None else 0)))
     initial[:, 0] = initial_value
-    return MetaController(weights=initial, library="all", feature_set="spatial3",
+    extra = {} if rbf_centers is None else {"rbf_centers": rbf_centers, "rbf_width": rbf_width}
+    return MetaController(weights=initial, library="all", feature_set=feature_set,
                           selection_policy="epsilon_greedy", epsilon=epsilon,
-                          alpha=alpha, rng=np.random.default_rng([seed, block, 1]))
+                          alpha=alpha, rng=np.random.default_rng([seed, block, 1]), **extra)
 
 
 def evaluate(meta, features, validation, schedule, block, seed, trial):
@@ -90,7 +94,7 @@ def summarize_history(frame):
     return pd.DataFrame(rows)
 
 
-def build_inputs(data_dir):
+def build_inputs(data_dir, feature_set="spatial3"):
     """从完整master坐标去重拟合标准化；validation和收益不参与拟合。"""
     data_dir = Path(data_dir)
     source = json.loads((data_dir / "summary.json").read_text(encoding="utf-8"))
@@ -122,7 +126,7 @@ def build_inputs(data_dir):
                       completion_bonus=source["completion_bonus"], step_cost=step_cost)
     master_tasks = load_tasks(data_dir / "master.csv", env)
     validation_tasks = load_tasks(data_dir / "validation.csv", env)
-    master_features = prepare_features(master_tasks, env, cognitive_cost, "spatial3")
+    master_features = prepare_features(master_tasks, env, cognitive_cost, feature_set)
     unique = {}
     lookup = {}
     for index, task in enumerate(master_tasks):
@@ -143,7 +147,7 @@ def build_inputs(data_dir):
     mean[0], std[0] = 0., 1.
     std[std == 0] = 1.
     validation = {
-        "features": prepare_features(validation_tasks, env, cognitive_cost, "spatial3"),
+        "features": prepare_features(validation_tasks, env, cognitive_cost, feature_set),
         "returns": np.asarray([[float(row[f"greedy_reward_{kind}"]) for kind in KINDS]
                                for row in validation_rows]),
         "labels": np.asarray([KINDS.index(row["class"]) for row in validation_rows]),
@@ -189,9 +193,11 @@ def build_inputs(data_dir):
 
 
 def train_condition(env, sr, routes, dataset, validation, validation_features, schedule, block, seed,
-                    alpha=.01, epsilon=.5, initial_value=30., cognitive_cost=.1):
+                    alpha=.01, epsilon=.5, initial_value=30., cognitive_cost=.1,
+                    meta=None, feature_names=FEATURES):
     """单个block/课程：真实执行一次，再以同一标准化特征更新所选行一次。"""
-    meta = make_meta(alpha, epsilon, initial_value, seed, block)
+    if meta is None:
+        meta = make_meta(alpha, epsilon, initial_value, seed, block)
     navigator = copy.copy(sr)
     navigator.rng = np.random.default_rng([seed, block, 2])
     agent = HRLAgent(meta, navigator, cognitive_cost=cognitive_cost)
@@ -215,7 +221,7 @@ def train_condition(env, sr, routes, dataset, validation, validation_features, s
                         "schema": schema, "forced": index in forced, "reward": record["reward"],
                         "steps": record["steps"], "cognitive_penalty": record["cognitive_penalty"],
                         "predicted": predicted, "error": error, "events": record["events"],
-                        **dict(zip(FEATURES, map(float, features)))})
+                        **dict(zip(feature_names, map(float, features)))})
         trace.append(meta.weights.copy())
         history.append(evaluate(meta, validation_features, validation, schedule, block, seed, index + 1))
     return history, samples, np.asarray(trace), meta
@@ -244,32 +250,38 @@ def check_prefixes(weights, datasets, block_ids, schedules):
 
 
 def run_training(data_dir=DEFAULT_DATA, output_dir=DEFAULT_OUTPUT, alpha=.01, epsilon=.5,
-                 initial_value=30., seed=0):
+                 initial_value=30., seed=0, *, feature_set="spatial3", rbf_centers=None,
+                 rbf_width=1., inputs=None, source_files_extra=()):
     """默认20个block、四课程共8400次真实反馈；验证只用于描述轨迹。"""
     if not np.isfinite(alpha) or alpha <= 0 or not 0 <= epsilon <= 1 or not np.isfinite(initial_value) or seed < 0:
         raise ValueError("alpha须为有限正数，epsilon须在[0,1]，initial_value须有限，seed须非负")
     data_dir, output_dir = Path(data_dir), Path(output_dir)
-    env, sr, datasets, validation, block_ids, schedules, arrays, source, hashes = build_inputs(data_dir)
+    env, sr, datasets, validation, block_ids, schedules, arrays, source, hashes = (
+        build_inputs(data_dir, feature_set) if inputs is None else inputs)
+    feature_names = RELATION_FEATURE_NAMES if feature_set == "relations9" else FEATURES
     routes = build_navigation_routes(sr)
     source_files = [Path(__file__), ROOT / "script/agent_execution.py",
                     *sorted((ROOT / "src/cognitivemap/agent").glob("*.py")),
-                    *sorted((ROOT / "src/cognitivemap/task").glob("*.py"))]
+                    *sorted((ROOT / "src/cognitivemap/task").glob("*.py")), *source_files_extra]
     settings = {"data_dir": str(data_dir.resolve()), "output_dir": str(output_dir.resolve()),
                 "alpha": alpha, "epsilon": epsilon, "initial_value": initial_value, "seed": seed,
                 "n_blocks": len(block_ids), "block_ids": block_ids, "schedules": schedules,
                 "normalization_count": len(arrays["normalization_task_ids"]),
                 "normalization_mean": arrays["mean"].tolist(), "normalization_std": arrays["std"].tolist(),
-                "validation_count": len(validation["labels"]), "feature_set": "spatial3",
-                "features": list(FEATURES), "schemas": list(SCHEMAS), "library": "all", "value_model": "linear",
+                "validation_count": len(validation["labels"]), "feature_set": feature_set,
+                "features": list(feature_names), "schemas": list(SCHEMAS), "library": "all",
+                "value_model": "linear" if rbf_centers is None else "fixed_rbf",
+                "rbf_centers": None if rbf_centers is None else np.asarray(rbf_centers).tolist(),
+                "rbf_width": float(rbf_width),
                 "step_cost": env.step_cost, "cognitive_cost": source["cognitive_cost"],
                 "completion_bonus": source["completion_bonus"], "gamma_sr": sr.gamma,
                 "navigation_goal_reward": sr.goal_reward, "selection_policy": "epsilon_greedy",
                 "input_sha256": hashes,
                 "source_sha256": {str(path.relative_to(ROOT)): _sha256(path) for path in source_files},
-                "normalization_rule": "完整master按task_id去重，仅从实际坐标构造CA/CB/CP拟合总体均值/标准差(ddof=0)；bias均值0标准差1；不用validation或收益",
-                "initialization_rule": "每block每课程独立初始化3x4矩阵，三行均为[initial_value,0,0,0]；不继承任何其他课程经验",
+                "normalization_rule": "完整master按task_id去重，仅从实际坐标构造输入特征拟合总体均值/标准差(ddof=0)；bias均值0标准差1；不用validation或收益",
+                "initialization_rule": "每block每课程独立初始化；三行截距均为initial_value，其余参数为0；不继承任何其他课程经验",
                 "guide_rule": "每个声明阶段前6局为两轮独立permutation(3)，每模式恰好两次；其后epsilon探索",
-                "update_rule": "每局HRLAgent真实执行一个schema；只用实际收益对该行一次Meta.update(online)：w += alpha*(R-w@f)*f；f为标准化特征",
+                "update_rule": "每局HRLAgent真实执行一个schema；只用实际收益对该行一次Meta.update：w += alpha*(R-w@phi)*phi；phi为标准化输入及可选固定RBF展开",
                 "navigation_rule": "run_episode+build_navigation_routes压缩唯一动作链，实际采样随机分支且保留每步随机数消耗；不使用期望收益代替反馈",
                 "evaluation_rule": "固定同一validation在t=0及每次更新后只读Q；argmax并列按np.isclose(rtol=0,atol=1e-10)均分；不学习、探索或消耗训练RNG",
                 "rng_seeds": {"meta": "[seed,block,1]", "navigation": "[seed,block,2]", "guide": "[seed,block,8]"},
@@ -282,9 +294,11 @@ def run_training(data_dir=DEFAULT_DATA, output_dir=DEFAULT_OUTPUT, alpha=.01, ep
     for name in schedules:
         traces, models[name] = [], {}
         for block in block_ids:
+            meta = make_meta(alpha, epsilon, initial_value, seed, block, feature_set, rbf_centers, rbf_width)
             current, records, trace, meta = train_condition(
                 env, sr, routes, datasets[block, name], validation, arrays["validation_standardized_features"],
-                name, block, seed, alpha, epsilon, initial_value, source["cognitive_cost"])
+                name, block, seed, alpha, epsilon, initial_value, source["cognitive_cost"],
+                meta=meta, feature_names=feature_names)
             history.extend(current)
             samples.extend(records)
             traces.append(trace)
@@ -298,7 +312,7 @@ def run_training(data_dir=DEFAULT_DATA, output_dir=DEFAULT_OUTPUT, alpha=.01, ep
     summarized = summarize_history(frame)
     summarized.to_csv(output_dir / "summary.csv", index=False)
     np.savez(output_dir / "weights.npz", **weights, block_ids=block_ids,
-             mean=arrays["mean"], std=arrays["std"])
+             mean=arrays["mean"], std=arrays["std"], feature_names=meta.feature_names)
     joblib.dump(models, output_dir / "models.joblib")
     summary = {"n_blocks": len(block_ids), "block_ids": block_ids, "history_rows": len(history),
                "sample_rows": len(samples), "normalization_count": settings["normalization_count"],

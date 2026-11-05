@@ -49,11 +49,11 @@ def sample_navigation(sr, routes, player_pos, target_pos):
     return steps
 
 
-def run_episode(agent, env, task, routes, learn=True, schema=None):
+def run_episode(agent, env, task, routes, learn=True, schema=None, features=None):
     """用真实 Agent 选择目标和交互；仅省去唯一动作链中的重复 Python 调用。"""
     env.start_pos, env.targets = task["start_pos"], task["targets"]
     obs, _ = env.reset()
-    agent.reset(env, schema=schema)
+    agent.reset(env, schema=schema, features=features)
     events = []
     while True:
         action = agent.get_action(obs)
@@ -64,8 +64,9 @@ def run_episode(agent, env, task, routes, learn=True, schema=None):
             steps = sample_navigation(agent.sr, routes, env.player_pos, target)
             env.player_pos = target
             env.step_count += steps
-            agent.reward -= steps * env.step_cost
+            agent.reward -= steps * (1 if agent.reward_mode == "movement" else env.step_cost)
             agent.steps += steps
+            agent.movement_steps += steps
             obs = env._get_obs()
             action = agent.get_action(obs)
         obs, reward, done, _, info = env.step(action)

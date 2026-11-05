@@ -1,6 +1,8 @@
-# 当前模型：线性模式选择、目标选择与SR导航
+# 当前模型：模式价值学习、目标选择与SR导航
 
-当前主流程为：分析1构建任务与验证特征；[分析2](../notebooks/2_agent_sequential_learning.ipynb)执行线性Agent的独立block学习。Meta只保留标准线性价值预测与逐反馈在线更新，不保留其他价值模型、批量拟合或兼容旧模型的适配分支。
+新增对照接口见[Tabular full、Linear full 与共同 Free-only](agent_comparison.md)：原始三维房间距离、开局程序 softmax、固定事件 softmax、整局移动回报。以下章节描述现有分析2—4的设置，其历史结果尚未迁移到该对照。
+
+当前主流程为：分析1构建任务与验证特征；[分析2](../notebooks/2_agent_sequential_learning.ipynb)执行三维线性Agent的独立block学习；[分析3](../notebooks/3_agent_rbf_learning.ipynb)使用九维固定RBF；[分析4](../notebooks/4_agent_neural_learning.ipynb)使用九维小型神经网络。分析3、4各自保留九维线性对照。所有Agent仅根据实际执行模式的收益逐trial更新，不使用批量拟合或反事实反馈。
 
 ## 1．环境与状态
 
@@ -69,7 +71,7 @@ z=\left[1,\frac{C_A-\mu_A}{\sigma_A},
 
 偏置保持1；所有block、验证任务和学习率共用相同标准化，不使用验证坐标或奖励拟合μ、σ。特征模块保留其他距离编码供独立特征分析使用，它们不构成不同的Meta价值模型。
 
-## 5．唯一的Meta价值模型
+## 5．分析2的线性Meta价值模型
 
 三个模式各有一组独立参数：
 
@@ -96,7 +98,7 @@ schema = meta.select_schema(features)
 error = meta.update(schema, features, reward)
 ```
 
-不需要也不存在独立的`fit()`步骤。核心类支持不同合法策略库和argmax、ε-greedy、softmax、UCB选择策略；它们共用同一个线性价值模型。分析2仅使用全部三模式和ε-greedy。
+不需要也不存在独立的`fit()`步骤。核心类支持不同合法策略库和argmax、ε-greedy、softmax、UCB选择策略；它们共用同一个线性参数更新规则。分析2仅使用全部三模式和ε-greedy。分析3的可选固定RBF映射见第11节。
 
 ## 6．分析2的初始化与探索
 
@@ -177,3 +179,89 @@ CI_{95\%}=\bar\pi_C(t)\pm t_{0.975,19}\frac{s_C(t)}{\sqrt{20}}.
 数据位于 `data/maps/rooms_center_001/task_datasets/`：0.01基线在`block_learning/`，其余α在`block_learning_rates/alpha_*/`。各目录保存实际反馈`samples.csv`、逐trial验证`history.csv`、汇总`summary.csv`、权重`weights.npz`、输入`inputs.npz`和完整线性模型`models.joblib`。来源指纹记录于`settings.json`，参数或代码变化时会重新运行。
 
 图保存在 `figures/block_learning/`，并直接嵌入Notebook。分析1的SVM、MLP等属于监督特征诊断，不属于Agent模型；这些独立分类分析保留。
+
+## 11．分析3：九维固定RBF在线学习
+
+分析3使用三组匹配AB关系、三组AA关系、三组BB关系，共九项实际格子接近度，顺序见`RELATION_PAIRS`。与分析2相同，只从master按task_id去重后的3,086个训练盘面拟合固定均值和标准差；不使用验证坐标、标签或收益。
+
+令x为标准化后的九维向量，固定高斯映射为
+
+\[
+\phi_k(x)=\exp\left(-\frac{\|x-\mu_k\|^2}{2\sigma^2}\right),\qquad
+\psi(x)=[1,x_1,\ldots,x_9,\phi_1(x),\ldots,\phi_8(x)]^\top.
+\]
+
+8个中心通过去重训练特征上的KMeans确定（n_init=10、random_state=0）。宽度取每个中心到其他最近中心距离的中位数，当前σ=2.588912393066399。映射在所有block、模式、结构和学习率之间固定共用，训练反馈不更新μ或σ。
+
+九维线性对照使用偏置加九项输入，共30个可学习参数；固定RBF使用18项，共54个。两者都执行
+
+\[
+Q_C(x)=w_C^\top\psi(x),\qquad
+w_C\leftarrow w_C+\alpha(R-Q_C(x))\psi(x).
+\]
+
+线性对照的ψ仅含前10项。构造Meta时传入`rbf_centers`和`rbf_width`即可启用；`get_values`与`update`接收包含偏置的原始标准化特征并自动追加激活，调用方不重复展开。中心不含偏置列。`rbf_centers=None`时沿用标准线性路径。
+
+分析3读取与分析2相同的四结构、20个block、600题固定验证集和五种学习率；ε=0.5、初始Q=30、每阶段前6局均衡体验、SR执行及成本不变。每次只用实际所选模式的真实整局收益更新一次，共84,000次反馈；不输入反事实奖励。主图沿用分析2的五种学习率策略曲线、同结构学习率对照和α=0.01逐block轨迹；线性模型对照作为补充，不根据验证表现选择最优配置。
+
+结果中每个trial记录三策略比例、最优模式命中率及期望收益损失，按20个block计算95% t区间。终点另外按相同block计算配对差值及区间；不将两个边际区间相减，也不进行事后最优checkpoint筛选。配对区间未作多重比较校正，属于探索性结果。
+
+本次α=0.01下的终点：
+
+| 训练结构 | 九维线性命中 | 固定RBF命中 | 九维线性收益损失 | 固定RBF收益损失 |
+|---|---:|---:|---:|---:|
+| 30P→30B | 61.95% | 58.65% | 4.938 | 5.169 |
+| 30P→60B | 63.25% | 48.22% | 4.479 | 6.116 |
+| 30P→30B→30F | 64.13% | 57.31% | 4.384 | 5.068 |
+| 30P→60B→90F | 56.83% | 53.81% | 5.010 | 5.331 |
+
+该固定映射未改善当前混合验证集上的终点表现，不能据此认为所有非线性表征都无效。固定RBF增加了非负激活，平均输入平方范数由10.000变为11.533，独立抽取两训练盘面的平均特征内积由1.000变为2.345。由
+
+\[
+\Delta Q_C(x')=\alpha\delta\,\psi(x')^\top\psi(x)
+\]
+
+可见追加RBF也改变了更新尺度和跨盘面耦合，可能强化最近阶段的整体选择倾向；本实验未把它确认为性能下降的唯一原因。
+
+训练入口为`script/train_rbf_blocks.py`，图由`script/plot_rbf_blocks.py`生成，展示见[分析3](../notebooks/3_agent_rbf_learning.ipynb)。输出在`task_datasets/rbf_block_learning/`，图在`figures/rbf_block_learning/`。`common_inputs.npz`保存标准化、训练／验证ID与固定映射；各模型及学习率子目录保存完整反馈、权重、模型、验证统计和来源指纹。`paired_final.csv`保存终点配对差值。分析2的原三维线性数据保留。
+
+## 12．分析4：可学习小网络
+
+输入x为分析3相同的标准化九维接近度。三个模式各有独立网络，不共享参数：
+
+\[
+h_C=\tanh(W_Cx+b_C),\qquad
+\widehat Q_C(x)=v_C^\top h_C+a_C.
+\]
+
+其中W为4×9，b、v各4维，a为标量，每模式45个参数，共135个。初始W在±√(6/13)内均匀抽样，b=v=0，a=30。初始化使用独立随机流，不消耗动作与模式选择的随机数。
+
+执行模式C后取得实际整局收益R，最小化本次平方误差的一半。先用全部旧参数计算
+
+\[
+\delta=R-\widehat Q_C(x),\qquad
+d_C=v_C\odot(1-h_C^2),
+\]
+
+再同时更新
+
+\[
+W_C\leftarrow W_C+\alpha\delta\,d_Cx^\top,\qquad
+b_C\leftarrow b_C+\alpha\delta\,d_C,
+\]
+\[
+v_C\leftarrow v_C+\alpha\delta\,h_C,\qquad
+a_C\leftarrow a_C+\alpha\delta.
+\]
+
+其他模式参数保持不变。由于初始v=0，该模式首次反馈的隐藏层梯度为0；输出权重变化后，后续反馈可以更新隐藏层。这里是普通SGD，没有固定基函数、经验回放、Adam、梯度裁剪或奖励变换，也没有多步bootstrap项。
+
+`NeuralMetaController`沿用`get_values`、`select_schema`、`update`接口。外部输入仍包含原偏置列，网络只读取后九项；所有层参数按模式保存在`weights`中，便于保存完整逐trial轨迹。
+
+训练入口为`script/train_neural_blocks.py`。四结构、20个独立block、五种学习率、阶段均衡体验、ε=0.5、实际SR执行、收益与600题验证集均与分析2一致；共84,000次真实反馈。分析4的九维线性对照与分析3的九维线性对照在相同种子下完全一致。相同α不代表不同模型的梯度尺度或更新幅度相同。
+
+主图沿用第9节π定义和block置信区间：五种学习率各一张2×2图、四张同结构学习率对照、四张α=0.01逐block图，以及阶段末比例表。补充图展示线性对照的命中率与收益损失、五种学习率终点比较、隐藏层参数相对初始化的均方根位移。后者只检验隐藏层是否变化，不代表学到了有效表征。
+
+本次α=0.01的小网络最终命中率依四结构顺序为57.75%、49.90%、54.48%、50.08%；期望收益损失为5.376、5.914、5.521、5.796。该设定未优于九维线性对照，不能把采用非线性模型本身视为性能改善。
+
+结果保存到`task_datasets/neural_block_learning/`，图在`figures/neural_block_learning/`，展示见[分析4](../notebooks/4_agent_neural_learning.ipynb)。共同输入、完整模型、逐trial反馈、参数轨迹、验证统计及终点配对差值均保存；所有预设学习率都展示，不依据验证表现挑选模型。

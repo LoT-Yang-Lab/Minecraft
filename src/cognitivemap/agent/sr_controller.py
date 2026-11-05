@@ -40,6 +40,15 @@ class SRController:
         """分别读出各单目标奖励的当前状态价值，不合并候选奖励。"""
         return self.goal_reward * self.sr_matrix[player_pos, target_positions]
 
+    def get_goal_probs(self, player_pos, target_positions, temperature=None):
+        """固定事件策略；温度为 None 时沿用最大价值并列均分。"""
+        values = self.get_goal_values(player_pos, target_positions)
+        if temperature is None:
+            best = np.isclose(values, values.max(), rtol=0, atol=1e-10)
+            return best / best.sum()
+        probs = np.exp((values - values.max()) / temperature)
+        return probs / probs.sum()
+
     def get_action_probs(self, player_pos, target_pos):
         """最大 Q 的动作均匀分配概率，供执行和 normative 基准共同使用。"""
         return self.action_probs[player_pos][target_pos]

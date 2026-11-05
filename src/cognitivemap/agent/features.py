@@ -7,10 +7,23 @@ RELATION_PAIRS = (("A1", "B1"), ("A2", "B2"), ("A3", "B3"),
                   ("A1", "A2"), ("A1", "A3"), ("A2", "A3"),
                   ("B1", "B2"), ("B1", "B3"), ("B2", "B3"))
 RELATION_FEATURE_NAMES = ("bias", *(f"{a}_{b}" for a, b in RELATION_PAIRS))
+ROOM_FEATURE_NAMES = ("d_PP", "d_DD", "d_PD")
+
+
+def build_room_distance_features(distances, targets):
+    """返回初始布局的取货间、送货间、匹配取送间平均房间跳数，不归一化。"""
+    groups = ([targets[f"A{i}"] for i in range(1, 4)],
+              [targets[f"B{i}"] for i in range(1, 4)])
+    within = [np.mean([distances[x, y] for i, x in enumerate(rooms) for y in rooms[i + 1:]])
+              for rooms in groups]
+    matched = np.mean([distances[a, b] for a, b in zip(*groups)])
+    return np.asarray([*within, matched], dtype=np.float64)
 
 
 def build_schema_features(distances, targets, progress, cognitive_cost, feature_set="aggregate3"):
-    """入口编码：aggregate3含聚簇度与成本；spatial3省略成本；relations9含九项距离。"""
+    """入口编码：聚簇度、关系距离或不含偏置的三项实际房间距离。"""
+    if feature_set == "room3":
+        return build_room_distance_features(distances, targets)
     scale = distances.max()
     if feature_set == "relations9":
         return np.asarray([1, *((scale - distances[targets[a], targets[b]]) / (scale - 1)

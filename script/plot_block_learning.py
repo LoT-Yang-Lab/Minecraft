@@ -126,7 +126,7 @@ def _finish(fig, results, title, figure_dir, stem, individual=False):
     return fig
 
 
-def plot_policy_progress(results, figure_dir=None):
+def plot_policy_progress(results, figure_dir=None, *, model_label=""):
     """返回四条件2×2主图，三模式均值配跨block的95% t区间。"""
     if len(results["settings"]["schedules"]) != 4:
         raise ValueError("2×2主图需要四种训练条件")
@@ -140,10 +140,11 @@ def plot_policy_progress(results, figure_dir=None):
         for ax in axes[:, 0]:
             ax.set_ylabel("固定验证集平均选择概率 π")
         fig.subplots_adjust(left=.065, right=.985, bottom=.18, top=.83, hspace=.47, wspace=.13)
-        return _finish(fig, results, "独立block学习：四种训练顺序的策略变化", figure_dir, "policy_progress")
+        title = "独立block学习：四种训练顺序的策略变化"
+        return _finish(fig, results, f"{model_label}｜{title}" if model_label else title, figure_dir, "policy_progress")
 
 
-def plot_block_progress(results, schedule, figure_dir=None):
+def plot_block_progress(results, schedule, figure_dir=None, *, model_label=""):
     """返回指定条件的三面板，各模式展示全部block、均值和95% t区间。"""
     with plt.rc_context(STYLE):
         fig, axes = plt.subplots(1, 3, figsize=(17, 5.7), sharex=True, sharey=True)
@@ -160,10 +161,12 @@ def plot_block_progress(results, schedule, figure_dir=None):
         stages = results["settings"]["schedules"][schedule]
         title = " → ".join(f"{stage['count']}{SHORT_NAMES[stage['kind']]}" for stage in stages)
         fig.subplots_adjust(left=.06, right=.99, bottom=.26, top=.72, wspace=.13)
-        return _finish(fig, results, f"{title}：每个独立block的学习轨迹", figure_dir, f"block_{schedule}", individual=True)
+        title = f"{title}：每个独立block的学习轨迹"
+        return _finish(fig, results, f"{model_label}｜{title}" if model_label else title,
+                       figure_dir, f"block_{schedule}", individual=True)
 
 
-def plot_learning_rate_comparison(results_by_alpha, figure_dir=None):
+def plot_learning_rate_comparison(results_by_alpha, figure_dir=None, *, model_label=""):
     """每种任务结构返回一张三模式分图，比较学习率的均值与跨block区间。"""
     reference = next(iter(results_by_alpha.values()))
     settings = reference["settings"]
@@ -186,7 +189,8 @@ def plot_learning_rate_comparison(results_by_alpha, figure_dir=None):
                 ax.set_title(NAMES[kind], y=1.11)
             axes[0].set_ylabel("固定验证集平均选择概率 π")
             title = " → ".join(f"{stage['count']}{SHORT_NAMES[stage['kind']]}" for stage in stages)
-            fig.suptitle(f"{title}：不同学习率下的策略变化", y=.985, fontsize=16)
+            title = f"{title}：不同学习率下的策略变化"
+            fig.suptitle(f"{model_label}｜{title}" if model_label else title, y=.985, fontsize=16)
             fig.legend(handles=[Line2D([], [], color=color, linewidth=2, label=f"α={alpha:g}")
                                 for alpha, color in zip(results_by_alpha, colors)],
                        loc="upper center", bbox_to_anchor=(.5, .925), ncol=len(results_by_alpha), frameon=False)
