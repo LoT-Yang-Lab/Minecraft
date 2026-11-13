@@ -17,14 +17,14 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
-from cognitivemap.agent.normative import build_navigation_steps
-from cognitivemap.agent.task_filter import classify_execution
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.legacy_agent.normative import build_navigation_steps
+from cognitivemap.legacy_agent.task_filter import classify_execution
 from cognitivemap.task import DeliveryEnv
 from cognitivemap.task.optimal import EVENTS, classify_cost_interval
 from script.build_classification_dataset import sample_layouts
-from script.agent_execution import build_navigation_routes, run_episode
-from script.agent_execution import _write_csv, _write_json, prepare_features
+from script.legacy_agent_execution import build_navigation_routes, run_episode
+from script.legacy_agent_execution import _write_csv, _write_json, prepare_features
 
 
 BASE = ROOT / "data/maps/rooms_center_001"
@@ -232,8 +232,9 @@ def run_confirmation(output_dir, env, sr, datasets, mean, std, inputs, config,
     np.savez(output_dir / "weights.npz", **weights, mean=mean, std=std, seeds=seeds,
              test_ids=[int(row["task_id"]) for row in datasets["test"]["rows"]])
     joblib.dump(models, output_dir / "models.joblib")
-    files = [Path(__file__), ROOT / "script/agent_execution.py", ROOT / "script/build_classification_dataset.py",
-             *sorted((ROOT / "src/cognitivemap/agent").glob("*.py")),
+    files = [Path(__file__), ROOT / "script/legacy_agent_execution.py", ROOT / "script/build_classification_dataset.py",
+             *sorted((ROOT / "src/cognitivemap/legacy_agent").glob("*.py")),
+                    ROOT / "src/cognitivemap/agent/features.py",
              *sorted((ROOT / "src/cognitivemap/task").glob("*.py"))]
     settings = {"step_cost": .5, "cognitive_cost": .1, "completion_bonus": 100,
                 "epsilon": .5, "feature_set": "spatial3", "features": ["bias", "CA", "CB", "CP"],

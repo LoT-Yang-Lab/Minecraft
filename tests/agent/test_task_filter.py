@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """用独立小地图和可控目标分数验证执行收益与全部分支筛选。"""
 
 from types import SimpleNamespace
@@ -5,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.agent.task_filter import classify_execution, greedy_sequences
+from cognitivemap.legacy_agent.task_filter import classify_execution, greedy_sequences
 from cognitivemap.task.optimal import EVENT_SEQUENCES, classify_cost_interval, sequence_type
 
 

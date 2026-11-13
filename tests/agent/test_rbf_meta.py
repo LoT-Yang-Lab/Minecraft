@@ -1,9 +1,11 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import pickle
 
 import numpy as np
 import pytest
 
-from cognitivemap.agent import MetaController
+from cognitivemap.legacy_agent import MetaController
 
 
 def test_fixed_rbf_encoding_matches_gaussian_formula_and_batch_values():

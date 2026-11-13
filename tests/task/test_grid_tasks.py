@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """独立枚举合法顺序，核对区间分类、SR执行筛选与可复现生成。"""
 
 from collections import Counter, defaultdict
@@ -9,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.agent import SRController
+from cognitivemap.legacy_agent import SRController
 from cognitivemap.task.grid import build_grid, build_grid_distances
 from cognitivemap.task.optimal import CLASSES, EVENTS, EVENT_SEQUENCES
 from script import generate_grid_tasks as generator

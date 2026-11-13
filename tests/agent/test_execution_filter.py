@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """初态执行期望与按原类别保留任务的筛选规则。"""
 
 import csv
@@ -10,8 +12,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.agent import SCHEMAS, SCHEMA_UNITS, SRController
-from cognitivemap.agent.normative import (
+from cognitivemap.legacy_agent import SCHEMAS, SCHEMA_UNITS, SRController
+from cognitivemap.legacy_agent.normative import (
     build_initial_values, build_navigation_steps, build_normative_values,
 )
 from cognitivemap.task import DeliveryEnv

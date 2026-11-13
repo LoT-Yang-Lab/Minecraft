@@ -16,10 +16,10 @@ from scipy.stats import t
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
-from cognitivemap.agent.features import RELATION_FEATURE_NAMES
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.legacy_agent.features import RELATION_FEATURE_NAMES
 from cognitivemap.task import DeliveryEnv
-from script.agent_execution import build_navigation_routes, load_tasks, prepare_features, run_episode
+from script.legacy_agent_execution import build_navigation_routes, load_tasks, prepare_features, run_episode
 
 BASE = ROOT / "data/maps/rooms_center_001"
 DEFAULT_DATA = BASE / "task_datasets/blocks"
@@ -260,8 +260,9 @@ def run_training(data_dir=DEFAULT_DATA, output_dir=DEFAULT_OUTPUT, alpha=.01, ep
         build_inputs(data_dir, feature_set) if inputs is None else inputs)
     feature_names = RELATION_FEATURE_NAMES if feature_set == "relations9" else FEATURES
     routes = build_navigation_routes(sr)
-    source_files = [Path(__file__), ROOT / "script/agent_execution.py",
-                    *sorted((ROOT / "src/cognitivemap/agent").glob("*.py")),
+    source_files = [Path(__file__), ROOT / "script/legacy_agent_execution.py",
+                    *sorted((ROOT / "src/cognitivemap/legacy_agent").glob("*.py")),
+                    ROOT / "src/cognitivemap/agent/features.py",
                     *sorted((ROOT / "src/cognitivemap/task").glob("*.py")), *source_files_extra]
     settings = {"data_dir": str(data_dir.resolve()), "output_dir": str(output_dir.resolve()),
                 "alpha": alpha, "epsilon": epsilon, "initial_value": initial_value, "seed": seed,

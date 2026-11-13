@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import copy
 import csv
 from pathlib import Path
@@ -5,9 +7,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
 from cognitivemap.task import DeliveryEnv
-from script import agent_execution as training
+from script import legacy_agent_execution as training
 
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -1,4 +1,4 @@
-"""比较 Tabular full、Linear full 与共同 Free-only 的连续学习。"""
+"""比较 Direct-Q full、Linear full 与共同 Grounded 的连续学习。"""
 
 import argparse
 import copy
@@ -15,17 +15,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.agent import HRLAgent, MetaController, PROGRAMS, SRController
 from cognitivemap.task import DeliveryEnv
 from cognitivemap.task.optimal import sequence_type
-from script.agent_execution import build_navigation_routes, run_episode
+from script.agent_execution import run_episode
 
 
 BASE = ROOT / "data/maps/rooms_center_001"
-DEFAULT_RESULTS = ROOT / "data/agent_learning_comparison"
+DEFAULT_RESULTS = ROOT / "data/agent_learning_comparison_multigoal"
 DEFAULT_DATASETS = BASE / "top_gap_task_datasets"
 KINDS = ("package", "batch", "mixed")
-AGENTS = ("tabular", "linear", "free_only")
+AGENTS = ("direct", "linear", "grounded")
 FEATURES = ("d_PP", "d_DD", "d_PD")
 SCHEDULES = {
     "P30_B30": [{"kind": "package", "count": 30}, {"kind": "batch", "count": 30}],
@@ -65,13 +65,11 @@ def make_agent(kind, sr, parameters, seed):
     """固定同一执行器，分开 Meta 与空间执行的随机数流。"""
     navigator = copy.copy(sr)
     navigator.rng = np.random.default_rng([*seed, 2])
-    meta = None if kind == "free_only" else MetaController(
-        value_model=kind, feature_set="room3", library="all", selection_policy="softmax",
-        temperature=parameters["meta_temperature"], alpha=parameters[f"alpha_{kind}"],
+    meta = None if kind == "grounded" else MetaController(
+        value_model=kind, beta=parameters["beta_meta"], alpha=parameters[f"alpha_{kind}"],
         rng=np.random.default_rng([*seed, 1]),
     )
-    return HRLAgent(meta, navigator, cognitive_cost=0,
-                    goal_temperature=parameters["goal_temperature"], reward_mode="movement")
+    return HRLAgent(meta, navigator)
 
 
 def physical_tasks(frame, env):
@@ -86,57 +84,46 @@ def physical_tasks(frame, env):
     return tasks
 
 
-def calibrate(tasks, env, sr, routes, seed):
-    """只用独立校准集合匹配更新幅度，记录事件温度的数值含义。"""
+def calibrate(tasks, seed):
+    """只用独立校准任务匹配含偏置线性特征的更新幅度。"""
     selected = []
     for i, kind in enumerate(KINDS):
         pool = [task for task in tasks if task["row"]["source_class"] == kind]
         indices = np.random.default_rng([seed, 130, i]).choice(len(pool), min(60, len(pool)), replace=False)
         selected.extend(pool[int(j)] for j in indices)
-    norm = np.sum(np.asarray([task["features"] for task in selected]) ** 2, axis=1)
-    parameters = {"alpha_tabular": 0.1, "alpha_linear": float(0.1 / norm.mean()),
-                  "meta_temperature": 10.0, "goal_temperature": 0.001}
-    records = []
-    # 不按任务标签正确率或最终测试成绩选参数；每类前10题只作独立数值诊断。
-    for tau in (0.001, 0.01, 0.1):
-        current = {**parameters, "goal_temperature": tau}
-        for kind in KINDS:
-            chosen = [task for task in selected if task["row"]["source_class"] == kind][:10]
-            for task in chosen:
-                for index, schema in enumerate(SCHEMAS):
-                    agent = make_agent("linear", sr, current, [seed, 140, int(task["row"]["task_id"]), index])
-                    start_values = sr.get_goal_values(task["start_pos"], [task["targets"][f"A{i}"] for i in (1, 2, 3)])
-                    start_probs = np.exp((start_values - start_values.max()) / tau)
-                    record = run_episode(agent, env, task, routes, schema=schema, learn=False,
-                                         features=task["features"])
-                    records.append({"task_id": task["row"]["task_id"], "source_class": kind,
-                                    "goal_temperature": tau, "schema": schema,
-                                    "initial_max_goal_probability": float(start_probs.max() / start_probs.sum()),
-                                    "movement_steps": record["movement_steps"],
-                                    "events": record["events"], "reward": record["reward"]})
-    return parameters, pd.DataFrame(records), {"feature_squared_norm_mean": float(norm.mean()),
-                                              "feature_squared_norm_min": float(norm.min()),
-                                              "feature_squared_norm_max": float(norm.max()),
-                                              "calibration_feature_tasks": len(selected)}
+    features = np.asarray([task["features"] for task in selected])
+    norm = 1 + np.sum(features ** 2, axis=1)
+    parameters = {"alpha_direct": 0.1, "alpha_linear": float(0.1 / norm.mean()),
+                  "beta_meta": 0.1, "beta_object": 10.0, "gamma_object": 0.9,
+                  "goal_reward": 1.0, "step_cost": 0.1}
+    diagnostics = pd.DataFrame([
+        {"task_id": task["row"]["task_id"], "source_class": task["row"]["source_class"],
+         **dict(zip(FEATURES, task["features"])), "feature_squared_norm": float(value)}
+        for task, value in zip(selected, norm)
+    ])
+    return parameters, diagnostics, {"feature_squared_norm_mean": float(norm.mean()),
+                                      "feature_squared_norm_min": float(norm.min()),
+                                      "feature_squared_norm_max": float(norm.max()),
+                                      "calibration_feature_tasks": len(selected)}
 
 
-def build_test_cache(tasks, env, sr, routes, parameters, repeats, seed):
+def build_test_cache(tasks, env, sr, parameters, repeats, seed):
     """用独立真实执行缓存冻结测试噪声；不产生训练反馈。"""
     rows = []
-    moves = np.empty((repeats, len(tasks), len(SCHEMAS)), dtype=np.int64)
+    moves = np.empty((repeats, len(tasks), len(PROGRAMS)), dtype=np.int64)
     patterns = np.empty_like(moves)
     for repeat in range(repeats):
         for j, task in enumerate(tasks):
-            for index, schema in enumerate(SCHEMAS):
+            for index, program in enumerate(PROGRAMS):
                 agent = make_agent("linear", sr, parameters,
                                    [seed, 200, repeat, int(task["row"]["task_id"]), index])
-                record = run_episode(agent, env, task, routes, schema=schema, learn=False,
+                record = run_episode(agent, env, task, program=program, learn=False,
                                      features=task["features"])
                 pattern = sequence_type(record["events"].split())
                 pattern = "mixed" if pattern == "free" else pattern
                 moves[repeat, j, index] = record["movement_steps"]
                 patterns[repeat, j, index] = KINDS.index(pattern)
-                rows.append({"repeat": repeat, "task_id": task["row"]["task_id"], "schema": schema,
+                rows.append({"repeat": repeat, "task_id": task["row"]["task_id"], "program": program,
                              "pattern": pattern, "events": record["events"],
                              "movement_steps": record["movement_steps"], "steps": record["steps"],
                              "reward": record["reward"]})
@@ -145,27 +132,25 @@ def build_test_cache(tasks, env, sr, routes, parameters, repeats, seed):
     return moves, patterns, pd.DataFrame(rows)
 
 
-def evaluate(agent, features, moves, patterns, uniforms, groups, seen):
+def evaluate(agent, features, moves, patterns, uniforms, groups):
     """按当前 policy 选择已真实执行的测试序列；仅分类外部序列。"""
     unique, inverse = np.unique(features, axis=0, return_inverse=True)
     if agent.meta is None:
         probabilities = np.tile([0., 0., 1.], (len(features), 1))
     else:
-        probabilities = agent.meta.get_schema_probs(unique)[inverse]
+        probabilities = agent.meta.get_program_probs(unique)[inverse]
     selected = np.minimum((uniforms[:, None] >= probabilities.cumsum(axis=1)).sum(axis=1), 2)
     actual_pattern = patterns[np.arange(len(features)), selected]
     actual_moves = moves[np.arange(len(features)), selected]
-    visited = np.array([tuple(row) in seen for row in np.round(features, 12)])
     rows = []
     for group in ("all", *KINDS):
         mask = np.ones(len(features), dtype=bool) if group == "all" else groups == group
         program = probabilities[mask].mean(axis=0)
         behavior = np.bincount(actual_pattern[mask], minlength=3) / mask.sum()
         rows.append({"group": group, "task_count": int(mask.sum()),
-                     **dict(zip(("program_package", "program_batch", "program_free"), program)),
+                     **dict(zip(("program_package", "program_batch", "program_unigram"), program)),
                      **dict(zip(("behavior_package", "behavior_batch", "behavior_mixed"), behavior)),
-                     "movement_steps": float(actual_moves[mask].mean()),
-                     "seen_tuple_fraction": float(visited[mask].mean())})
+                     "movement_steps": float(actual_moves[mask].mean())})
     return rows
 
 
@@ -200,27 +185,28 @@ def run_analysis(output_dir=DEFAULT_RESULTS, repeats=20, test_per_class=200, see
     for name, frame in data.items():
         if isinstance(frame, pd.DataFrame):
             frame.to_csv(output_dir / f"{name}_tasks.csv", index=False)
-    env = DeliveryEnv(source_dir / "grid_layout.json", data["train"].iloc[0].to_dict())
-    sr = SRController()
-    sr.reset(env.neighbors)
-    routes = build_navigation_routes(sr)
+    env = DeliveryEnv(source_dir / "grid_layout.json", data["train"].iloc[0].to_dict(),
+                      completion_bonus=0, step_cost=0.1)
     train = physical_tasks(data["train"], env)
     calibration = physical_tasks(data["calibration"], env)
     tests = physical_tasks(data["test"], env)
-    parameters, diagnostics, calibration_info = calibrate(calibration, env, sr, routes, seed)
+    parameters, diagnostics, calibration_info = calibrate(calibration, seed)
+    sr = SRController(gamma=parameters["gamma_object"], beta=parameters["beta_object"],
+                      goal_reward=parameters["goal_reward"])
+    sr.reset(env.neighbors)
     diagnostics.to_csv(output_dir / "calibration.csv", index=False)
     settings = {**config, "config_hash": key, "parameters": parameters, **calibration_info,
-                "test_count": len(tests), "feature_order": list(FEATURES), "initial_value": 0,
-                "reward_rule": "R=-实际移动数；不计交互、认知成本和奖金",
+                "test_count": len(tests), "feature_order": ["bias", *FEATURES], "initial_value": 0,
+                "reward_rule": "R=-0.1×全部基本动作数；移动与交互均计费，终局奖金为零",
                 "split_rule": f"沿用数据生成时冻结的layout_id全局20/40/40划分；主测试每类固定{test_per_class}题，八条件测试仅使用test布局",
-                "evaluation_rule": "每repeat/task/schema独立真实执行一次；每时刻按当前softmax和固定独立均匀数选择缓存序列；训练不使用缓存反馈",
-                "calibration_rule": "alpha_tabular=.1；alpha_linear=.1/校准三类均衡样本的平均||f||²；Meta温度10；事件温度.001；不使用最终测试选择参数",
-                "uncertainty_rule": "逐点95% t区间，以独立训练repeat为单位；full-Free先配对再汇总",
+                "evaluation_rule": "每repeat/task/program独立真实执行一次；每时刻按当前softmax和固定独立均匀数选择缓存序列；训练不使用缓存反馈",
+                "calibration_rule": "alpha_direct=.1；alpha_linear=.1/校准三类均衡样本的平均||[1,f]||²；beta_meta=.1；beta_object=10为显式初始设置，运动尺度需另行校准；不使用最终测试选择参数",
+                "uncertainty_rule": "逐点95% t区间，以独立训练repeat为单位；full-Grounded先配对再汇总",
                 "window_rule": f"尾随{window}局，阶段边界截断；不足窗口按实际数统计，不跨阶段混合",
                 "failure_rule": "当前固定SR所有目标可达，无deadline；每次执行直到六事件完成",
                 "elapsed_seconds": None}
     (output_dir / "settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
-    moves, patterns, cache = build_test_cache(tests, env, sr, routes, parameters, repeats, seed)
+    moves, patterns, cache = build_test_cache(tests, env, sr, parameters, repeats, seed)
     cache.to_csv(output_dir / "test_rollouts.csv", index=False)
     test_features = np.asarray([task["features"] for task in tests])
     test_groups = data["test"].source_class.to_numpy()
@@ -250,42 +236,41 @@ def run_analysis(output_dir=DEFAULT_RESULTS, repeats=20, test_per_class=200, see
             ends = {0, *np.cumsum([stage["count"] for stage in stages]).tolist()}
             for agent_index, name in enumerate(AGENTS):
                 agent = make_agent(name, sr, parameters, [seed, repeat, 500, agent_index])
-                seen, values, weights, update_counts = set(), [], [], []
+                weights, q_values, update_counts = [], [], []
                 for trial in range(len(plan) + 1):
                     common = {"schedule": schedule, "repeat": repeat, "agent": name, "trial": trial}
                     if trial:
                         kind, phase_trial, task = plan[trial - 1]
                         x = task["features"]
-                        pre = np.array([0., 0., 1.]) if agent.meta is None else agent.meta.get_schema_probs(x)
-                        record = run_episode(agent, env, task, routes, features=x)
+                        pre = np.array([0., 0., 1.]) if agent.meta is None else agent.meta.get_program_probs(x)
+                        record = run_episode(agent, env, task, features=x)
                         pattern = sequence_type(record["events"].split())
                         pattern = "mixed" if pattern == "free" else pattern
                         training.append({**common, "phase": kind, "phase_trial": phase_trial,
                                          "source_class": kind, "task_id": task["row"]["task_id"],
-                                         "layout_id": task["row"]["layout_id"], "schema": record["schema"],
+                                         "layout_id": task["row"]["layout_id"], "program": record["program"],
                                          "events": record["events"], "pattern": pattern, "completed": 1,
                                          "reward": record["reward"], "movement_steps": record["movement_steps"],
                                          "steps": record["steps"], "error": record["prediction_error"],
                                          "predicted": record["predicted"],
-                                         **dict(zip(("pre_package", "pre_batch", "pre_free"), pre))})
-                        seen.add(tuple(np.round(x, 12)))
-                    rows = evaluate(agent, test_features, moves[repeat], patterns[repeat], uniforms, test_groups, seen)
+                                         **dict(zip(("pre_package", "pre_batch", "pre_unigram"), pre))})
+                    rows = evaluate(agent, test_features, moves[repeat], patterns[repeat], uniforms, test_groups)
                     history.extend({**common, **row} for row in rows)
                     if agent.meta is not None:
-                        values.append(agent.meta.get_values(tuples))
                         update_counts.append(agent.meta.counts.copy())
                         if name == "linear":
                             weights.append(agent.meta.weights.copy())
+                        else:
+                            q_values.append(agent.meta.q_values.copy())
                     if trial in ends:
                         probs = (np.tile([0., 0., 1.], (len(condition_features), 1)) if agent.meta is None
-                                 else agent.meta.get_schema_probs(condition_features))
+                                 else agent.meta.get_program_probs(condition_features))
                         for condition in sorted(set(condition_labels)):
                             mask = condition_labels == condition
                             checkpoints.append({**common, "condition": condition, "task_count": int(mask.sum()),
-                                                **dict(zip(("program_package", "program_batch", "program_free"), probs[mask].mean(axis=0))),
-                                                "seen_tuple_fraction": float(np.mean([tuple(row) in seen for row in np.round(condition_features[mask], 12)]))})
+                                                **dict(zip(("program_package", "program_batch", "program_unigram"), probs[mask].mean(axis=0)))})
                 if agent.meta is not None:
-                    for label, array in (("values", values), ("counts", update_counts), ("weights", weights)):
+                    for label, array in (("q_values", q_values), ("counts", update_counts), ("weights", weights)):
                         if len(array):
                             state_arrays.setdefault(f"{schedule}_{name}_{label}", []).append(np.asarray(array))
         print(f"三组连续学习：{repeat + 1}/{repeats} 次独立重复完成", flush=True)

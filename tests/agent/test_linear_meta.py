@@ -1,7 +1,9 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import numpy as np
 import pytest
 
-from cognitivemap.agent import (
+from cognitivemap.legacy_agent import (
     SCHEMAS, SCHEMA_UNITS, HRLAgent, MetaController, SRController, build_schema_features,
 )
 

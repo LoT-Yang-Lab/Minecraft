@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """校验入口三模式、SR 目标选择及固定执行规则的精确价值。"""
 
 from functools import lru_cache
@@ -7,10 +9,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.agent import build_initial_steps, build_initial_values
-from cognitivemap.agent.normative import build_navigation_steps, build_normative_values
-from cognitivemap.agent.schemas import SCHEMAS, SCHEMA_UNITS
-from cognitivemap.agent.sr_controller import SRController
+from cognitivemap.legacy_agent import build_initial_steps, build_initial_values
+from cognitivemap.legacy_agent.normative import build_navigation_steps, build_normative_values
+from cognitivemap.legacy_agent.schemas import SCHEMAS, SCHEMA_UNITS
+from cognitivemap.legacy_agent.sr_controller import SRController
 
 
 LABELS = ("A1", "B1", "A2", "B2", "A3", "B3")
@@ -260,7 +262,7 @@ def test_dynamic_program_matches_independent_event_recursion_for_every_state(lay
 @pytest.mark.parametrize("schema", SCHEMAS)
 @pytest.mark.parametrize("cost", [0, 0.2, 0.5, 0.7, 1])
 def test_partial_episode_actual_return_matches_normative_fixed_cognitive_penalty(schema, cost, small_env):
-    from cognitivemap.agent import HRLAgent, MetaController
+    from cognitivemap.legacy_agent import HRLAgent, MetaController
 
     env = small_env
     env.reset()

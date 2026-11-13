@@ -13,8 +13,8 @@ from script.plot_agent_learning import COLORS, NAMES, STYLE
 
 KINDS = ("package", "batch", "mixed")
 CONDITIONS = {"package": "远远近", "batch": "近近远", "mixed": "远远远"}
-PROGRAMS = ("Package-all", "Batch", "Free")
-PROGRAM_NAMES = ("Package", "Batch", "Free")
+PROGRAMS = ("Package", "Batch", "Unigram")
+PROGRAM_NAMES = ("Package", "Batch", "Unigram")
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASETS = ROOT / "data/maps/rooms_center_001/top_gap_task_datasets"
 
@@ -139,9 +139,9 @@ def execution_report(result_dir):
     directory = Path(result_dir)
     tasks = pd.read_csv(directory / "test_tasks.csv")[["task_id", "source_class"]]
     rollouts = pd.read_csv(directory / "test_rollouts.csv")
-    per_task = rollouts.groupby(["task_id", "schema"], as_index=False).movement_steps.mean()
+    per_task = rollouts.groupby(["task_id", "program"], as_index=False).movement_steps.mean()
     per_task = per_task.merge(tasks, on="task_id", validate="many_to_one")
-    result = per_task.groupby(["source_class", "schema"]).movement_steps.mean().unstack("schema")
+    result = per_task.groupby(["source_class", "program"]).movement_steps.mean().unstack("program")
     result = result.reindex(index=KINDS, columns=PROGRAMS)
     result.index = result.index.map(NAMES)
     result.columns = PROGRAM_NAMES
@@ -155,7 +155,7 @@ def plot_execution_steps(result_dir, figure_dir=None):
     directory = Path(result_dir)
     tasks = pd.read_csv(directory / "test_tasks.csv")[["task_id", "source_class"]]
     rollouts = pd.read_csv(directory / "test_rollouts.csv")
-    per_task = rollouts.groupby(["task_id", "schema"], as_index=False).movement_steps.mean()
+    per_task = rollouts.groupby(["task_id", "program"], as_index=False).movement_steps.mean()
     per_task = per_task.merge(tasks, on="task_id", validate="many_to_one")
     repeats = rollouts.repeat.nunique()
     with plt.rc_context(STYLE):
@@ -163,17 +163,17 @@ def plot_execution_steps(result_dir, figure_dir=None):
         maximum = 0
         for ax, kind in zip(axes, KINDS):
             selected = per_task.loc[per_task.source_class == kind]
-            arrays = [selected.loc[selected.schema == schema, "movement_steps"].to_numpy()
-                      for schema in PROGRAMS]
+            arrays = [selected.loc[selected.program == program, "movement_steps"].to_numpy()
+                      for program in PROGRAMS]
             maximum = max(maximum, *(np.quantile(values, .75) for values in arrays))
-            _intervals(ax, arrays, PROGRAM_NAMES, [COLORS[k] for k in ("package", "batch", "free")])
+            _intervals(ax, arrays, PROGRAM_NAMES, [COLORS[k] for k in ("package", "batch", "unigram")])
             ax.set_title(f"{NAMES[kind]} 来源（n={selected.task_id.nunique()}）")
         axes[0].set_ylim(0, maximum * 1.18)
         axes[0].set_ylabel("固定程序的实际移动数（步）")
         fig.suptitle("固定 SR 下，三种程序实际需要多少步？", fontsize=14, y=.98)
         fig.text(.5, .025,
                  f"每类使用固定测试题；每题每程序先平均 {repeats} 次执行，再取任务中位数与四分位区间。\n"
-                 "固定顶层程序，不经过Meta选择；Free允许全部合法顺序，也可产生Package或Batch。Mixed仅指任务／序列类别。",
+                 "固定顶层程序，不经过Meta选择；Unigram允许全部合法顺序，也可产生Package或Batch。Mixed仅指任务／序列类别。",
                  ha="center", va="bottom", fontsize=9, color="#475569")
         fig.subplots_adjust(left=.075, right=.985, bottom=.25, top=.83, wspace=.15)
         return _finish(fig, figure_dir, "dataset_sr_execution_steps")

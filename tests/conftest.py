@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cognitivemap.agent import SRController
+from cognitivemap.legacy_agent import SRController
 from cognitivemap.task import DeliveryEnv
 
 
@@ -43,7 +43,7 @@ def current_env(current_task):
 
 
 @pytest.fixture(scope="session")
-def current_sr(current_task):
+def legacy_sr(current_task):
     env = DeliveryEnv(*current_task)
     sr = SRController()
     sr.reset(env.neighbors)

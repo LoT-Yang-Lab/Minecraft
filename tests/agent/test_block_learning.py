@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """核验block真实反馈、独立初始化、只读验证和跨block置信区间。"""
 
 import copy
@@ -10,7 +12,7 @@ import pandas as pd
 import pytest
 from scipy.stats import t
 
-from cognitivemap.agent import HRLAgent, SCHEMAS
+from cognitivemap.legacy_agent import HRLAgent, SCHEMAS
 from script import train_block_learning as training
 
 ROOT = Path(__file__).resolve().parents[2]

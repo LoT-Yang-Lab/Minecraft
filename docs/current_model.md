@@ -1,6 +1,8 @@
+> 本文保留历史模型设定。当前两种Meta（线性加bias／共享直接Q）与多目标SR执行器见 [Agent说明](agent_comparison.md)。历史实现已隔离至 `cognitivemap.legacy_agent`。
+
 # 当前模型：模式价值学习、目标选择与SR导航
 
-新增对照接口见[Tabular full、Linear full 与共同 Free-only](agent_comparison.md)：原始三维房间距离、开局程序 softmax、固定事件 softmax、整局移动回报。以下章节描述现有分析2—4的设置，其历史结果尚未迁移到该对照。
+当前对照接口见[Direct-Q full、Linear full 与共同 Unigram 基线](agent_comparison.md)：线性输入含 bias，Object 使用整个目标集的SR首达评分。以下章节只描述历史分析2—4，其结果不适用于新模型。
 
 当前主流程为：分析1构建任务与验证特征；[分析2](../notebooks/2_agent_sequential_learning.ipynb)执行三维线性Agent的独立block学习；[分析3](../notebooks/3_agent_rbf_learning.ipynb)使用九维固定RBF；[分析4](../notebooks/4_agent_neural_learning.ipynb)使用九维小型神经网络。分析3、4各自保留九维线性对照。所有Agent仅根据实际执行模式的收益逐trial更新，不使用批量拟合或反事实反馈。
 

@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """九维小网络的精确梯度、逐反馈学习、初始化及保存恢复。"""
 
 import copy
@@ -6,7 +8,7 @@ import pickle
 import numpy as np
 import pytest
 
-from cognitivemap.agent import NeuralMetaController
+from cognitivemap.legacy_agent import NeuralMetaController
 
 
 def make_meta(**kwargs):

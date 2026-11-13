@@ -1,527 +1,675 @@
-# Normative agent：任务、表征、计算与配送实例
+# Normative agent
 
-本模型解释程序知识如何约束行为，以及经验如何改变程序选择。任务定义给出世界的规则；表征定义给出智能体掌握的信息与内部结构；计算定义给出选择、执行和学习过程；最后将三者落实到一个配送实例。
+1. **Task.** PDDL defines the task's logical rules; a spatial MDP defines map transitions and navigation costs.
+2. **Agent knowledge.** HTNs organize the temporal structure of actions into programs; SR represents spatial connectivity for navigation.
+3. **Agent computation.** Learning updates program values; Basic does not learn. All agents use cost-ordered beam search, with default beam width $B=1$.
 
-本文描述当前物品组织模型。项目的空间与物品组织主比较见 [SCOPE](../SCOPE.md)，跨文档记号见 [GLOSSARY](../GLOSSARY.md)。
+## 1. Task definition
 
-## 1. 任务定义
+### 1.1 Grid world with logical rules
 
-### 1.1 空间运动
+The tasks considered here require an agent to navigate a grid world, acquire objects and change their states according to logical rules until a specified goal is achieved. Spatial structure determines where the agent can move; logical rules determine the conditions and effects of interactions. Examples include Zelda, Pac-Man and Montezuma's Revenge. [Schaul, *A Video Game Description Language*, §IV](https://people.idsia.ch/~schaul/publications/pyvgdl.pdf)
 
-任务配置 $\mathcal T$ 给出有限的有类型对象、地图与位置绑定、初态、逻辑规则、目标及外部奖励。$n$ 计数 trial，$t$ 计数局内基本动作。
+We use PDDL to describe logical states and rules, and an MDP to describe spatial transitions and navigation costs. Objects are bound to map locations to connect the two descriptions. The task configuration $\mathcal T$ specifies the objects, rules, layout, initial state, goal and rewards.
 
-位置 $x_t$ 与基本动作 $a_t$ 决定下一位置。基本动作包括方向移动和原地交互，地图连通性给出可用表格存储的空间转移
+**Delivery task.** Deliver A, B and C to goalA, goalB and goalC on a connected map of ten $3\times3$ rooms L0–L9. The agent starts in L0 with capacity for three items. Items and destinations occupy L1–L9; L0 serves as the start and for transit.
 
-$$
-x_{t+1}\sim P(\,\cdot\mid x_t,a_t;\mathcal T).
-$$
+### 1.2 PDDL
 
-本版考虑连通性固定、位置转移不依赖逻辑任务进度的地图。原地交互保持位置。若任务中的开门等变化会改变通路，就须将相关逻辑状态纳入空间转移的条件。指定导航目标与局部奖励后，这套空间动力学构成导航 MDP；目标和控制算法在第 3 部分定义。
+PDDL (Planning Domain Definition Language) defines a planning domain through a set of action schemas. An initial state and a goal specify a problem within that domain. We use AIMA's mathematical notation, with Init, Goal and Action. [AIMA §11.1, Figs.11.1–11.2, pp.363–365](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
 
-### 1.2 逻辑任务、action schema 与 Reward Machine
+#### 1.2.1 State
 
-逻辑状态 $I_t$ 保存当前成立的对象属性、关系及任务进度。用一阶逻辑描述初始条件、目标、动作前提与效果；在有限对象与有限任务进度下，将其实例化为任务 Reward Machine（RM）。RM 规定初态 $I_0$、确定性转移 $\delta$ 和外部奖励输出 $r$。
+A state $s$ is a conjunction of ground atomic fluents.
 
-**Action schema 是带参数的逻辑转移模板。** 它包含名称、有类型的对象参数、前提和效果。负效果删除对应事实，正效果加入事实，未涉及的事实保持不变。对象参数绑定后得到基本子任务 $u$；在满足前提的具体逻辑状态中，它对应一条成功转移边。同一 $u$ 可以出现在不同逻辑状态之间。本文沿用封闭世界与唯一名称假设：未列为真的基础事实为假，不同对象常量指向不同对象。[AIMA 第 11 章，§11.1](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/人工智能：现代方法（第4版）/第11章 自动规划.pdf>)
+- **Ground** means that an expression contains no variables; in this PDDL representation, its arguments are constants.
+- **Atomic** means a single predicate applied to its arguments, without logical connectives or quantifiers.
+- **Fluent** describes an aspect of the world that can change over time.
+- **Constant** is a name for a specific entity, with distinct names denoting distinct entities.
+- **Fact** is a ground atom asserted to be true in the current state.
 
-标准 RM 的输入是命题真值，边由命题公式触发。一阶逻辑在这里提供参数化规则，对有限对象 grounding 后得到具体命题与任务边。[Icarte 等（2018），§3、定义 3.1–3.3](https://proceedings.mlr.press/v80/icarte18a/icarte18a.pdf#page=3)
+We treat $s$ as a set of facts; unlisted atoms are false under the closed-world assumption.
 
-空间与任务通过实际交互标签连接。Label 将一个基本步映射为当前发生的交互命题，RM 再结合逻辑前提推进任务：
+**Delivery task.**
 
-$$
-I_{t+1}
-=\delta\!\left(I_t,\operatorname{Label}(x_t,a_t,x_{t+1};\mathcal T)\right).
-$$
-
-交互标签描述发生了什么，是否构成成功子任务由当前 $I$ 和规则判断。2018 年原文使用后继环境状态的标签；本文让 Label 读取实际转移，以保留显式交互动作。把交互标记并入后继观测即可对齐原文接口。
-
-完整外部状态记为 $s_t=(x_t,I_t)$。空间过程与 RM 的组合可以构成乘积 MDP；分别定义两部分可以保留空间关系与逻辑任务结构。[Icarte 等（2018），§3、Observation 1](https://proceedings.mlr.press/v80/icarte18a/icarte18a.pdf#page=4)
-
-### 1.3 初态、目标、外部奖励与记录
-
-配置指定初始位置和逻辑状态 $(x_0,I_0)$。$G$ 是待检查的逻辑目标公式，$I\models G$ 表示当前状态与配置中的静态事实共同满足目标。$G$ 不作为已成立的事实加入初态。首次满足目标时结束 trial，终止节点按吸收节点处理；依赖历史次序的目标须在 RM 状态中保留相应进度。
-
-$r(I,I';x,a,x')$ 给出 RM 转移在实际基本步上的外部奖励，等价于“RM 边选择奖励函数，再评价环境转移”。令 $T_n$ 为第 $n$ 局首次达到目标的物理步数，则整局回报为
-
-$$
-R_n=\sum_{t=0}^{T_n-1}
-r(I_{n,t},I_{n,t+1};x_{n,t},a_{n,t},x_{n,t+1}).
-$$
-
-完整外部记录定义为
-
-$$
-D_n=\bigl(s_{n,0},(a_{n,t},s_{n,t+1})_{0\le t<T_n}\bigr),
-\qquad D=(D_1,\ldots,D_N),
-$$
-
-其中 $N$ 为 trial 数。成功交互的类型、对象身份与时刻可由状态转移读出，并作为派生字段保存。内部程序调用日志单独保留作验证，不作为外部行为记录的一部分。上述任务规则与外部评分对所有候选智能体相同。
-
-## 2. 智能体的表征
-
-### 2.1 已知信息与两层状态表示
-
-任务 RM 是世界规则的规范，智能体使用什么内部表示则是模型假设。本文假设候选均准确掌握地图、位置绑定、逻辑规则与目标，并能观察完整外部状态。因此内部使用的任务规则与环境规范共用记号，不另增加一份有误差的状态估计。
-
-**Meta 的状态抽象**保留对象属性、逻辑关系和任务目标，移除当前位置、对象坐标、地图连通性与距离。$\mathbf f_n$ 编码第 $n$ 局开局的抽象输入，并保留程序启动判断所需的信息。它规定当前估值和选择所使用的输入，不保证保留预测空间轨迹与耗时的全部信息。
-
-**Object 的执行状态**包含位置、逻辑任务进度与程序进度，写为 $(x_t,I_t,m_t)$。其中 $I_t$ 是可观察的任务状态，$m_t$ 是当前程序的残余任务、对象绑定及返回位置。两者分别记录世界已经完成什么、所选程序接下来允许做什么。
-
-### 2.2 Program、AND/OR 结构与 program library
-
-**时间抽象**将多个基本子任务组织成可整体调用的程序 $g$。基本动作 $a$ 是一步运动或交互，子任务 $u$ 是一个 schema 实例的成功实现，程序 $g$ 则组织这些调用的先后关系。每个子任务可以包含多次移动及一次成功交互。
-
-程序有启动条件、完成条件，以及由条件判断、循环、过程调用和 return 构成的程序体。其分解结构使用以下约定：
-
-| 结构 | 表征含义 |
+| Kind | Constants |
 |---|---|
-| OR | 同一任务的可选细化，完成其中一种即可。 |
-| AND 与偏序 $\prec$ | 一个细化中的子任务全部须完成；$u\prec v$ 要求先完成 $u$ 再开始 $v$。未指定次序的任务可以按不同顺序逐个执行。 |
-| 叶子 $u$ | 已绑定对象的基本子任务，其空间实现交给 Object。 |
+| Agent | $\mathrm{agent}$ |
+| Items | $A,B,C$ |
+| Destinations | $\mathrm{goalA},\mathrm{goalB},\mathrm{goalC}$ |
+| Grid cells named in the example | $\mathrm{c0},\mathrm{c1},\mathrm{c2},\mathrm{c4},\mathrm{c5},\mathrm{c7},\mathrm{c8}$ |
+| Rooms | L0, L1, L2, L3, L4, L5, L6, L7, L8, L9 |
+| Regions | R1, R2, R3 |
 
-这里的 AND/OR 表示任务分解。非确定性规划中覆盖环境全部可能结果的 AND 节点具有另一种含义。共享后续可以将树压缩为图；含循环的程序需保留回边或规定有限展开条件。[AIMA 第 11 章，§11.4–11.5](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/人工智能：现代方法（第4版）/第11章 自动规划.pdf>)
+| Facts (ground examples)                                                                                                | Meaning                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c0})$, $\mathrm{At}(A,\mathrm{c1})$, $\mathrm{At}(\mathrm{goalA},\mathrm{c2})$     | Locations of the agent, an item and a destination.                             |
+| $\mathrm{Matched}(A,\mathrm{goalA})$                                                                                   | A must be delivered to goalA.                                                  |
+| $\mathrm{In}(\mathrm{c1},\mathrm{L1})$, $\mathrm{In}(\mathrm{c2},\mathrm{L2})$, $\mathrm{In}(\mathrm{c1},\mathrm{R1})$ | Cell membership in a room or region.                                           |
+| $\mathrm{Unpicked}(A)$, $\mathrm{Carrying}(A)$, $\mathrm{Delivered}(A)$                                                | Mutually exclusive stages: not yet picked up, currently carried, or delivered. |
 
-有限分解也可表示为任务网络：保存调用节点、子任务标签和严格偏序，节点标识区分同一子任务的多次调用。满足前提并按偏序执行全部节点，得到一个合法线性化。该结构采用 HTN 的任务、细化方法及偏序概念。[HDDL，§2–3](https://bercher.net/publications/2020/Hoeller2020HDDL.pdf)
+In takes a grid cell as its first argument and a room or region as its second. Each cell belongs to at most one room. R1, R2 and R3 contain rooms L1–L3, L4–L6 and L7–L9, respectively; regional membership includes internal corridor cells and excludes inter-region corridors. All interaction targets lie in rooms.
 
-**Program library $\mathcal G$ 是可调用程序的集合，构成 Meta 动作空间。** 库在本学习阶段给定。不同程序可以使用同一任务 RM，通过时序约束保留不同的合法路径。$m$ 保存被调用程序的残余分解结构；编译和推进操作在第 3.2 节及附录 C 定义。
-
-世界规则与程序知识的这一区分，也见于 Pouncy 与 Gershman 对 VGDL 规则和分层 movement options 的分别定义；本文使用自己的编译接口及 SR 执行器。[Pouncy 与 Gershman（2022），§2.2、表 7–8、附录 A 算法 4](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/Zotero/storage/RLYNIWVV/Pouncy.2022.pdf>)
-
-### 2.3 空间 SR 与价值权重
-
-Object 用共享的位置 successor representation（SR）保存空间访问关系。给定参考移动策略 $\mu$ 和折扣 $\gamma_O$，$\Psi(x,y)$ 表示从 $x$ 出发对位置 $y$ 的期望折扣访问次数，包含首次到达后的重访。它是一种内部空间表示；如何由地图构建，以及如何读出动作评分，见第 3.3 节。[Dayan（1993），第 3 节](https://www.gatsby.ucl.ac.uk/~dayan/papers/d93b.pdf#page=4)
-
-Meta 为每个程序保存价值权重 $\mathbf w_{g,n}\in\mathbb R^d$，与 $d$ 维输入 $\mathbf f_n$ 配合使用。全部权重堆叠为学习状态 $\mathbf W_n\in\mathbb R^{d|\mathcal G|}$。本模型在学习阶段固定程序结构、空间 SR 和运动参数，只更新程序价值权重。
-
-## 3. 智能体的计算
-
-### 3.1 Meta 估值与程序选择
-
-每局开局，Meta 对可启动程序作一次选择，使用线性读出
-
-$$
-Q_n(\mathbf f,g)=\mathbf w_{g,n}^{\top}\mathbf f.
-$$
-
-程序选择逆温度为有限的 $\beta_M\ge0$。选择概率为
-
-$$
-\pi_M(g\mid\mathbf f_n,\mathbf W_n)
-=\frac{\exp\{\beta_M Q_n(\mathbf f_n,g)\}}
-{\sum_{\substack{h\in\mathcal G\\h\text{ 可启动}}}
-\exp\{\beta_M Q_n(\mathbf f_n,h)\}}.
-$$
-
-不可启动程序的概率为零。仅有一个程序时直接执行，无需拟合其选择价值。本版将一次调用维持到整局完成，局内的子任务切换由所选程序控制。
-
-### 3.2 程序编译、前沿与空间 grounding
-
-选择 $g$ 后，Compile 读取本局对象、逻辑初态、规则和目标，展开程序体，保留符合程序条件的细化。它不依据空间成本提前选定一条完整路线。用第 2.2 节的结构保存展开结果，初始程序状态为
-
-$$
-m_0=\operatorname{Compile}(g),
-$$
-
-其中省略已给定的抽象任务参数。程序与其展开结构应允许相同的成功子任务串；具体操作语义见[附录 C](#c-程序编译的操作语义)。
-
-$\operatorname{frontier}(I,m)$ 给出没有未完成前驱、且程序条件和 schema 前提成立的叶子。本模型为每个基本子任务提供一个交互位置 $x(u)$；Object 读取配置中的位置绑定，得到当前空间目标集合
-
-$$
-Y_t=\{x(u):u\in\operatorname{frontier}(I_t,m_t)\}.
-$$
-
-对象 grounding 确定涉及哪些对象，空间 grounding 确定在哪里实现该子任务。子任务进入前沿时可以尚未到达其目标位置，交互发生后再检查实际效果。
-
-$\operatorname{check}_u(s,a,s')$ 判断实际交互标签与 RM 转移是否完成了 $u$ 的效果。本执行接口要求成功交互能够确定已完成子任务的身份。效果检查将高层调用与实际执行连接起来；Ahmed 等采用类似接口，以低层 BFS 实现高层 operator 的效果。[Ahmed 等（2025），§3.3.1–3.3.2](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/Zotero/storage/H8KQWDU8/Ahmed.2025.pdf>)
-
-Object 使用整个前沿对应的目标集合，不在运动前另行抽样某个目标。实际完成的 $u$ 决定程序如何推进，$\operatorname{advance}(m,u)$ 保留与执行结果相容的后续。OR 备选在尚未确定时共同保留，不增加独立的内部选择概率。
-
-### 3.3 SR 构建与动作选择
-
-给定第 1.1 节的空间核，省略固定配置参数。$\mathcal A_{\rm nav}(x)$ 是位置 $x$ 处的可通行方向，参考移动策略 $\mu$ 在这些方向上给出概率，其位置转移矩阵为
-
-$$
-P^\mu(x,x')=\sum_{a\in\mathcal A_{\rm nav}(x)}
-\mu(a\mid x)P(x'\mid x,a).
-$$
-
-共享 SR 在学习前由地图解析构建，随后固定：
-
-$$
-\Psi=(\mathrm{Id}-\gamma_O P^\mu)^{-1},
-\qquad 0<\gamma_O<1.
-$$
-
-$\mathrm{Id}$ 是位置空间上的单位矩阵。Object 需要从该表示中读出首次完成当前子任务的评分。以下计算要求两次成功交互之间目标集合 $Y$ 固定；到达任一允许目标后，成功交互得同额局部奖励 $r_*>0$，此前移动的局部奖励为零。局部奖励不计入外部回报。
-
-令 $\tau_Y$ 是参考策略首次到达 $Y$ 的移动步数，起点已在 $Y$ 时为零，则
-
-$$
-H_Y(x)=\mathbb E_\mu[\gamma_O^{\tau_Y}\mid X_0=x]
-=\Psi(x,Y)[\Psi(Y,Y)]^{-1}\mathbf1.
-$$
-
-$X_t$ 是参考随机游走的位置，$\mathbf1$ 是长度为 $|Y|$ 的全一向量，目标格内的 $H_Y$ 为 1。实现时解相应线性方程，推导见[附录 A](#a-集合首达推导与三格核对)。
-
-在 $x\notin Y$ 先执行移动 $a$，随后按 $\mu$ 抵达 $Y$ 并交互，动作评分为
-
-$$
-q(x,a;Y)=r_*\gamma_O\sum_{x'}P(x'\mid x,a)H_Y(x').
-$$
-
-从相邻格走到目标并交互共两步，因此评分是 $\gamma_O r_*$。实际控制器每步重新评分，以有限的运动逆温度 $\beta_O\ge0$ 做 softmax，到允许目标格后固定交互：
-
-$$
-\pi_O(a\mid x,Y)=
-\begin{cases}
-1,&x\in Y,\ a=\mathsf{interact},\\[2pt]
-\dfrac{\exp\{\beta_Oq(x,a;Y)\}}
-{\sum_{a'\in\mathcal A_{\rm nav}(x)}\exp\{\beta_Oq(x,a';Y)\}},
- &x\notin Y,\ a\in\mathcal A_{\rm nav}(x),\\[6pt]
-0,&\text{其余动作}.
-\end{cases}
-$$
-
-$q$ 的预测终点是下一次允许交互，后续子任务的成本没有加入当前评分。评分中的参考策略为 $\mu$，实际路径概率按逐步重算的 $\pi_O$ 计算。固定运动参数记为 $\theta_O=(r_*,\gamma_O,\beta_O)$。给定 $\gamma_O$，奖励尺度与逆温度以乘积 $\beta_O r_*$ 进入动作概率，须固定奖励单位后再校准。
-
-### 3.4 执行闭环与价值学习
-
-execute(s,candidates) 接收整个可执行前沿，按第 3.3 节的策略运行至下一次成功交互，返回新外部状态和完成的 $u$。每个实际基本步先更新位置，再按 Label 与 $\delta$ 推进任务 RM；完成检查通过后，advance 才推进程序状态。一次完整调用为
-
-~~~python
-g = only_program(library) if len(library) == 1 else sample_program(f_n, W_n)
-m = compile(g, abstract_task)
-s = initial_state
-
-while not returned(m):
-    candidates = frontier(s.inventory, m)
-    if not candidates:
-        return failure
-    s, u = execute(s, candidates)
-    m = advance(m, u)
-
-assert satisfies_goal(s)
-return s
-~~~
-
-library 对应 $\mathcal G$，abstract_task 给出本局逻辑初态、规则与目标，s.inventory 读取 $I$。sample_program 使用第 3.1 节的概率，returned 检查顶层程序的返回条件，satisfies_goal 检验 $I\models G$。未完成而前沿为空属于执行失败；当前配送实例的规则保证每个阶段有可达目标。
-
-局末由外部记录计算第 1.3 节的 $R_n$，仅更新本局选择的程序：
-
-$$
-\mathbf w_{g_n,n+1}
-=\mathbf w_{g_n,n}
-+\alpha_M\bigl[R_n-Q_n(\mathbf f_n,g_n)\bigr]\mathbf f_n.
-$$
-
-$\alpha_M\ge0$ 是运行前给定的有限学习率，其他权重保留。每局只调用一个整局程序，学习目标直接使用完整回报，没有后继程序价值。将此更新记为 $\mathbf W_{n+1}=\operatorname{Update}_n(\mathbf W_n,g_n,D_n)$，配置与抽象输入已给定；该简写用于下一节。
-
-实验排程给定下一局配置并重置外部状态与程序进度，价值跨 trial 和 block 保留。权重初值由指定初值或预训练记录提供，运动表示与参数不随本阶段回报更新。Meta 的价值尺度与 $\beta_M$ 须结合初值、外部奖励单位和更新规则校准。学习变化与输入变化的代数分解见[附录 B](#b-学习与输入变化的分解)。
-
-### 3.5 行为生成的联合表达
-
-这一节由研究者把上述闭环写成生成模型，用于评价外部记录的概率；它不增加智能体在线执行的推断步骤。
-
-给定程序 $g$，完整记录中的实际交互可确定绑定与程序推进，再由 frontier 得到每步的 $Y_{n,t}$。起点已包含在配置 $\mathcal T_n$ 中，整局执行核为
+**Initial state.** Init specifies $s_0$ by listing all facts that hold at the start of this trial:
 
 $$
 \begin{aligned}
-K_g(D_n\mid\mathcal T_n;\theta_O)
-={}&\mathbf1\{\text{初态、RM 推进、程序推进与首次目标终止均符合规则}\}\\
-&\times\prod_{t=0}^{T_n-1}
-\pi_O(a_{n,t}\mid x_{n,t},Y_{n,t})\,
-P(x_{n,t+1}\mid x_{n,t},a_{n,t};\mathcal T_n).
+\operatorname{Init}\bigl(&\mathrm{At}(\mathrm{agent},\mathrm{c0})\\
+&\land\mathrm{At}(A,\mathrm{c1})\land\mathrm{At}(B,\mathrm{c4})
+ \land\mathrm{At}(C,\mathrm{c7})\\
+&\land\mathrm{Unpicked}(A)\land\mathrm{Unpicked}(B)
+ \land\mathrm{Unpicked}(C)\\
+&\land\mathrm{Matched}(A,\mathrm{goalA})
+ \land\mathrm{Matched}(B,\mathrm{goalB})
+ \land\mathrm{Matched}(C,\mathrm{goalC})\\
+&\land\mathrm{At}(\mathrm{goalA},\mathrm{c2})
+ \land\mathrm{At}(\mathrm{goalB},\mathrm{c5})
+ \land\mathrm{At}(\mathrm{goalC},\mathrm{c8})\\
+&\land\bigwedge_{L\in\{\mathrm{L0},\ldots,\mathrm{L9}\}}
+ \ \bigwedge_{c\text{ in room }L}\mathrm{In}(c,L)\\
+&\land\bigwedge_{R\in\{\mathrm{R1},\mathrm{R2},\mathrm{R3}\}}
+ \ \bigwedge_{c\text{ in region }R}\mathrm{In}(c,R)\bigr).
 \end{aligned}
 $$
 
-$\mathbf1\{\cdot\}$ 为条件成立时取 1 的指示函数。指示项要求程序可启动、记录从规定初态出发，每一步的 $I$ 满足第 1.2 节的 Label—$\delta$ 更新，并在末状态首次满足目标且顶层程序返回。RM 更新由该确定性约束给出，空间随机性由 $P$ 给出。派生的交互标签不再另乘一次观测概率。这个成功轨迹核适用于几乎必然完成的程序；若扩展任务允许失败，结果空间须包含失败记录。
+The final two conjunctions abbreviate the fixed room and region membership facts supplied by the task configuration.
 
-$\theta$ 汇集运行前固定的运动、学习、选择参数及初值设定。对于有 Meta 学习的候选，给定配置序列后的联合分布为
+**Goal.** Goal specifies $G$, a conjunction of literals. The trial ends at the first state satisfying $s\models G$:
+
+$$
+\operatorname{Goal}\bigl(
+\mathrm{Delivered}(A)\land\mathrm{Delivered}(B)\land\mathrm{Delivered}(C)
+\bigr).
+$$
+
+#### 1.2.2 Action schema
+
+An action schema defines a family of ground actions through a name, parameters, preconditions and effects; preconditions and effects are conjunctions of positive or negated atoms. Unification matches the preconditions against $s$ to find consistent substitutions $\sigma$: positive atoms must be present and atoms under negation absent. Applying each successful substitution to the whole schema produces an applicable ground action $u$:
+
+$$
+u\in\operatorname{Actions}(s)
+\quad\Longleftrightarrow\quad
+s\models\operatorname{Precond}(u).
+$$
+
+Here $\operatorname{Actions}(s)$ is the set of applicable ground actions, and $\operatorname{Precond}(u)$ is the grounded precondition. Executing an applicable $u$ applies its effects:
+
+$$
+s'=\operatorname{Result}(s,u)
+=\bigl(s\setminus\operatorname{Del}(u)\bigr)
+\cup\operatorname{Add}(u).
+$$
+
+$\operatorname{Del}(u)$ and $\operatorname{Add}(u)$ contain the atoms negated and asserted in the effect, respectively; all other facts persist. [AIMA §11.1, p.363](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
+
+**Delivery action schemas.** The parameters $i,h$ denote an item and its matched destination; $z,z_{\rm from},z_{\rm to}$ are grid-cell variables.
 
 $$
 \begin{aligned}
-&p(D,g_{1:N},\mathbf W_{1:N+1}\mid
-\mathcal T_{1:N},\mathcal G,\theta)\\
-&=p(\mathbf W_1\mid\theta)
-\prod_{n=1}^N
-\underbrace{\pi_M(g_n\mid\mathbf f_n,\mathbf W_n)}_{\text{选择程序}}\,
-\underbrace{K_{g_n}(D_n\mid\mathcal T_n;\theta_O)}_{\text{生成行为}}\,
-\underbrace{\delta_{\operatorname{Update}_n(\mathbf W_n,g_n,D_n)}
-(\mathbf W_{n+1})}_{\text{更新价值}}.
+\operatorname{Action}\bigl(&\mathsf{NavigateToItem}(i,z_{\rm from},z_{\rm to}),\\
+&\text{Precond: }\mathrm{At}(\mathrm{agent},z_{\rm from})
+ \land\mathrm{Unpicked}(i)\land\mathrm{At}(i,z_{\rm to}),\\
+&\text{Effect: }\neg\mathrm{At}(\mathrm{agent},z_{\rm from})
+ \land\mathrm{At}(\mathrm{agent},z_{\rm to})\bigr).
 \end{aligned}
 $$
-
-这里 $\delta_y$ 是集中于 $y$ 的分布，保证学习状态等于指定更新结果，区别于任务 RM 的转移函数 $\delta$。给定本局程序与配置后，固定 Object 的行为生成不再依赖 Meta 权重；权重通过程序选择影响行为，行为回报再改变后续权重。
-
-行为似然须对相容的程序历史求和。每条历史与初值决定自己的权重轨迹，未知初值还需按指定先验积分。仅观测子任务串或部分动作时，也须对相容的未观测路径求和。推断算法与恢复检验见 [system identification](system-identification.md#3-第二步用-hrl-约束联合恢复学习状态与内部结构)。
-
-## 4. 配送案例的具体实现
-
-### 4.1 地图、状态、目标与评分
-
-配置 $\mathcal T_n$ 给定三件物品 $i\in\{A,B,C\}$、各自的取货格与匹配送达格，以及起点。地图含九个 $3\times3$ 房间，六个交互格位于不同房间；配对门口与通道决定确定性的位置转移 $P$，具体几何见 [task design 第 2.1 节](task-design.md#21-任务配置与实际移动成本)。连通性不随取送进度变化。
-
-每局背包容量为三，初始为空。配送 RM 的逻辑状态即按物品身份记录的 inventory：
-
-$$
-I_t(i)\in\{0,1,2\},\qquad
-\begin{aligned}
-\mathrm{Unpicked}(i)&\iff I(i)=0,\\
-\mathrm{Carrying}(i)&\iff I(i)=1,\\
-\mathrm{Delivered}(i)&\iff I(i)=2.
-\end{aligned}
-$$
-
-每件物品恰好满足其中一个属性。向量按 $(A,B,C)$ 排列，初态为 $I_0=(0,0,0)$，目标节点为 $(2,2,2)$；对应的一阶逻辑描述为
 
 $$
 \begin{aligned}
-I_0&\models
-\mathrm{Unpicked}(A)\land\mathrm{Unpicked}(B)\land\mathrm{Unpicked}(C),\\
-G&=
-\mathrm{Delivered}(A)\land\mathrm{Delivered}(B)\land\mathrm{Delivered}(C).
+\operatorname{Action}\bigl(&\mathsf{NavigateToGoal}(i,h,z_{\rm from},z_{\rm to}),\\
+&\text{Precond: }\mathrm{At}(\mathrm{agent},z_{\rm from})
+ \land\mathrm{Carrying}(i)\\
+&\qquad\land\mathrm{Matched}(i,h)\land\mathrm{At}(h,z_{\rm to}),\\
+&\text{Effect: }\neg\mathrm{At}(\mathrm{agent},z_{\rm from})
+ \land\mathrm{At}(\mathrm{agent},z_{\rm to})\bigr).
 \end{aligned}
 $$
 
-初始位置由配置单独给定，第三件送达即结束 trial，不再要求终止位置。每次移动或交互占一个物理步，原地交互保持位置。令 $c>0$，任务奖励为
+$$
+\begin{aligned}
+\operatorname{Action}\bigl(&\mathsf{Pick}(i,z),\\
+&\text{Precond: }\mathrm{Unpicked}(i)
+ \land\mathrm{At}(\mathrm{agent},z)\land\mathrm{At}(i,z),\\
+&\text{Effect: }\neg\mathrm{Unpicked}(i)
+ \land\neg\mathrm{At}(i,z)\land\mathrm{Carrying}(i)\bigr).
+\end{aligned}
+$$
 
 $$
-r(I,I';x,a,x')=
-\begin{cases}
--c,& I\not\models G,\\
-0,& I\models G.
-\end{cases}
+\begin{aligned}
+\operatorname{Action}\bigl(&\mathsf{Deliver}(i,h,z),\\
+&\text{Precond: }\mathrm{Carrying}(i)\land\mathrm{Matched}(i,h)
+ \land\mathrm{At}(\mathrm{agent},z)\land\mathrm{At}(h,z),\\
+&\text{Effect: }\neg\mathrm{Carrying}(i)
+ \land\mathrm{Delivered}(i)\land\mathrm{At}(i,z)\bigr).
+\end{aligned}
+$$
+
+### 1.3 MDP
+
+A ground NavigateToItem or NavigateToGoal passes its bound cells $z_{\rm from}$ and $z_{\rm to}$ as the initial and terminal states. Navigation stops at first arrival at $z_{\rm to}$; coincident endpoints return immediately.
+
+The spatial MDP is $(\mathcal Z,\mathcal A,P,r_{\rm nav},\gamma)$: grid cells, movement actions, transition probabilities $P(z'\mid z,a;\mathcal T)$, navigation reward and discount factor. The available directions are $\mathcal A_{\rm nav}(z)\subseteq\mathcal A$. The target, carried load and map remain fixed during each call.
+
+**Reward and cost.** Navigate assigns a one-time reward $r_*>0$ for reaching its terminal cell. The external task specifies the step cost $c_{\rm step}>0$ and per-item load cost $c_{\rm item}\ge0$:
+
+$$
+r_{\rm nav}(z_t,a_t,z_{t+1})=
+r_*\mathbf1\{z_{t+1}=z_{\rm to}\}
+-c_{\rm step}-c_{\rm item}\operatorname{load}(s_t),
 \qquad
-R_n=-cT_n.
+\operatorname{load}(s)=\#\{i:\mathrm{Carrying}(i)\in s\}.
 $$
 
-$T_n$ 包含最后一次送达交互。若 $L_n$ 只数移动，则 $T_n=L_n+6$；首轮筛选的 $-L_n$ 评分见 [task design](task-design.md)。完整记录沿用第 1.3 节的 $D_n$，中断运行另标为不完整记录，不据此产生整局分数或局末更新。
+### 1.4 Data structure
 
-### 4.2 配送 schema 与 RM 转移
+Each physical step $t$ in trial $n$ records two aligned entries:
 
-两个 action schema 的参数 $i$ 类型为物品：
+| Fields              | Contents                                                                          |
+| ------------------- | --------------------------------------------------------------------------------- |
+| $(z_t,a_t,z_{t+1})$ | MDP data: Position before and after the physical action $a_t$.                    |
+| $(s_t,u_t,s_{t+1})$ | PDDL data: States before and after the step, with ground-action annotation $u_t$. |
 
-| Schema | 逻辑前提 | 成功效果 |
-|---|---|---|
-| $\mathsf{Pick}(i)$ | $\mathrm{Unpicked}(i)$ | $\neg\mathrm{Unpicked}(i)\land\mathrm{Carrying}(i)$ |
-| $\mathsf{Deliver}(i)$ | $\mathrm{Carrying}(i)$ | $\neg\mathrm{Carrying}(i)\land\mathrm{Delivered}(i)$ |
-
-绑定对象后得到基本子任务，例如 $u=\mathsf{Pick}(A)$。其他物品的进度不同，同一 $u$ 可以对应不同逻辑状态之间的任务边。Object 实现导航和交互后，实际标签与逻辑前提共同决定是否推进：
+For $N$ completed trials, each linked to its task configuration,
 
 $$
-\operatorname{Label}(x,a,x';\mathcal T)=
-\begin{cases}
-\{\mathrm{InteractPick}(i)\},
- & a=\mathsf{interact},\ x=x'=x(\mathsf{Pick}(i)),\\
-\{\mathrm{InteractDeliver}(i)\},
- & a=\mathsf{interact},\ x=x'=x(\mathsf{Deliver}(i)),\\
-\varnothing,&\text{其余情形}.
-\end{cases}
+D_n=\bigl((z_{n,t},a_{n,t},z_{n,t+1};s_{n,t},u_{n,t},s_{n,t+1})\bigr)_{t=0}^{T_n-1},
+\qquad D=(D_1,\ldots,D_N).
 $$
 
-$\mathrm{InteractPick}(i)$ 和 $\mathrm{InteractDeliver}(i)$ 分别表示在取货格或匹配送达格执行了交互，尚不单独断言操作成功。六个交互格互不重合，所以实际标签至多含一个上述命题。移动到目标格仍返回空交互标签。
+$T_n$ counts the trial's physical steps; $u_t$ labels the navigation segment or interaction containing step $t$.
 
-以局部变量 $\sigma$ 表示 Label 返回的真命题集合，schema 的前提与效果给出
+**A trial example.** The agent completes each item's pickup and delivery in the order A–B–C. Each row summarizes a ground action from $t$ to completion at $t'$; Navigate may span multiple physical steps. Only relevant facts are shown; all other facts persist unless changed by an action.
 
-$$
-[\delta(I,\sigma)](i)=
-\begin{cases}
-1,&I(i)=0\ \land\ \mathrm{InteractPick}(i)\in\sigma,\\
-2,&I(i)=1\ \land\ \mathrm{InteractDeliver}(i)\in\sigma,\\
-I(i),&\text{其余情形}.
-\end{cases}
-$$
+| Current state: $s_t$                                                                                                       | Applicable actions: $\operatorname{Actions}(s_t)$                                                                                                                                                                                       | Executed action: $u$                                                | Successor state: $s_{t'}$                                                                           |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c0})$<br>$\mathrm{Unpicked}(A)\land\mathrm{At}(A,\mathrm{c1})$                         | $\mathsf{NavigateToItem}(A,\mathrm{c0},\mathrm{c1})$<br>$\mathsf{NavigateToItem}(B,\mathrm{c0},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c0},\mathrm{c7})$                                                                    | $\mathsf{NavigateToItem}(A,\mathrm{c0},\mathrm{c1})$                | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Unpicked}(A)\land\mathrm{At}(A,\mathrm{c1})$  |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Unpicked}(A)\land\mathrm{At}(A,\mathrm{c1})$                         | $\mathsf{NavigateToItem}(A,\mathrm{c1},\mathrm{c1})$<br>$\mathsf{NavigateToItem}(B,\mathrm{c1},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c1},\mathrm{c7})$<br>$\mathsf{Pick}(A,\mathrm{c1})$                                  | $\mathsf{Pick}(A,\mathrm{c1})$                                      | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Carrying}(A)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Carrying}(A)$                                                        | $\mathsf{NavigateToGoal}(A,\mathrm{goalA},\mathrm{c1},\mathrm{c2})$<br>$\mathsf{NavigateToItem}(B,\mathrm{c1},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c1},\mathrm{c7})$                                                     | $\mathsf{NavigateToGoal}(A,\mathrm{goalA},\mathrm{c1},\mathrm{c2})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Carrying}(A)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Carrying}(A)$                                                        | $\mathsf{NavigateToGoal}(A,\mathrm{goalA},\mathrm{c2},\mathrm{c2})$<br>$\mathsf{NavigateToItem}(B,\mathrm{c2},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c2},\mathrm{c7})$<br>$\mathsf{Deliver}(A,\mathrm{goalA},\mathrm{c2})$ | $\mathsf{Deliver}(A,\mathrm{goalA},\mathrm{c2})$                    | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Delivered}(A)\land\mathrm{At}(A,\mathrm{c2})$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Unpicked}(B)\land\mathrm{At}(B,\mathrm{c4})$                         | $\mathsf{NavigateToItem}(B,\mathrm{c2},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c2},\mathrm{c7})$                                                                                                                            | $\mathsf{NavigateToItem}(B,\mathrm{c2},\mathrm{c4})$                | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Unpicked}(B)\land\mathrm{At}(B,\mathrm{c4})$  |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Unpicked}(B)\land\mathrm{At}(B,\mathrm{c4})$                         | $\mathsf{NavigateToItem}(B,\mathrm{c4},\mathrm{c4})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c4},\mathrm{c7})$<br>$\mathsf{Pick}(B,\mathrm{c4})$                                                                                          | $\mathsf{Pick}(B,\mathrm{c4})$                                      | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Carrying}(B)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Carrying}(B)$                                                        | $\mathsf{NavigateToGoal}(B,\mathrm{goalB},\mathrm{c4},\mathrm{c5})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c4},\mathrm{c7})$                                                                                                             | $\mathsf{NavigateToGoal}(B,\mathrm{goalB},\mathrm{c4},\mathrm{c5})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Carrying}(B)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Carrying}(B)$                                                        | $\mathsf{NavigateToGoal}(B,\mathrm{goalB},\mathrm{c5},\mathrm{c5})$<br>$\mathsf{NavigateToItem}(C,\mathrm{c5},\mathrm{c7})$<br>$\mathsf{Deliver}(B,\mathrm{goalB},\mathrm{c5})$                                                         | $\mathsf{Deliver}(B,\mathrm{goalB},\mathrm{c5})$                    | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Delivered}(B)\land\mathrm{At}(B,\mathrm{c5})$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Unpicked}(C)\land\mathrm{At}(C,\mathrm{c7})$                         | $\mathsf{NavigateToItem}(C,\mathrm{c5},\mathrm{c7})$                                                                                                                                                                                    | $\mathsf{NavigateToItem}(C,\mathrm{c5},\mathrm{c7})$                | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Unpicked}(C)\land\mathrm{At}(C,\mathrm{c7})$  |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Unpicked}(C)\land\mathrm{At}(C,\mathrm{c7})$                         | $\mathsf{NavigateToItem}(C,\mathrm{c7},\mathrm{c7})$<br>$\mathsf{Pick}(C,\mathrm{c7})$                                                                                                                                                  | $\mathsf{Pick}(C,\mathrm{c7})$                                      | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Carrying}(C)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Carrying}(C)$                                                        | $\mathsf{NavigateToGoal}(C,\mathrm{goalC},\mathrm{c7},\mathrm{c8})$                                                                                                                                                                     | $\mathsf{NavigateToGoal}(C,\mathrm{goalC},\mathrm{c7},\mathrm{c8})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Carrying}(C)$                                 |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Carrying}(C)$                                                        | $\mathsf{NavigateToGoal}(C,\mathrm{goalC},\mathrm{c8},\mathrm{c8})$<br>$\mathsf{Deliver}(C,\mathrm{goalC},\mathrm{c8})$                                                                                                                 | $\mathsf{Deliver}(C,\mathrm{goalC},\mathrm{c8})$                    | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Delivered}(C)\land\mathrm{At}(C,\mathrm{c8})$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Delivered}(A)$<br>$\mathrm{Delivered}(B)$<br>$\mathrm{Delivered}(C)$ | None | Stop: $G$ holds                                                           | —                                                                                                   |
 
-每步按更新前的 $I$ 判断前提，只改变成功取送的物品。移动、无关标签和前提不成立的交互均保持逻辑状态，目标节点吸收。保留完整物品进度时，共有 $3^3=27$ 个逻辑节点、54 条改变进度的边，不把空间坐标复制进各节点。
+## 2. Agent representations
 
-完成检查采用同一规则：例如，$\operatorname{check}_{\mathsf{Pick}(A)}$ 要求在 A 的取货格交互，并使 A 从未取变为携带。到达该格本身尚未完成子任务。当前 Object 只在前沿允许的目标格交互，成功结果唯一确定 $u$。
+Building on the task definition, this section introduces three forms of knowledge abstraction for learning and planning: programs over PDDL action schemas, successor representations of the spatial MDP, and cognitive maps that integrate the two.
 
-### 4.3 程序与候选库
+### 2.1 Programs and program libraries
 
-两个候选共享任务信息、基本动作和 Object，只在可调用的程序库及相应 Meta 学习上不同：
+Programs provide temporal abstraction over task action schemas. A **program** is an HLA whose **refinements** specify allowed sequences of actions or subtasks. A **program library** contains these HLAs and their refinements. Action applicability, parameter binding and state transitions follow Section 1.2. [AIMA §11.4.1, Fig. 11.7](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
 
-| 候选 | 程序库 $\mathcal G$ | 开局选择 |
-|---|---|---|
-| Grounded | $\{\mathsf{Unigram}\}$ | 直接执行 Unigram。 |
-| Abstract | $\{\mathsf{Unigram},\mathsf{Package},\mathsf{Batch}\}$ | Meta 选一次，整局保持所选程序。 |
+All agents share the task schemas. Their program libraries and top-level calls differ:
 
-以下伪代码中，items 是本局三件物品，unpicked 与 carrying 检查对应逻辑属性，all_delivered 检查 $G$。Pick、Deliver 构造基本子任务，execute 使用第 3.4 节的共同接口。
+| Agent                 | Programs       | Top-level call                                                                  |
+| --------------------- | -------------- | ------------------------------------------------------------------------------- |
+| **Basic**             | None.          | Use the shared planner over feasible pickups and deliveries; no value learning. |
+| **Object-oriented**   | Package, Batch | Choose Package or Batch once per trial.                                         |
+| **Location-oriented** | WorkInRegion   | Choose a region with work; choose again on return.                              |
 
-~~~python
-def unigram(s):
-    while not all_delivered(s):
-        s, _ = execute(
-            s,
-            {Pick(i) for i in items if unpicked(s, i)}
-            | {Deliver(i) for i in items if carrying(s, i)}
-        )
-    return s
-~~~
+Each refinement is evaluated in the current state $s$. Item $i$, its matched destination $h$, the starting cell $z_0$ and target cells $z_1,z_2$ are bound through the task schemas. Empty Steps return; recursive calls continue the same top-level invocation.
 
-Unigram 每次开放全部符合对象前提的子任务，完成一次后继续。
-
-~~~python
-def package(s):
-    while not all_delivered(s):
-        s, u = execute(
-            s, {Pick(i) for i in items if unpicked(s, i)}
-        )
-        s, _ = execute(s, {Deliver(u.item)})
-    return s
-~~~
-
-Package 先取到一件，再完成其匹配送达。u.item 读取实际成功子任务中的物品身份，送达后才开始下一轮。
-
-~~~python
-def batch(s):
-    while any(unpicked(s, i) for i in items):
-        s, _ = execute(
-            s, {Pick(i) for i in items if unpicked(s, i)}
-        )
-    while not all_delivered(s):
-        s, _ = execute(
-            s, {Deliver(i) for i in items if carrying(s, i)}
-        )
-    return s
-~~~
-
-Batch 保留“全部取齐后再配送”的阶段约束，阶段内部顺序由 Object 执行产生。三者可编译为以下任务网络：
-
-| 程序 | 任务网络 | 抽象序列数 |
-|---|---|---:|
-| Unigram | 各物品仅要求 $\mathsf{Pick}(i)\prec\mathsf{Deliver}(i)$。 | $6!/2^3=90$ |
-| Package | 每个物品排列对应一条链，依次完整取送每件物品。 | $3!=6$ |
-| Batch | 对所有 $i,j$ 要求 $\mathsf{Pick}(i)\prec\mathsf{Deliver}(j)$。 | $3!\times3!=36$ |
-
-Package 保留六条候选链；将三个取送对作为互不排序的子树会允许交错，不能表达该程序。表中计数是抽象许可集合，具体地图与交互策略还可能排除部分次序。
-
-当前每个细化都恰好包含六次成功调用。$m$ 非空且所有残余网络均已完成时，returned 为真；$m$ 为空表示没有相容细化，属于失败。运行时可以用阶段和绑定压缩 $m$：Package 保留当前待送物品，Batch 保留收集／配送阶段。当前可达状态中这些信息也可由 inventory 恢复，显式程序状态仍用于表达调用与返回。
-
-### 4.4 参数化与算法设置
-
-各局初始逻辑状态、取送规则和目标相同，移除空间信息后的 Meta 输入也相同。因此取 $d=1$、$\mathbf f_n=1$，线性读出化为
-
-$$
-Q_n(g)=w_{g,n},\qquad
-\mathbf W_n=
-(w_{\mathsf{Unigram},n},w_{\mathsf{Package},n},w_{\mathsf{Batch},n})^\top.
-$$
-
-这三个标量在所有当前配送布局间共享。Abstract 按第 3.1 节选择程序，并在局末按第 3.4 节更新。令 $\mathbf e_{g_n}\in\mathbb R^3$ 为所选程序的单位向量，$\mathrm{Id}_3$ 为三维单位矩阵，更新算子为
-
-$$
-\mathbf W_{n+1}
-=\bigl(\mathrm{Id}_3-\alpha_M\mathbf e_{g_n}\mathbf e_{g_n}^{\top}\bigr)\mathbf W_n
-+\alpha_M R_n\mathbf e_{g_n}.
-$$
-
-默认 $\mathbf W_1=\mathbf0$，有预训练则采用记录的末值。跨局及跨 block 保留规则沿用第 3.4 节；Meta 不读取布局类别、block 名称或距离。[Task design 第 6.1 节](task-design.md#61-一次初始化连续三个-block) 的保留原则相同，其中距离输入的学习对照另待衔接。
-
-共同 Object 的参考策略 $\mu$ 在可通行方向上均匀选择。两个候选使用相同地图 SR 和固定运动参数，每两次成功交互之间的目标集合不变。有限连通地图中，有限 $\beta_O$ 使每个可通行方向有正概率，各阶段目标几乎必然被命中；每次成功交互增加物品进度，因此整局几乎必然终止。正式门位、通道与数值参数仍待固定或校准，见 [PROGRESS](../PROGRESS.md#仍待落实的接口与证据)。
-
-将本节输入及第 4.1 节的回报代入第 3.5 节，即得到 Abstract 的配送生成模型。Grounded 没有在线学习权重，其行为似然直接为
-
-$$
-p(D\mid\mathcal T_{1:N},\mathrm{Grounded},\theta_O)
-=\prod_{n=1}^N K_{\mathsf{Unigram}}(D_n\mid\mathcal T_n;\theta_O).
-$$
-
-### 4.5 单次执行与行为预测
-
-设取送房间为 $A:L_1\to L_2$、$B:L_4\to L_5$、$C:L_7\to L_8$，空背包从 A 的取货格出发。Abstract 的零初值使三个程序各以 $1/3$ 被选中；Grounded 固定使用 Unigram。
-
-三个程序初始都开放三件物品的取货，因此第一步确定性交互，inventory 变为 $(1,0,0)$。编译结构据此得到不同前沿：
-
-| 程序 | 取 A 后的允许子任务 | 内部组织边界 |
-|---|---|---|
-| Unigram | 送 A、取 B 或取 C。 | 完成一个子任务后继续。 |
-| Package | 送 A。 | 完成一对取送后继续。 |
-| Batch | 取 B 或取 C。 | 取齐后转入配送阶段。 |
-
-例如，Package 的六条候选链缩为两条以 A 开始的链，下一项均为送 A；完成后才开放 B、C 的取货。每次局部 SR 评分都止于下一次允许交互，表中的内部边界不触发 Meta 重选或学习。送齐后程序返回，计算整局回报并更新所选程序价值。
-
-由该模型得到以下可检验预测：
-
-- **首次取货之前。** 给定同一地图、起点与运动参数，三种程序的路径、物品身份与步数联合分布相同。把起点移到 B 的取货格，固定学习状态下 Meta 概率不变，首次取货却必为 B。
-- **首次取货之后。** 程序前沿改变动作概率。一个逐件取送的子任务串可以同时符合 Package 和 Unigram；若完整路径显示取 A 后经过未取的 B 格并直接离开，该轨迹在 Unigram 下概率为零，Package 送 A 时则允许经过。到任何当前允许目标格，下一步都必须交互。
-- **改变送达配置。** 固定地图、起点、取货格和运动参数，仅改变送达位置或配对，条件于 Package 的首次取货分布不变，后续成本可以改变。固定 $\mathbf W_n$ 时 Meta 概率仍相同，不同回报再影响后续学习。
-- **成对重命名。** 仅重命名物品及匹配目的地，空间轨迹与成本分布不变，交互标签随之改变。该预测依赖程序对所有身份采用相同规则。
-
-这些预测尚须用独立记录和留出布局检验。共享 SR 不保证全局最优配送；成本差距须按相同交互规则计算。程序价值与后续计划的连接见 [cognitive map](cognitive-map.md)。
-
-## 附录
-
-### A. 集合首达推导与三格核对
-
-为推导第 3.3 节，局部记号 $F_Y(x,y)$ 表示从 $x$ 出发、首次在 $y\in Y$ 命中的折扣概率。
-
-$$
-F_Y(x,y)=
-\mathbb E_\mu[
-\gamma_O^{\tau_Y}\mathbf1\{X_{\tau_Y}=y\}\mid X_0=x].
-$$
-
-首次命中后对 $Y$ 的后续访问由 $\Psi(y,Y)$ 给出，因此
-
-$$
-\Psi(x,Y)=F_Y(x,Y)\Psi(Y,Y),\qquad
-H_Y(x)=\Psi(x,Y)[\Psi(Y,Y)]^{-1}\mathbf1.
-$$
-
-目标格内 $H_Y(x)=1$，其余格满足 $H_Y(x)=\gamma_O\sum_{x'}P^\mu(x,x')H_Y(x')$。单目标时退化为 $\Psi(x,y)/\Psi(y,y)$。
-
-三格直线的两端都是目标。从中点向任一端移动一步再交互，取 $r_*=1$、$\gamma_O=0.9$，两个动作评分均为 $0.9$，各以 $1/2$ 被选择。持续随机游走的两个目标列相加，则从中点得到 $0.9+0.9^3+\cdots\approx4.737$，额外项来自重访。因此目标列求和不能替代首达评分。
-
-### B. 学习与输入变化的分解
-
-对允许抽象输入变化的线性模型，相邻 trial 的价值差可精确分解为
+**Package.** Complete one item's pickup and delivery, then repeat until the trial goal holds:
 
 $$
 \begin{aligned}
-&Q_{n+1}(\mathbf f_{n+1},g)-Q_n(\mathbf f_n,g)\\
-&=(\mathbf w_{g,n+1}-\mathbf w_{g,n})^\top\mathbf f_n
-+\mathbf w_{g,n+1}^{\top}(\mathbf f_{n+1}-\mathbf f_n).
+\operatorname{Refinement}\bigl(&\mathsf{Package},\\
+&\text{Precond: }\mathrm{Unpicked}(i),\\
+&\text{Steps: }[
+\mathsf{NavigateToItem}(i,z_0,z_1),\ \mathsf{Pick}(i,z_1),\\
+&\qquad\mathsf{NavigateToGoal}(i,h,z_1,z_2),\
+\mathsf{Deliver}(i,h,z_2),\ \mathsf{Package}]\bigr).
 \end{aligned}
 $$
 
-第一项来自权重学习，第二项来自抽象输入变化。外部状态变化只有进入抽象输入或后续回报，才会沿相应通道影响程序价值。
+$$
+\operatorname{Refinement}\bigl(\mathsf{Package},\
+\text{Precond: }G,\ \text{Steps: }[]\bigr).
+$$
 
-### C. 程序编译的操作语义
+**Batch.** Complete all pickups before any deliveries:
 
-Compile 在抽象状态副本上展开程序，真实环境只由实际基本动作改变。编译规则为
+$$
+\operatorname{Refinement}\bigl(\mathsf{Batch},\
+\text{Steps: }[\mathsf{PickAll},\mathsf{DeliverAll}]\bigr).
+$$
 
-| 程序内容 | 编译规则 |
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(&\mathsf{PickAll},\\
+&\text{Precond: }\mathrm{Unpicked}(i),\\
+&\text{Steps: }[
+\mathsf{NavigateToItem}(i,z_0,z_1),\
+\mathsf{Pick}(i,z_1),\ \mathsf{PickAll}]\bigr).
+\end{aligned}
+$$
+
+$$
+\operatorname{Refinement}\bigl(\mathsf{PickAll},\
+\text{Precond: }\neg\exists i\,\mathrm{Unpicked}(i),\
+\text{Steps: }[]\bigr).
+$$
+
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(&\mathsf{DeliverAll},\\
+&\text{Precond: }\mathrm{Carrying}(i),\\
+&\text{Steps: }[
+\mathsf{NavigateToGoal}(i,h,z_0,z_1),\
+\mathsf{Deliver}(i,h,z_1),\ \mathsf{DeliverAll}]\bigr).
+\end{aligned}
+$$
+
+$$
+\operatorname{Refinement}\bigl(\mathsf{DeliverAll},\
+\text{Precond: }\neg\exists i\,\mathrm{Carrying}(i),\
+\text{Steps: }[]\bigr).
+$$
+
+Package and Batch start at the trial's initial state and finish at $G$. These rules allow six Package orders and 36 Batch orders; intermediate returns do not trigger a new program choice.
+
+**WorkInRoom$(L)$.** Repeat legal navigation–interaction pairs in the same room. Write $\operatorname{Actions}(s;L)$ for applicable ground actions whose target cell, bound by At$(i,z)$ for pickup or At$(h,z)$ for delivery, satisfies In$(z,L)$. Using In$(z,R)$ defines $\operatorname{Actions}(s;R)$ for a region. Both sets include navigation.
+
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(&\mathsf{WorkInRoom}(L),\\
+&\text{Precond: }\mathrm{Unpicked}(i)\land
+\mathrm{At}(i,z_1)\land\mathrm{In}(z_1,L),\\
+&\text{Steps: }[
+\mathsf{NavigateToItem}(i,z_0,z_1),\
+\mathsf{Pick}(i,z_1),\ \mathsf{WorkInRoom}(L)]\bigr).
+\end{aligned}
+$$
+
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(&\mathsf{WorkInRoom}(L),\\
+&\text{Precond: }\mathrm{Carrying}(i)\land\mathrm{Matched}(i,h)
+\land\mathrm{At}(h,z_1)\land\mathrm{In}(z_1,L),\\
+&\text{Steps: }[
+\mathsf{NavigateToGoal}(i,h,z_0,z_1),\
+\mathsf{Deliver}(i,h,z_1),\ \mathsf{WorkInRoom}(L)]\bigr).
+\end{aligned}
+$$
+
+$$
+\operatorname{Refinement}\bigl(\mathsf{WorkInRoom}(L),\
+\text{Precond: }\operatorname{Actions}(s;L)=\varnothing,\
+\text{Steps: }[]\bigr).
+$$
+
+**WorkInRegion$(R)$.** Finish one room's current work before choosing another room in the region:
+
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(&\mathsf{WorkInRegion}(R),\\
+&\text{Precond: }\operatorname{Actions}(s;L)\ne\varnothing
+\land\exists z\,[\mathrm{In}(z,L)\land\mathrm{In}(z,R)],\\
+&\text{Steps: }[
+\mathsf{WorkInRoom}(L),\ \mathsf{WorkInRegion}(R)]\bigr).
+\end{aligned}
+$$
+
+$$
+\operatorname{Refinement}\bigl(\mathsf{WorkInRegion}(R),\
+\text{Precond: }\operatorname{Actions}(s;R)=\varnothing,\
+\text{Steps: }[]\bigr).
+$$
+
+New deliveries enabled within a room are completed before returning. Rooms and regions may be revisited when new work becomes available; only regional returns trigger top-level reselection. Navigation stays within the active region after first entry. Binding and movement rules are specified in [Appendix B](#b-execution-and-likelihood).
+
+These refinements organize action schemas; Section 2.3 relates them to the task's search graph.
+
+### 2.2 Successor representation
+
+SR summarizes future multistep state visits within a navigation domain $R$: the whole map ($R=\mathrm{all}$) or a task region. Let $\mathcal A_{\rm nav}(z;R)$ contain the traversable directions that keep movement within this domain, and let $\mu_R$ choose uniformly among them. On the domain's tiles,
+
+$$
+P_R^\mu(z,z')=\sum_{a\in\mathcal A_{\rm nav}(z;R)}
+\mu_R(a\mid z)P(z'\mid z,a),
+\qquad
+\Psi_R=(\mathrm{Id}-\gamma_O P_R^\mu)^{-1}
+=\sum_{k=0}^{\infty}\gamma_O^k(P_R^\mu)^k,
+\quad 0<\gamma_O<1.
+$$
+
+$\mathrm{Id}$ is the identity matrix. $\Psi_R(z,z')$ is the expected discounted number of visits to tile $z'$ starting at $z$ under $\mu_R$; different targets share this representation. [Dayan (1993), §3](https://www.gatsby.ucl.ac.uk/~dayan/papers/d93b.pdf#page=4)
+
+**Navigation policy.** A ground NavigateToItem or NavigateToGoal action $u$ specifies one target cell $z_{\rm to}$. Its local reward vector $\mathbf r_u$ assigns $r_*$ to that cell and zero elsewhere. Let $\mathrm{SR}_R(z,a\mid u)$ be the row of expected discounted tile visits after choosing $a$ and then following $\mu_R$, stopped at first arrival at $z_{\rm to}$ and including that arrival. For $z\ne z_{\rm to}$,
+
+$$
+q(z,a\mid u,R)=\mathrm{SR}_R(z,a\mid u)\,\mathbf r_u.
+$$
+
+Movement follows softmax with finite inverse temperature $\beta_O\ge0$:
+
+$$
+\pi_{\rm nav}(a\mid z,u,R)=
+\frac{\exp\{\beta_Oq(z,a\mid u,R)\}}
+{\sum_{a'\in\mathcal A_{\rm nav}(z;R)}\exp\{\beta_Oq(z,a'\mid u,R)\}},
+\qquad a\in\mathcal A_{\rm nav}(z;R).
+$$
+
+Other movements have probability zero. Navigation ends at its target. [Appendix A](#a-single-target-readout) derives this readout from $\Psi_R$; [Section 3.2](#32-planning) evaluates the policy's execution cost. The existing local reward convention and execution are specified in [Appendix B.2](#b2-spatial-readout-and-action-choice).
+
+### 2.3 Cognitive map
+
+**Refinements specify how action schemas may be organized; together with the task structure, they induce the agent’s search graph—the cognitive map.**
+
+| Agent | Cognitive-map structure in the delivery task |
 |---|---|
-| 顺序语句与过程调用 | 前一过程返回后才进入后一过程，展开时继承先后约束、参数和返回位置。 |
-| execute(s,candidates) | 为每个合格子任务保留备选叶子与后续。在对应分支的状态副本上应用 schema 效果，再展开后续语句。 |
-| if | 到达该语句时检验条件，展开相应分支。运行时才确定的条件保留为测试节点。 |
-| while | 条件为真时展开一次循环体，再检验条件。有限展开需有终止或进度约束。 |
-| 结果绑定与 return | 前者读取成功子任务的对象参数，后者返回调用位置。顶层 return 结束本次 Meta 调用。 |
+| **Basic** | **27 progress nodes and 54 pickup/delivery edges**, retaining all legal item orders. |
+| **Object-oriented** | **15 displayed progress nodes**, compressing the 12 intermediate nodes with exactly one carried item. Package links each pickup to its delivery; Batch separates pickup and delivery phases. |
+| **Location-oriented** | **10 room nodes and 15 spatial links**, grouped into R1/R2/R3. Work is organized room by room within the selected region; rooms and regions can be revisited. |
 
-原程序与编译结构须允许相同的成功子任务串。展开可按需进行，相同后续可共享存储。以下给出条件已展开、调用数有限时的操作语义；一般循环及运行时测试仍须保留相应控制结构，通用编译器尚未实现。
+Progress digits for A/B/C use 0, 1 and 2 for Unpicked, Carrying and Delivered. These diagrams are projections: actual search retains task facts, position and program context; compressed steps remain part of execution. Costs are defined in [Section 3.2](#32-planning).
 
-$m$ 保存与执行历史相容的残余任务网络集合。frontier 检查没有未完成前驱且前提成立的调用；advance 根据已完成的 $u$ 保留所有相容后续：
+![Cognitive search graphs for Basic, Object-oriented and Location-oriented agents](figures/agent-cognitive-maps.png)
 
-~~~python
-def frontier(I, m):
-    allowed = set()
-    for network in m:
-        for call in network.calls:
-            if (not network.unfinished_predecessors(call)
-                    and holds(I, call.precondition)):
-                allowed.add(call.subtask)
-    return allowed
+**Figure: cognitive-map structures under the three libraries.** [Full caption](figures/agent-cognitive-maps-caption.md).
 
-def advance(m, u):
-    remaining = []
-    for network in m:
-        for call in network.calls:
-            if (call.subtask == u
-                    and not network.unfinished_predecessors(call)):
-                remaining.append(network.without(call))
-    return merge_identical(remaining)
+## 3. Agent computation
+
+Learning updates program values for Object-oriented and Location-oriented; Basic does not learn. All three share cost-ordered beam search, defaulting to $B=1$, which gives local greedy choices. Q governs program selection; policy-evaluated costs govern search.
+
+![Learning and planning on a fixed cognitive graph](figures/learning-planning-framework-v5.png)
+
+**Figure: learning and planning on a fixed cognitive graph.** This retained UCS draft shows cumulative-cost ordering; Section 3.2 adds the frontier-width limit $B$, defaulting to 1. Basic has no Q. Figure layout does not encode cost. [Full caption](figures/learning-planning-framework-caption.md).
+
+### 3.1 Learning
+
+**Basic agents do not learn.** They plan directly on the cognitive map.
+
+**Program selection.** For the other agents, $Q_n(g)$ is the constant value of program $g\in\mathcal G$ in trial $n$. Let $k=1,\ldots,K_n$ index program calls and $\mathcal A_{n,k}\subseteq\mathcal G$ the current candidates:
+
+| Agent | Selection time | $\mathcal A_{n,k}$ |
+|---|---|---|
+| **Object-oriented** | Once at trial onset, $K_n=1$. | Package and Batch. |
+| **Location-oriented** | At trial onset and after each regional return. | WorkInRegion$(R)$ with $\operatorname{Actions}(s;R)\ne\varnothing$, excluding the just-ended region. |
+
+No region is excluded at trial onset; earlier regions may be revisited. Program selection uses softmax with finite inverse temperature $\beta_M\ge0$:
+
+$$
+\pi_M(g\mid Q_n,\mathcal A_{n,k})
+=\frac{\exp\{\beta_M Q_n(g)\}}
+{\sum_{h\in\mathcal A_{n,k}}\exp\{\beta_M Q_n(h)\}},
+\qquad g\in\mathcal A_{n,k}.
+$$
+
+By default, $Q_1(g)=0$; values are frozen within each trial and retained across trials and blocks.
+
+**Return attribution.** External feedback and total execution cost are
+
+$$
+r_{n,t}=\mathbf1\{\text{successful Pick or Deliver at this step}\}
+-c_{\rm step}-c_{\rm item}\operatorname{load}(s_{n,t}).
+$$
+
+$$
+J_n=\sum_{t=0}^{T_n-1}
+\left[c_{\rm step}+c_{\rm item}\operatorname{load}(s_{n,t})\right].
+$$
+
+Load is measured before each action; navigation's local reward is excluded. Call $k$ selects $g_{n,k}$ and covers $[t_{n,k},t_{n,k+1})$, with $t_{n,1}=0$ and $t_{n,K_n+1}=T_n$. The return credited to program $g$ is
+
+$$
+R_n(g)=\sum_{k:g_{n,k}=g}
+\ \sum_{t=t_{n,k}}^{t_{n,k+1}-1}r_{n,t}.
+$$
+
+- Object-oriented credits the entire trial return to its selected program.
+- Location-oriented credits approach navigation and all within-region execution to the active regional call, summing repeated visits to the same region.
+
+Each physical step is credited once, without averaging by duration or visit count: $\sum_{g\in\mathcal G}R_n(g)=R_n=6-J_n$ for a completed trial.
+
+**Trial-end update.** Let $\mathcal U_n=\{g_{n,k}:1\le k\le K_n\}$ be the programs used in the trial. After successful completion, update each once by the Rescorla–Wagner rule, with learning rate $\alpha_M$. [Rescorla & Wagner (1972)](https://www.columbia.edu/~rk566/Session4/Theory%20of%20Pavlovian%20Conditioning.pdf)
+
+$$
+Q_{n+1}(g)=
+\begin{cases}
+Q_n(g)+\alpha_M\bigl[R_n(g)-Q_n(g)\bigr],&g\in\mathcal U_n,\\
+Q_n(g),&g\notin\mathcal U_n.
+\end{cases}
+$$
+
+All updates read the same frozen $Q_n$; unused program values are retained. Execution and likelihood are specified in [Appendix B](#b-execution-and-likelihood); behavioral predictions are listed in [B.5](#b5-predictions-during-learning).
+
+### 3.2 Planning
+
+All agents use **cost-ordered beam search** on the [cognitive map](#23-cognitive-map): retain UCS's cumulative-cost ordering and limit the frontier to $B$ nodes. The default is $B=1$; no depth limit is added. [AIMA §3.4.2 and §3.5.5, pp.67–68 and 80](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ECNU/个人教学/人工智能导论-2026F/Book/13 - 第3章 通过搜索进行问题求解.pdf>)
+
+**Candidates.** A node $v$ retains task facts, position and active program context. Let $\mathcal E(v)$ contain the feasible next fragments $e$, each ending in one Pick or Deliver. Basic retains all feasible pickups and deliveries; an active program retains those allowed by its refinement and room/region commitments. Navigation establishes the interaction's position precondition. Each search edge uses this same navigation–interaction unit, including within compressed graph drawings.
+
+**Edge cost.** Bind the fragment's ground Navigate action $u$ and use $\pi_{\rm nav}(a\mid z,u,R)$ from [Section 2.2](#22-successor-representation), with the current navigation domain. With duration $\tau_e$ including the final interaction, its cost is
+
+$$
+c(e)=
+\mathbb E_{\pi_{\rm nav}}
+\left[
+\sum_{t=0}^{\tau_e-1}
+\left(c_{\rm step}
++c_{\rm item}\operatorname{load}(s_t)\right)
+\right].
+$$
+
+Load is measured before each physical action; navigation reward is excluded. [Policy evaluation](cognitive-map.md#2-policy-evaluation).
+
+**Search and execute.** Initialize the current node with $C(v_0)=0$. Pop the frontier node with minimum accumulated cost. If it satisfies the goal or the active program's return condition, recover the plan; otherwise generate its legal successors, with $C(v')=C(v)+c(e)$. After each expansion, keep only the $B$ lowest-cost frontier nodes; break cost ties uniformly. Retain predecessor links. Execute the returned plan's first fragment and replan after its interaction.
+
+Without frontier pruning ($B=\infty$), this is UCS on the same search problem. Finite $B$ does not guarantee completeness or minimum plan cost. For $B=1$, only one branch survives, so each retained successor is chosen uniformly from
+
+$$
+\mathcal E_{\min}(v)=\operatorname*{arg\,min}_{e\in\mathcal E(v)}c(e).
+$$
+
+Thus the default reproduces the local greedy rule without a separate planning algorithm. Keep the selected target through navigation and interaction, then apply Result. The trial ends only when $G$ holds.
+
+Program selection and return boundaries follow Section 3.1; internal search does not trigger program reselection. During planning tests, program values remain frozen and receive no feedback updates. All agents share $B$ and tie-breaking; program constraints and regional navigation restrictions remain agent-specific. [Implementation and readout](cognitive-map.md#3-cost-ordered-beam-search).
+
+## Appendices
+
+### A. Single-target readout
+
+For a ground Navigate action $u$, let $\tau_u$ be the first arrival time at its target $z_{\rm to}$. The action-conditioned SR in Section 2.2 has entries
+
+$$
+\mathrm{SR}_R(z,a;w\mid u)=
+\mathbb E_{\mu_R}\left[
+\sum_{k=0}^{\tau_u}\gamma_O^k\mathbf1\{Z_k=w\}
+\mid Z_0=z,A_0=a\right].
+$$
+
+Only the target entry contributes to $\mathrm{SR}_R(z,a\mid u)\mathbf r_u$. For $z\ne z_{\rm to}$, the first-passage identity gives
+
+$$
+\mathrm{SR}_R(z,a;z_{\rm to}\mid u)
+=\gamma_O\sum_{z'}P(z'\mid z,a)
+\frac{\Psi_R(z',z_{\rm to})}{\Psi_R(z_{\rm to},z_{\rm to})}.
+$$
+
+This counts the target once and preserves the existing single-target score: a direction reaching it in one move scores $\gamma_O r_*$. All agents now bind one interaction target before navigation.
+
+### B. Execution and likelihood
+
+This appendix specifies the default $B=1$ case of Section 3.2, whose fragment choices are locally greedy. Object-oriented and Location-oriented additionally select programs using frozen within-trial Q values and update them at trial end. Basic has neither a program selector nor value learning.
+
+#### B.1 Allowed interactions
+
+Unification generates feasible pickup and delivery requirements. Their ground Navigate actions establish the position preconditions of Pick/Deliver; a requirement need not be immediately executable at the current cell. Basic uses $\operatorname{next\_interactions}(s)$; an active program uses $\operatorname{next\_interactions}(g,s,\ell)$:
+
+| Agent / program | Next interaction requirements |
+|---|---|
+| Basic | All unpicked items' pickups and carried items' matched deliveries. |
+| Package | The carried item's delivery; otherwise candidate pickups. |
+| Batch | Candidate pickups while any Unpicked fact remains; otherwise candidate deliveries. |
+| WorkInRegion$(R)$, $\ell=\bot$ | Current pickups and deliveries in the selected region. |
+| WorkInRegion$(R)$, $\ell=L$ | Current pickups and deliveries in the bound room. |
+
+For Package/Batch, $\ell=\bot$. During regional work, the first successful interaction binds its room; passing through a room does not bind it. Release this binding when the room has no current work. Return from WorkInRegion only when the whole region has no current work.
+
+Each requirement becomes one candidate navigation–interaction fragment in $\mathcal E(v)$. Choose one by local greedy cost comparison, retaining its target until the interaction completes. Multiple refinements yielding the same concrete fragment do not give it extra weight.
+
+#### B.2 Spatial readout and action choice
+
+**Current scope.** The SR score retains the previous local reward timing and omits explicit costs from its action score. Its alignment with the arrival-reward MDP in Section 1.3 remains to be specified. Fragment selection evaluates the resulting policy's external execution cost.
+
+**Navigation domain.** Basic and Object-oriented use $R_t=\mathrm{all}$. For a regional call to $R$ starting at $t_{\rm call}$ and returning at $t_{\rm return}$, define
+
+$$
+\begin{aligned}
+\tau_R&=\inf\{t\ge t_{\rm call}:\mathrm{In}(z_t,R)\in s_t\},\\
+R_t&=
+\begin{cases}
+\mathrm{all},&t<\tau_R,\\
+R,&\tau_R\le t<t_{\rm return}.
+\end{cases}
+\end{aligned}
+$$
+
+Within a region, $\mathcal A_{\rm nav}(z;R)$ retains only directions whose possible successor cells satisfy In$(z',R)$. Room binding restricts targets; room return retains the domain, while regional return releases it. Entry and logical returns add no physical steps.
+
+**Physical execution.** Let $u$ be the chosen fragment's ground Navigate action, with target $z_{\rm to}$. Section 2.2 supplies the movement policy; the physical controller adds the selected interaction:
+
+$$
+\pi_O(a\mid z,u,R)=
+\begin{cases}
+\pi_{\rm nav}(a\mid z,u,R),&z\ne z_{\rm to},\ a\in\mathcal A_{\rm nav}(z;R),\\
+1,&z=z_{\rm to},\ a=\mathsf{interact},\\
+0,&\text{otherwise}.
+\end{cases}
+$$
+
+Navigation returns at arrival, followed by the selected Pick or Deliver. Passing another feasible interaction cell does not change the target. Zero-step navigation still leaves one interaction to execute.
+
+The fixed movement parameters are $\theta_O=(r_*,\gamma_O,\beta_O)$. Since $\beta_O r_*$ jointly determines choice scale, fix the local reward unit before calibration. Local navigation reward is not added to program feedback. All agents share these parameters; regional restrictions change the permitted transitions and corresponding SR.
+
+On the finite connected domains, finite softmax parameters give every permitted direction positive probability. Each selected target is therefore reached almost surely, and each successful interaction advances progress. Proper room/region returns preserve available work until $G$ holds. Exact grid configuration and numerical parameters remain to be fixed; see [PROGRESS](../PROGRESS.md#仍待落实的接口与证据).
+
+#### B.3 Execution loop
+
+The same local greedy controller runs during learning and planning. Only learning trials for agents with program libraries update Q.
+
+~~~text
+z ← initial cell; s ← s₀
+g ← no current program; last_region ← none; entered ← false; ℓ ← unbound
+if agent has a program library:
+    freeze Q_n; R_n(g) ← 0 for each program; U_n ← empty set
+
+while s does not satisfy G:
+    if agent has a program library and g is absent:
+        Object-oriented: choose Package or Batch by softmax of Q_n
+        Location-oriented:
+            choose a region with current work, excluding last_region, by softmax of Q_n
+        record program start; add g to U_n
+        entered ← whether z is already in the selected region (regional calls only)
+        ℓ ← unbound
+
+    if a regional call has a bound room with no current work:
+        release ℓ
+    if a regional call has no current work anywhere in its region:
+        record return; last_region ← current region
+        release region restriction; g ← no current program; continue
+
+    generate feasible next interaction requirements
+    if a program is active: apply its refinement and room/region constraints
+    expand each requirement into a concrete Navigate + Pick/Deliver fragment
+    evaluate each fragment's expected execution cost under π_nav
+    choose uniformly among minimum-cost fragments
+    keep that fragment's interaction target until completion
+
+    for each physical movement and the final interaction:
+        choose a using π_O, with the current whole-map or regional domain
+        record pre-action load; execute a and update position/facts
+        if this is first regional entry: retain the regional movement restriction
+        r ← successful-interaction indicator − c_step − c_item × pre-action load
+        if a program is active: add r to R_n(g)
+        save the physical record
+    if regional work has no bound room: bind the completed interaction's room
+    record the completed fragment
+
+if G holds:
+    close any active program and complete schema annotations
+    if this is a learning trial and the agent has a program library:
+        update each program in U_n once by RW, reading the same frozen Q_n
+        retain unused program values
 ~~~
 
-holds 根据当前 $I$ 检查前提。without 删除已完成调用，保留其余调用间的严格偏序，包括已有的传递约束；merge_identical 合并相同残余网络。实际交互已通过前提和完成检查，advance 不再次施加物理效果。移动保持 $m$，顶层返回遵守原程序的完成条件；配送中等长细化的返回判据见第 4.3 节。
+An empty candidate set after valid returns, before $G$, is a configuration error. Basic completes six fragments without creating program calls or Q values. Object-oriented keeps its program until $G$; regional calls may span several fragments. Room returns do not trigger a new program choice.
 
-这一定义在执行结果出现后才确定相容细化。若未来模型允许运动前承诺某个隐藏细化，则需另外定义承诺状态及其概率。
+The final Deliver is rewarded and charged before termination; no subsequent choice occurs. Interrupted trials remain incomplete and do not trigger a trial-end update. Internal program and target-choice logs are validation records, not additional behavioral observations.
+
+#### B.4 Learning likelihood
+
+For the default $B=1$, the shared fragment-choice probability at a complete decision node $v$ is
+
+$$
+\pi_{\rm greedy}(e\mid v)
+=\frac{\mathbf1\{e\in\mathcal E_{\min}(v)\}}
+{|\mathcal E_{\min}(v)|},
+\qquad \mathcal E(v)\ne\varnothing.
+$$
+
+A fragment runs from the previous interaction boundary to its selected interaction. In a complete physical record, its target and endpoints are determined by the interaction sequence. For fragment $j$, write these as $e_j$, starting node $v_j$, time interval $[t_j,t_j^+)$, and bound Navigate action $u_j$.
+
+For a program segment, let $K_g$ include every completed fragment within that call. On the deterministic map,
+
+$$
+K_g(D_k\mid z_{t_k},s_{t_k},\mathcal T;\theta_O)
+=
+\mathbf1\{\text{valid trajectory and program boundaries}\}
+\prod_{j\text{ in }k}
+\left[
+\pi_{\rm greedy}(e_j\mid v_j)
+\prod_{t=t_j}^{t_j^+-1}\pi_O(a_t\mid z_t,u_j,R_t)
+\right].
+$$
+
+The validity indicator checks state continuity, schema effects, target completion, room binding and regional entry/return rules. Candidate costs use the same starting state and prospective domain changes as actual execution. Derived schema annotations add no independent evidence. Fragment choice contributes its probability once; movement probabilities condition on that chosen fragment.
+
+For Object-oriented and Location-oriented, let $\zeta_n=(g_{n,k},t_{n,k})_{k=1}^{K_n}$ be the program history, with $t_{n,K_n+1}=T_n$. Write $\zeta=(\zeta_1,\ldots,\zeta_N)$ and let $\theta$ collect fixed parameters and initialization settings. Their joint model remains
+
+$$
+\begin{aligned}
+&p(D,\zeta,Q_{1:N+1}\mid\mathcal T_{1:N},\mathcal G,\theta)\\
+&=p(Q_1\mid\theta)\prod_{n=1}^{N}
+\left[
+\prod_{k=1}^{K_n}
+\underbrace{\pi_M(g_{n,k}\mid Q_n,\mathcal A_{n,k})}_{\text{select program}}
+\underbrace{K_{g_{n,k}}(D_{n,k}\mid
+ z_{n,t_{n,k}},s_{n,t_{n,k}},\mathcal T_n;\theta_O)}_{\text{generate behavior}}
+\right]\\
+&\qquad{}\times
+\prod_{n=1}^{N}
+\underbrace{\delta_{\operatorname{Update}(Q_n,D_n,\zeta_n)}
+(Q_{n+1})}_{\text{trial-end value update}}.
+\end{aligned}
+$$
+
+Here $\delta_y$ is concentrated at $y$, and Update is the trial-end RW rule. Conditional on the program history, execution does not depend on Q. Identification sums over compatible program histories and missing paths; observed fragments must have minimum cost among the appropriate allowed candidates.
+
+For Basic, $K_{\mathrm{Basic}}$ uses the same fragment-choice and movement factors over the whole trial, with all feasible next interactions available:
+
+$$
+p(D\mid\mathcal T_{1:N},\mathrm{Basic},\theta_O)
+=\prod_{n=1}^{N}
+K_{\mathrm{Basic}}(D_n\mid z_{n,0},s_{n,0},\mathcal T_n;\theta_O).
+$$
+
+There is no Basic Q, program-selection factor or learning update. For $B>1$, replace the local fragment-choice factor by the probability of the beam search returning that first fragment under its random tie-breaking; the movement and program-learning factors are unchanged. All candidates explain the same raw records. See [system identification](system-identification.md).
+
+#### B.5 Predictions during learning
+
+The following predictions concern the default $B=1$ under matched task and movement parameters:
+
+- **Before the first pickup**, Basic, Package and Batch allow the same fragments and use the same greedy rule, giving the same first-pickup and path distributions.
+- **After picking A**, Basic compares Deliver(A), Pick(B) and Pick(C); Package requires Deliver(A), while Batch compares Pick(B/C). Each commits to its chosen target through the next interaction.
+- **Across repeated identical layouts**, Basic's distribution is stationary because it does not learn. Object-oriented can change its program mixture through Q updates; behavior conditional on a fixed program remains stationary.
+- **Consistently renaming items and matched destinations** preserves path and cost distributions.
+
+These predictions remain untested. Local greedy selection does not guarantee minimum whole-trial cost; compare performance using the same interaction and load charges.

@@ -16,14 +16,14 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
-from cognitivemap.agent.normative import build_navigation_steps
-from cognitivemap.agent.task_filter import classify_execution
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.legacy_agent.normative import build_navigation_steps
+from cognitivemap.legacy_agent.task_filter import classify_execution
 from cognitivemap.task import DeliveryEnv
 from cognitivemap.task.optimal import EVENTS, classify_cost_interval
 from script.build_classification_dataset import sample_layouts
-from script.agent_execution import build_navigation_routes, run_episode
-from script.agent_execution import _write_csv, _write_json, prepare_features
+from script.legacy_agent_execution import build_navigation_routes, run_episode
+from script.legacy_agent_execution import _write_csv, _write_json, prepare_features
 
 
 BASE = ROOT / "data/maps/rooms_center_001"
@@ -170,8 +170,9 @@ def run_training(output_dir=DEFAULT_OUTPUT, alpha=None):
     metadata["alpha_override"] = alpha
     routes = build_navigation_routes(sr)
     seeds = list(range(20, 40))
-    source_files = [Path(__file__), ROOT / "script/agent_execution.py", ROOT / "script/build_classification_dataset.py",
-                    *sorted((ROOT / "src/cognitivemap/agent").glob("*.py")),
+    source_files = [Path(__file__), ROOT / "script/legacy_agent_execution.py", ROOT / "script/build_classification_dataset.py",
+                    *sorted((ROOT / "src/cognitivemap/legacy_agent").glob("*.py")),
+                    ROOT / "src/cognitivemap/agent/features.py",
                     *sorted((ROOT / "src/cognitivemap/task").glob("*.py"))]
     settings = {**metadata, "confirmation_seeds": seeds, "epsilon": .5, "step_cost": .5,
                 "cognitive_cost": .1, "completion_bonus": 100, "feature_set": "spatial3",

@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from cognitivemap.agent import SRController, build_navigation_steps
-from cognitivemap.agent.task_filter import classify_execution
+from cognitivemap.legacy_agent import SRController, build_navigation_steps
+from cognitivemap.legacy_agent.task_filter import classify_execution
 from cognitivemap.task.grid import build_grid, build_grid_distances
 from cognitivemap.task.optimal import (
     CLASSES, EVENTS, EVENT_SEQUENCES, SEQUENCE_TYPES, classify_cost_interval,
@@ -205,8 +205,8 @@ def generate_tasks(layout_path=DEFAULT_LAYOUT, output_dir=None, candidates_per_l
         "classifier_sha256": hashlib.sha256((ROOT / "src/cognitivemap/task/optimal.py").read_bytes()).hexdigest(),
         "execution_code_sha256": {
             name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-            for name in ("src/cognitivemap/agent/task_filter.py", "src/cognitivemap/agent/normative.py",
-                         "src/cognitivemap/agent/sr_controller.py", "src/cognitivemap/agent/schemas.py")
+            for name in ("src/cognitivemap/legacy_agent/task_filter.py", "src/cognitivemap/legacy_agent/normative.py",
+                         "src/cognitivemap/legacy_agent/sr_controller.py", "src/cognitivemap/legacy_agent/schemas.py")
         },
         "sampling_rule": "完整枚举外围九房间的A/B/空占位与配对，每个具体布局无放回采样六目标的9^6种格子组合；无房间中心类别筛选",
         "player_rule": "player固定L10中心；六目标各占外围一个不同房间，房内位置随机",

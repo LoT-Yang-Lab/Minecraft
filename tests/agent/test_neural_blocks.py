@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 """核验分析4九维输入、真实SGD反馈、初始化随机流与完整保存。"""
 
 import json
@@ -8,8 +10,8 @@ import pandas as pd
 import pytest
 
 from test_block_learning import small_source
-from cognitivemap.agent import SCHEMAS
-from cognitivemap.agent.features import RELATION_FEATURE_NAMES
+from cognitivemap.legacy_agent import SCHEMAS
+from cognitivemap.legacy_agent.features import RELATION_FEATURE_NAMES
 from script import train_block_learning as training
 from script import train_neural_blocks as comparison
 

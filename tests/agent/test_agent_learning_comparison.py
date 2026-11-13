@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cognitivemap.agent import HRLAgent, MetaController, SRController
+from cognitivemap.agent import HRLAgent, MetaController, PROGRAMS, SRController
 from cognitivemap.task.optimal import sequence_type
 from script.compare_agent_learning import AGENTS, FEATURES, KINDS, evaluate, run_analysis, split_tasks
 
@@ -36,26 +36,22 @@ def test_training_seed_does_not_change_frozen_dataset_assignments():
 
 
 def test_fixed_evaluation_classifies_real_sequences_instead_of_using_program_names():
-    meta = MetaController(value_model="tabular", feature_set="room3", selection_policy="softmax")
+    meta = MetaController(value_model="direct", q_values=[-1000., -1000., 1000.])
     agent = HRLAgent(meta, SRController())
     x = np.array([[1., 1., 1.], [2., 2., 2.], [3., 3., 3.]])
     moves = np.arange(9).reshape(3, 3) + 100
-    # Free实际产生Package-like，Batch实际产生Batch-like。
+    # Unigram实际产生Package-like，Batch实际产生Batch-like。
     patterns = np.array([[0, 1, 0], [0, 1, 0], [0, 1, 0]])
-    for row in x:
-        meta.q_table[tuple(row)] = np.array([-1000., -1000., 1000.])
     state = copy.deepcopy(meta.rng.bit_generator.state)
-    table = copy.deepcopy(meta.q_table)
-    rows = evaluate(agent, x, moves, patterns, np.array([.1, .5, .9]), np.array(KINDS), {(1., 1., 1.)})
-    assert rows[0]["program_free"] == 1
+    values = meta.q_values.copy()
+    rows = evaluate(agent, x, moves, patterns, np.array([.1, .5, .9]), np.array(KINDS))
+    assert rows[0]["program_unigram"] == 1
     assert rows[0]["behavior_package"] == 1
     assert rows[0]["behavior_mixed"] == 0
     assert rows[0]["movement_steps"] == moves[:, 2].mean()
-    assert rows[0]["seen_tuple_fraction"] == 1 / 3
     assert meta.rng.bit_generator.state == state
     assert not meta.counts.any()
-    for key in table:
-        np.testing.assert_array_equal(meta.q_table[key], table[key])
+    np.testing.assert_array_equal(meta.q_values, values)
 
 
 @pytest.fixture(scope="module")
@@ -77,34 +73,33 @@ def test_actual_trials_update_once_and_shared_prefix_is_identical(tiny_analysis)
     for (schedule, repeat, agent), frame in log.groupby(["schedule", "repeat", "agent"]):
         frame = frame.sort_values("trial")
         assert len(frame) == sum(stage["count"] for stage in schedules[schedule])
-        assert (frame.reward == -frame.movement_steps).all()
+        np.testing.assert_allclose(frame.reward, -.1 * frame.steps)
         assert (frame.steps == frame.movement_steps + 6).all()
         for row in frame.itertuples():
             kind = sequence_type(row.events.split())
             assert row.pattern == ("mixed" if kind == "free" else kind)
-        if agent == "free_only":
-            assert set(frame.schema) == {"Free"} and frame.error.isna().all()
+        if agent == "grounded":
+            assert set(frame.program) == {"Unigram"} and frame.error.isna().all()
             continue
         counts = data[f"{schedule}_{agent}_counts"][repeat]
         np.testing.assert_array_equal(counts.sum(axis=1), np.arange(len(frame) + 1))
-        q = data[f"{schedule}_{agent}_values"][repeat]
-        np.testing.assert_array_equal(q[0], 0)
-        assert np.isfinite(q).all()
+        label = "weights" if agent == "linear" else "q_values"
+        trajectory = data[f"{schedule}_{agent}_{label}"][repeat]
+        np.testing.assert_array_equal(trajectory[0], 0)
+        assert np.isfinite(trajectory).all()
+        assert trajectory.shape[1:] == ((3, 4) if agent == "linear" else (3,))
         for row in frame.itertuples():
-            index = ("Package-all", "Batch", "Free").index(row.schema)
-            x = tasks.loc[row.task_id, list(FEATURES)].to_numpy(dtype=float)
+            index = PROGRAMS.index(row.program)
+            before = trajectory[row.trial - 1].copy()
             if agent == "linear":
-                w = data[f"{schedule}_{agent}_weights"][repeat]
-                before = w[row.trial - 1].copy()
+                x = np.r_[1., tasks.loc[row.task_id, list(FEATURES)].to_numpy(dtype=float)]
                 error = row.reward - before[index] @ x
                 before[index] += summary["parameters"]["alpha_linear"] * error * x
-                np.testing.assert_allclose(w[row.trial], before, atol=1e-12)
             else:
-                before = q[row.trial - 1].copy()
-                where = np.flatnonzero(np.all(data["feature_tuples"] == np.round(x, 12), axis=1))[0]
-                error = row.reward - before[where, index]
-                before[where, index] += summary["parameters"]["alpha_tabular"] * error
-                np.testing.assert_allclose(q[row.trial], before, atol=1e-12)
+                error = row.reward - before[index]
+                before[index] += summary["parameters"]["alpha_direct"] * error
+            assert row.error == pytest.approx(error)
+            np.testing.assert_allclose(trajectory[row.trial], before, atol=1e-12)
     for repeat in (0, 1):
         for agent in AGENTS:
             short = log.loc[(log.schedule == "short") & (log.repeat == repeat) & (log.agent == agent)]
@@ -113,22 +108,22 @@ def test_actual_trials_update_once_and_shared_prefix_is_identical(tiny_analysis)
                                           long.drop(columns="schedule").reset_index(drop=True))
 
 
-def test_test_history_probabilities_and_free_baseline_are_fixed(tiny_analysis):
+def test_test_history_probabilities_and_grounded_baseline_are_fixed(tiny_analysis):
     directory, _, summary = tiny_analysis
     history = pd.read_csv(directory / "history.csv")
-    for prefix, names in (("program", ("package", "batch", "free")),
+    for prefix, names in (("program", ("package", "batch", "unigram")),
                           ("behavior", KINDS)):
         p = history[[f"{prefix}_{name}" for name in names]].to_numpy()
         np.testing.assert_allclose(p.sum(axis=1), 1)
         assert (p >= 0).all() and (p <= 1 + 1e-12).all()
-    free = history.loc[history.agent == "free_only"]
-    assert (free.program_free == 1).all()
+    free = history.loc[history.agent == "grounded"]
+    assert (free.program_unigram == 1).all()
     for _, frame in free.groupby(["schedule", "repeat", "group"]):
         assert frame[["behavior_package", "behavior_batch", "behavior_mixed", "movement_steps"]].nunique().max() == 1
     cache = pd.read_csv(directory / "test_rollouts.csv")
     assert len(cache) == summary["test_cached_episodes"] == 2 * 9 * 3
-    assert not cache.duplicated(["repeat", "task_id", "schema"]).any()
-    assert (cache.reward == -cache.movement_steps).all()
+    assert not cache.duplicated(["repeat", "task_id", "program"]).any()
+    np.testing.assert_allclose(cache.reward, -.1 * cache.steps)
     for row in cache.itertuples():
         kind = sequence_type(row.events.split())
         assert row.pattern == ("mixed" if kind == "free" else kind)

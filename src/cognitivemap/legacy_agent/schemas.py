@@ -1,3 +1,5 @@
+"""历史单目标执行模型，仅供旧分析显式导入。"""
+
 SCHEMAS = ("Package-all", "Batch", "Free")
 AGENT_SCHEMAS = {
     "free": ("Free",),

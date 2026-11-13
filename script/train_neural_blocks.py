@@ -12,9 +12,9 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import SCHEMAS
-from cognitivemap.agent.features import RELATION_FEATURE_NAMES
-from cognitivemap.agent.neural_meta_controller import NeuralMetaController
+from cognitivemap.legacy_agent import SCHEMAS
+from cognitivemap.legacy_agent.features import RELATION_FEATURE_NAMES
+from cognitivemap.legacy_agent.neural_meta_controller import NeuralMetaController
 from script import train_block_learning as training
 
 DEFAULT_DATA = training.DEFAULT_DATA
@@ -56,8 +56,9 @@ def train_neural(inputs, data_dir, output_dir, alpha=.01, epsilon=.5, initial_va
     routes = training.build_navigation_routes(sr)
     example = make_meta(alpha, epsilon, initial_value, seed, block_ids[0])
     source_files = [Path(__file__), ROOT / "script/train_block_learning.py",
-                    ROOT / "script/agent_execution.py",
-                    *sorted((ROOT / "src/cognitivemap/agent").glob("*.py")),
+                    ROOT / "script/legacy_agent_execution.py",
+                    *sorted((ROOT / "src/cognitivemap/legacy_agent").glob("*.py")),
+                    ROOT / "src/cognitivemap/agent/features.py",
                     *sorted((ROOT / "src/cognitivemap/task").glob("*.py"))]
     settings = {"data_dir": str(Path(data_dir).resolve()), "output_dir": str(output_dir.resolve()),
                 "alpha": alpha, "epsilon": epsilon, "initial_value": initial_value, "seed": seed,

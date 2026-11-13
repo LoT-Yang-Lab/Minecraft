@@ -1,7 +1,9 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import numpy as np
 import pytest
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SCHEMA_UNITS, SRController
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SCHEMA_UNITS, SRController
 
 
 @pytest.mark.parametrize("alpha", [0.01, 0.2])

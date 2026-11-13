@@ -15,12 +15,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
-from cognitivemap.agent.normative import build_navigation_steps
-from cognitivemap.agent.task_filter import classify_execution
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
+from cognitivemap.legacy_agent.normative import build_navigation_steps
+from cognitivemap.legacy_agent.task_filter import classify_execution
 from cognitivemap.task import DeliveryEnv
-from script.agent_execution import build_navigation_routes, load_tasks, run_episode
-from script.agent_execution import (
+from script.legacy_agent_execution import build_navigation_routes, load_tasks, run_episode
+from script.legacy_agent_execution import (
     _write_csv, _write_json, check_sources, choice_probs, prepare_features, select_balanced_tasks,
 )
 
@@ -106,14 +106,15 @@ def run_training(data_dir=DEFAULT_DATA, output_dir=DEFAULT_OUTPUT, per_phase=20,
         "source_files_sha256": {
             str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (
-                Path(__file__), ROOT / "script/select_sequential_tasks.py", ROOT / "script/agent_execution.py",
+                Path(__file__), ROOT / "script/select_sequential_tasks.py", ROOT / "script/legacy_agent_execution.py",
+                ROOT / "src/cognitivemap/legacy_agent/features.py",
                 ROOT / "src/cognitivemap/agent/features.py",
-                ROOT / "src/cognitivemap/agent/meta_controller.py",
-                ROOT / "src/cognitivemap/agent/hrl_agent.py",
-                ROOT / "src/cognitivemap/agent/sr_controller.py",
-                ROOT / "src/cognitivemap/agent/schemas.py",
-                ROOT / "src/cognitivemap/agent/task_filter.py",
-                ROOT / "src/cognitivemap/agent/normative.py",
+                ROOT / "src/cognitivemap/legacy_agent/meta_controller.py",
+                ROOT / "src/cognitivemap/legacy_agent/hrl_agent.py",
+                ROOT / "src/cognitivemap/legacy_agent/sr_controller.py",
+                ROOT / "src/cognitivemap/legacy_agent/schemas.py",
+                ROOT / "src/cognitivemap/legacy_agent/task_filter.py",
+                ROOT / "src/cognitivemap/legacy_agent/normative.py",
                 ROOT / "src/cognitivemap/task/env.py", ROOT / "src/cognitivemap/task/grid.py",
             )
         },

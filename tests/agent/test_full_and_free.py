@@ -1,10 +1,12 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import copy
 
 import numpy as np
 import pytest
 
-from cognitivemap.agent import HRLAgent, MetaController, SCHEMAS, SRController
-from script.agent_execution import build_navigation_routes, run_episode
+from cognitivemap.legacy_agent import HRLAgent, MetaController, SCHEMAS, SRController
+from script.legacy_agent_execution import build_navigation_routes, run_episode
 
 
 def make_agent(model, seed=0):

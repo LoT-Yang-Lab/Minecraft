@@ -1,8 +1,10 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import numpy as np
 import pytest
 
-from cognitivemap.agent import MetaController
-from cognitivemap.agent.features import (
+from cognitivemap.legacy_agent import MetaController
+from cognitivemap.legacy_agent.features import (
     ROOM_FEATURE_NAMES, build_room_distance_features, build_schema_features,
 )
 

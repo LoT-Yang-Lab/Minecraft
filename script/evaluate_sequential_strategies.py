@@ -15,11 +15,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cognitivemap.agent import HRLAgent, SCHEMAS, SCHEMA_UNITS, SRController
-from cognitivemap.agent.normative import build_initial_values, build_navigation_steps
+from cognitivemap.legacy_agent import HRLAgent, SCHEMAS, SCHEMA_UNITS, SRController
+from cognitivemap.legacy_agent.normative import build_initial_values, build_navigation_steps
 from cognitivemap.task import DeliveryEnv
-from script.agent_execution import load_tasks
-from script.agent_execution import _write_csv, _write_json
+from script.legacy_agent_execution import load_tasks
+from script.legacy_agent_execution import _write_csv, _write_json
 
 
 DEFAULT_RESULTS = ROOT / "data/maps/rooms_center_001/task_classification/sequential_agent"

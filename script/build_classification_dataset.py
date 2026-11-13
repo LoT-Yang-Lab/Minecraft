@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from cognitivemap.agent import SRController
-from cognitivemap.agent.normative import build_navigation_steps
-from cognitivemap.agent.task_filter import classify_execution
+from cognitivemap.legacy_agent import SRController
+from cognitivemap.legacy_agent.normative import build_navigation_steps
+from cognitivemap.legacy_agent.task_filter import classify_execution
 from cognitivemap.task.grid import build_grid, build_grid_distances
 from cognitivemap.task.optimal import CLASSES, EVENTS, classify_cost_interval
 
@@ -129,7 +129,7 @@ def build_dataset(source_dir=BASE / "grid_tasks", output_dir=BASE / "task_classi
     shutil.copyfile(split_path, output_dir / "split.json")
     code_paths = [Path(__file__), ROOT / "src/cognitivemap/task/optimal.py", ROOT / "src/cognitivemap/task/grid.py"]
     if execution_filter:
-        code_paths.extend(ROOT / f"src/cognitivemap/agent/{name}.py"
+        code_paths.extend(ROOT / f"src/cognitivemap/legacy_agent/{name}.py"
                           for name in ("task_filter", "normative", "sr_controller", "schemas"))
     summary = {
         "seed": seed, "train_per_class": train_per_class, "evaluation_per_class": evaluation_per_class,

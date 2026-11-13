@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-from cognitivemap.agent import normative
-from cognitivemap.agent.schemas import SCHEMAS, SCHEMA_UNITS
-from cognitivemap.agent.sr_controller import SRController
+from cognitivemap.legacy_agent import normative
+from cognitivemap.legacy_agent.schemas import SCHEMAS, SCHEMA_UNITS
+from cognitivemap.legacy_agent.sr_controller import SRController
 from cognitivemap.task import DeliveryEnv
 
 
@@ -108,8 +108,8 @@ def filter_tasks(source_dir, output_dir, layout_path, step_cost=0.1, cognitive_c
 
     paths = {
         "filter": Path(__file__).resolve(), "normative": Path(normative.__file__),
-        "sr": ROOT / "src/cognitivemap/agent/sr_controller.py",
-        "schemas": ROOT / "src/cognitivemap/agent/schemas.py",
+        "sr": ROOT / "src/cognitivemap/legacy_agent/sr_controller.py",
+        "schemas": ROOT / "src/cognitivemap/legacy_agent/schemas.py",
     }
     summary = {
         "source_dir": str(source_dir.resolve()), "layout_path": str(layout_path.resolve()),

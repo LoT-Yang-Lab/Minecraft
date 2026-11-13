@@ -14,10 +14,10 @@ from pathlib import Path
 
 import numpy as np
 
-from cognitivemap.agent import normative
-from cognitivemap.agent.features import build_schema_features
-from cognitivemap.agent.schemas import SCHEMAS, SCHEMA_UNITS
-from cognitivemap.agent.sr_controller import SRController
+from cognitivemap.legacy_agent import normative
+from cognitivemap.legacy_agent.features import build_schema_features
+from cognitivemap.legacy_agent.schemas import SCHEMAS, SCHEMA_UNITS
+from cognitivemap.legacy_agent.sr_controller import SRController
 from cognitivemap.task import DeliveryEnv
 from cognitivemap.task.optimal import EVENTS
 
@@ -148,7 +148,7 @@ def classify_tasks(source_dir, output_dir, layout_path, step_cost=0.1,
     execution_meta = {
         "source_files_sha256": hashes, "step_cost": step_cost,
         "normative_sha256": hashlib.sha256(Path(normative.__file__).read_bytes()).hexdigest(),
-        "sr_sha256": hashlib.sha256((ROOT / "src/cognitivemap/agent/sr_controller.py").read_bytes()).hexdigest(),
+        "sr_sha256": hashlib.sha256((ROOT / "src/cognitivemap/legacy_agent/sr_controller.py").read_bytes()).hexdigest(),
     }
     if reuse_steps:
         if json.loads((output_dir / "execution.json").read_text(encoding="utf-8")) != execution_meta:

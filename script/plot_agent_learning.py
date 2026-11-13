@@ -15,15 +15,15 @@ from scipy.stats import t
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RESULTS = ROOT / "data/agent_learning_comparison"
-DEFAULT_FIGURES = ROOT / "figures/agent_learning_comparison"
-AGENTS = ("tabular", "linear", "free_only")
-AGENT_NAMES = {"tabular": "Tabular full", "linear": "Linear full", "free_only": "共同 Free-only"}
-PROGRAMS = ("package", "batch", "free")
+DEFAULT_RESULTS = ROOT / "data/agent_learning_comparison_multigoal"
+DEFAULT_FIGURES = ROOT / "figures/agent_learning_comparison_multigoal"
+AGENTS = ("direct", "linear", "grounded")
+AGENT_NAMES = {"direct": "Direct-Q full", "linear": "Linear full", "grounded": "共同 Unigram"}
+PROGRAMS = ("package", "batch", "unigram")
 PATTERNS = ("package", "batch", "mixed")
-NAMES = {"package": "Package", "batch": "Batch", "free": "Free", "mixed": "Mixed"}
-COLORS = {"package": "#b77a19", "batch": "#b91b64", "free": "#2563eb", "mixed": "#2563eb"}
-STYLES = {"package": "--", "batch": "-.", "free": "-", "mixed": "-"}
+NAMES = {"package": "Package", "batch": "Batch", "unigram": "Unigram", "mixed": "Mixed"}
+COLORS = {"package": "#b77a19", "batch": "#b91b64", "unigram": "#2563eb", "mixed": "#2563eb"}
+STYLES = {"package": "--", "batch": "-.", "unigram": "-", "mixed": "-"}
 STYLE = {"font.family": "Noto Sans CJK JP", "font.size": 10,
          "axes.spines.top": False, "axes.spines.right": False, "svg.fonttype": "none"}
 BEHAVIOR_METRICS = tuple(f"behavior_{kind}" for kind in PATTERNS)
@@ -74,19 +74,19 @@ def summarize(frame, metrics, by=("agent", "trial")):
 
 
 def paired_differences(history, agent, metrics=(*BEHAVIOR_METRICS, "movement_steps")):
-    """按方案、repeat、trial、测试来源配对，计算 full 减共同 Free-only。"""
+    """按方案、repeat、trial、测试来源配对，计算 full 减共同 Unigram。"""
     if agent not in AGENTS[:2]:
-        raise ValueError("配对差值的 agent 须为 tabular 或 linear")
+        raise ValueError("配对差值的 agent 须为 direct 或 linear")
     keys = ["schedule", "repeat", "trial", "group"]
     full = history.loc[history.agent == agent, [*keys, *metrics]]
-    free = history.loc[history.agent == "free_only", [*keys, *metrics]]
-    paired = full.merge(free, on=keys, suffixes=("_full", "_free"), how="outer", validate="one_to_one", indicator=True)
+    grounded = history.loc[history.agent == "grounded", [*keys, *metrics]]
+    paired = full.merge(grounded, on=keys, suffixes=("_full", "_grounded"), how="outer", validate="one_to_one", indicator=True)
     if not paired["_merge"].eq("both").all():
-        raise ValueError("每条 full 记录必须有相同 repeat/trial/group 的 Free-only 记录")
+        raise ValueError("每条 full 记录必须有相同 repeat/trial/group 的 共同 Unigram 记录")
     result = paired[keys].copy()
     result["agent"] = agent
     for metric in metrics:
-        result[metric] = paired[f"{metric}_full"] - paired[f"{metric}_free"]
+        result[metric] = paired[f"{metric}_full"] - paired[f"{metric}_grounded"]
     return result
 
 
@@ -174,7 +174,7 @@ def plot_learning(results, schedule, view="behavior", group="all", figure_dir=No
         fig.subplots_adjust(left=.07, right=.985, bottom=.25, top=.75, wspace=.17)
         title = f"更新后固定测试：{'行为模式' if view == 'behavior' else '程序选择'}（来源：{NAMES.get(group, '全部')}）"
         description = ("行为按完整取送动作序列分类为 Package / Batch / Mixed，独立于选中程序。" if view == "behavior"
-                       else "程序概率为 Package / Batch / Free 的选择概率；完整序列的行为分类另行统计。")
+                       else "程序概率为 Package / Batch / Unigram 的选择概率；完整序列的行为分类另行统计。")
         note = description + "\n均值与逐点 95% t 区间以 repeat 为独立单位；区间仅在图上裁到 0—100%。"
         return _finish(fig, results, schedule, title, f"{view}_{group}", figure_dir, legend=kinds, note=note)
 
@@ -204,7 +204,7 @@ def plot_by_source(results, schedule, figure_dir=None):
 
 
 def plot_schedule_comparison(results, view="behavior", group="all", figure_dir=None):
-    """每行一种任务结构、两列 Full；行为图叠加共同 Free-only 均值基线。"""
+    """每行一种任务结构、两列 Full；行为图叠加共同 Unigram 均值基线。"""
     kinds = PATTERNS if view == "behavior" else PROGRAMS
     metrics = [f"{view}_{kind}" for kind in kinds]
     schedules = results["settings"]["schedules"]
@@ -212,7 +212,8 @@ def plot_schedule_comparison(results, view="behavior", group="all", figure_dir=N
     history = results["history"].loc[results["history"].group == group]
     summary = summarize(history, metrics, by=("schedule", "agent", "trial"))
     with plt.rc_context(STYLE):
-        fig, axes = plt.subplots(len(schedules), 2, figsize=(14, 3.1 * len(schedules) + 1.8),
+        height = 3.1 * len(schedules) + 2.2
+        fig, axes = plt.subplots(len(schedules), 2, figsize=(14, height),
                                  sharey=True, squeeze=False)
         for row, (schedule, stages) in enumerate(schedules.items()):
             order = " → ".join(f"{stage['count']}{short[stage['kind']]}" for stage in stages)
@@ -221,16 +222,16 @@ def plot_schedule_comparison(results, view="behavior", group="all", figure_dir=N
                 ax = axes[row, col]
                 _curves(ax, selected.loc[selected.agent == agent], metrics, kinds)
                 if view == "behavior":
-                    baseline = selected.loc[selected.agent == "free_only"]
+                    baseline = selected.loc[selected.agent == "grounded"]
                     for metric, kind in zip(metrics, kinds):
                         ax.plot(baseline.trial, baseline[f"{metric}_mean"], color=COLORS[kind],
-                                linestyle=":", linewidth=1.5, alpha=.8, label=f"Free-only {NAMES[kind]}")
+                                linestyle=":", linewidth=1.5, alpha=.8, label=f"共同 Unigram {NAMES[kind]}")
                 _axis(ax, results, schedule)
                 ax.set_yticks(np.linspace(0, 1, 5))
                 ax.set_title(f"{order}  |  {AGENT_NAMES[agent]}", fontsize=11, pad=10)
                 if col == 0:
                     ax.set_ylabel("测试行为比例" if view == "behavior" else "程序选择概率")
-        title = "实际序列行为：Full 与共同 Free-only 基线" if view == "behavior" else "顶层程序选择概率"
+        title = "实际序列行为：Full 与共同 Unigram 基线" if view == "behavior" else "顶层程序选择概率"
         fig.suptitle(f"不同任务结构的学习对照｜{title}", fontsize=15, y=.985)
         handles = []
         for kind in kinds:
@@ -238,18 +239,19 @@ def plot_schedule_comparison(results, view="behavior", group="all", figure_dir=N
                                   label=f"Full {NAMES[kind]}"))
             if view == "behavior":
                 handles.append(Line2D([], [], color=COLORS[kind], linestyle=":", linewidth=1.5,
-                                      label=f"Free-only {NAMES[kind]}"))
-        fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, .958), ncol=3, frameon=False)
+                                      label=f"共同 Unigram {NAMES[kind]}"))
+        fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, 1 - .35 / height), ncol=3, frameon=False)
         settings = results["settings"]
         note = (f"每行一种训练结构，P/B/M 表示 Package/Batch/Mixed 来源；各行横轴按真实 trial 数显示。\n"
                 f"同一固定测试集：三来源各 {settings['test_per_class']} 题；{settings['repeats']} 次独立重复；"
                 "阴影为 Full 均值的逐点 95% t 区间。")
         if view == "behavior":
-            note += "\n行为由完整事件序列分类；同色点线为 Free-only 均值基线，基线未画置信区间。"
+            note += "\n行为由完整事件序列分类；同色点线为 共同 Unigram 均值基线，基线未画置信区间。"
         else:
-            note += "\n三条曲线表示 Meta 程序概率；Free-only 固定选择 Free，其行为基线见行为总图。"
+            note += "\n三条曲线表示 Meta 程序概率；共同 Unigram 固定选择 Unigram，其行为基线见行为总图。"
         fig.text(.5, .02, note, ha="center", va="bottom", fontsize=9, color="#475569")
-        fig.subplots_adjust(left=.07, right=.985, bottom=.10, top=.89, hspace=.58, wspace=.17)
+        fig.subplots_adjust(left=.07, right=.985, bottom=1.05 / height,
+                            top=1 - 1.55 / height, hspace=.66, wspace=.17)
         if figure_dir is not None:
             directory = Path(figure_dir)
             directory.mkdir(parents=True, exist_ok=True)
@@ -259,7 +261,7 @@ def plot_schedule_comparison(results, view="behavior", group="all", figure_dir=N
 
 
 def plot_differences(results, schedule, figure_dir=None):
-    """full 与共同 Free-only 的逐 repeat 配对差值；保留正负号。"""
+    """full 与共同 Unigram 的逐 repeat 配对差值；保留正负号。"""
     frame = _select(results, "history", schedule, "all")
     metrics = (*BEHAVIOR_METRICS, "movement_steps")
     with plt.rc_context(STYLE):
@@ -271,13 +273,13 @@ def plot_differences(results, schedule, figure_dir=None):
                 _curves(ax, summary, [metric], [PATTERNS[col] if col < 3 else "移动步数"], probability=False)
                 _axis(ax, results, schedule, probability=False)
                 ax.axhline(0, color="#64748b", linewidth=.8)
-                ax.set_title(f"{AGENT_NAMES[agent]} − Free-only\n{NAMES[PATTERNS[col]] if col < 3 else '移动步数'}")
+                ax.set_title(f"{AGENT_NAMES[agent]} − 共同 Unigram\n{NAMES[PATTERNS[col]] if col < 3 else '移动步数'}")
                 ax.set_ylabel("行为比例差" if col < 3 else "平均移动步数差")
                 if col < 3:
                     ax.set_ylim(-1, 1)
                     ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
         fig.subplots_adjust(left=.06, right=.985, bottom=.16, top=.79, hspace=.45, wspace=.3)
-        note = "更新后同一固定测试集；先在相同 repeat 内做 full − Free-only，再对差值计算均值及逐点 95% t 区间。"
+        note = "更新后同一固定测试集；先在相同 repeat 内做 full − 共同 Unigram，再对差值计算均值及逐点 95% t 区间。"
         return _finish(fig, results, schedule, "配对差值：行为比例与移动代价", "differences", figure_dir, note=note)
 
 
@@ -371,8 +373,6 @@ def plot_checkpoints(results, schedule, figure_dir=None, agent=None):
                 ax.set_yticks(range(len(conditions)), labels if col == 0 or agent is not None else [])
                 if agent is None:
                     title = f"{AGENT_NAMES[name]}\n更新后 trial {trial}"
-                    if "seen_tuple_fraction" in selected:
-                        title += f"\n已见 tuple 覆盖 {selected.seen_tuple_fraction.mean():.0%}"
                     ax.set_title(title)
                 else:
                     ax.tick_params(axis="x", top=True, labeltop=True, bottom=False, labelbottom=False)
@@ -381,7 +381,7 @@ def plot_checkpoints(results, schedule, figure_dir=None, agent=None):
                     ax.set_yticks(np.arange(9) - .5, minor=True)
                     ax.grid(which="minor", color="#d4dae2", linewidth=.5)
                     ax.tick_params(which="minor", bottom=False, left=False)
-                    ax.text(.5, -.08, f"trial {trial} · 已见 tuple {selected.seen_tuple_fraction.mean():.0%}",
+                    ax.text(.5, -.08, f"trial {trial}",
                             transform=ax.transAxes, ha="center", fontsize=9, color="#475569")
                 for (y, x), value in np.ndenumerate(values):
                     label = f"{value:.0%}" if agent is None else f"{value:.1%}"
@@ -391,7 +391,8 @@ def plot_checkpoints(results, schedule, figure_dir=None, agent=None):
                             wspace=.15 if agent is None else .40, hspace=.45)
         color_ax = fig.add_axes((.93, .2, .015, .53) if agent is None else (.94, .29, .012, .37))
         fig.colorbar(im, cax=color_ax, format=PercentFormatter(1), label="平均程序选择概率")
-        note = "每次读取同一固定评估集的全部八类条件；三项顺序 d_PP / d_DD / d_PD；先逐任务 softmax，再对布局与独立重复求平均。"
+        note = ("每次读取同一固定评估集的全部八类条件；三项顺序 d_PP / d_DD / d_PD；先逐任务 softmax，再对布局与独立重复求平均。\n"
+                "Direct-Q不读取距离、所有条件共享三个Q，因此同一检查点各行相同；Linear使用含bias的三维特征。")
         title = ("检查点：距离条件与程序选择" if agent is None
                  else f"{AGENT_NAMES[agent]}：累计学习后的程序选择")
         stem = "checkpoints" if agent is None else f"checkpoints_{agent}"

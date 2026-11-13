@@ -1,9 +1,11 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from cognitivemap.agent import (
+from cognitivemap.legacy_agent import (
     AGENT_SCHEMAS, SCHEMAS, SCHEMA_UNITS, build_schema_features, eligible_goals,
     HRLAgent, MetaController, SRController,
 )
@@ -497,15 +499,15 @@ def test_cost_coefficient_is_learned_without_a_fixed_schema_slope():
     np.testing.assert_allclose(meta.weights[0], [20, 0, 0, 0, -7], atol=1e-7)
 
 
-def test_all_schemas_finish_current_grid_and_reset_rebuilds_navigation(current_env, current_sr, small_env):
+def test_all_schemas_finish_current_grid_and_reset_rebuilds_navigation(current_env, legacy_sr, small_env):
     env = current_env
     assert len(env.cells) == 208
     for schema in SCHEMAS:
         weights = np.zeros((3, 5))
         weights[SCHEMAS.index(schema), 0] = 1
         meta = MetaController(weights=weights, selection_policy="argmax")
-        agent = HRLAgent(meta, current_sr, cognitive_cost=0.5)
-        current_sr.rng = np.random.default_rng(0)
+        agent = HRLAgent(meta, legacy_sr, cognitive_cost=0.5)
+        legacy_sr.rng = np.random.default_rng(0)
         obs, _ = env.reset()
         agent.reset(env)
         events = []

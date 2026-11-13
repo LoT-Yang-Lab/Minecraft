@@ -2,18 +2,18 @@ import numpy as np
 
 
 class SRController:
-    """根据单目标奖励读出 SR 价值，并选择 Q 最大的邻居。"""
+    """从固定 SR 读出目标集合的首达评分，按 softmax 选择移动。"""
 
-    def __init__(self, gamma=0.9, action_cost=0.1, goal_reward=1.0, rng=None):
+    def __init__(self, gamma=0.9, beta=10.0, goal_reward=1.0, rng=None):
         self.gamma = gamma
-        self.action_cost = action_cost
+        self.beta = beta
         self.goal_reward = goal_reward
         self.rng = rng if rng is not None else np.random.default_rng()
         self.key = None
 
     def reset(self, neighbors):
         graph = tuple(tuple(items) for items in neighbors)
-        key = (graph, self.gamma, self.action_cost, self.goal_reward)
+        key = (graph, self.gamma)
         if key == self.key:
             return
         self.neighbors = tuple(np.asarray(items, dtype=np.int64) for items in graph)
@@ -24,35 +24,28 @@ class SRController:
 
         identity = np.eye(count)
         self.sr_matrix = np.linalg.solve(identity - self.gamma * self.transition_matrix, identity)
-        self.action_probs = [[None] * count for _ in range(count)]
-        for goal in range(count):
-            reward = np.zeros(count)
-            reward[goal] = self.goal_reward
-            values = self.sr_matrix @ reward
-            for room, neighbors in enumerate(self.neighbors):
-                # V 包含当前状态奖励，Q 使用同一奖励时点。
-                q = reward[room] - self.action_cost + self.gamma * values[neighbors]
-                best = np.isclose(q, q.max(), rtol=0, atol=1e-10)
-                self.action_probs[room][goal] = best / best.sum()
+        self.hitting_key = None
+        self.hitting_values = None
         self.key = key
 
-    def get_goal_values(self, player_pos, target_positions):
-        """分别读出各单目标奖励的当前状态价值，不合并候选奖励。"""
-        return self.goal_reward * self.sr_matrix[player_pos, target_positions]
+    def get_hitting_values(self, target_positions):
+        """计算首次到达任一允许目标的折扣评分，复用当前目标集合。"""
+        key = tuple(sorted(set(target_positions)))
+        if key != self.hitting_key:
+            targets = np.asarray(key, dtype=np.int64)
+            block = self.sr_matrix[np.ix_(targets, targets)]
+            weights = np.linalg.solve(block, np.ones(len(targets)))
+            self.hitting_values = self.sr_matrix[:, targets] @ weights
+            self.hitting_key = key
+        return self.hitting_values
 
-    def get_goal_probs(self, player_pos, target_positions, temperature=None):
-        """固定事件策略；温度为 None 时沿用最大价值并列均分。"""
-        values = self.get_goal_values(player_pos, target_positions)
-        if temperature is None:
-            best = np.isclose(values, values.max(), rtol=0, atol=1e-10)
-            return best / best.sum()
-        probs = np.exp((values - values.max()) / temperature)
+    def get_action_probs(self, player_pos, target_positions):
+        """返回当前可走邻居的动作概率，顺序与 neighbors 一致。"""
+        values = self.get_hitting_values(target_positions)
+        q = self.goal_reward * self.gamma * values[self.neighbors[player_pos]]
+        probs = np.exp(self.beta * (q - q.max()))
         return probs / probs.sum()
 
-    def get_action_probs(self, player_pos, target_pos):
-        """最大 Q 的动作均匀分配概率，供执行和 normative 基准共同使用。"""
-        return self.action_probs[player_pos][target_pos]
-
-    def get_action(self, obs, target_pos):
+    def get_action(self, obs, target_positions):
         room = int(obs["player_pos"])
-        return int(self.rng.choice(self.neighbors[room], p=self.get_action_probs(room, target_pos)))
+        return int(self.rng.choice(self.neighbors[room], p=self.get_action_probs(room, target_positions)))

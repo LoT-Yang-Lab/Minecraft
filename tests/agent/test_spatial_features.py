@@ -1,3 +1,5 @@
+"""历史单目标模型回归测试（legacy_agent）。"""
+
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -5,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.agent import (
+from cognitivemap.legacy_agent import (
     HRLAgent, MetaController, SCHEMAS, SCHEMA_UNITS, SRController,
     build_schema_features,
 )

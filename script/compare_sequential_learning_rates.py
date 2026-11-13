@@ -14,7 +14,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from script.agent_execution import _write_json
+from script.legacy_agent_execution import _write_json
 from script.train_sequential_schedules import DEFAULT_OUTPUT as BASELINE, run_training
 
 

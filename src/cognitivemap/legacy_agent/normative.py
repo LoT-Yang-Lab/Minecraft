@@ -1,4 +1,4 @@
-"""固定 SR 执行规则下的精确剩余任务价值。"""
+"""历史单目标执行模型：固定 SR 执行规则下的精确剩余任务价值。"""
 
 from itertools import product
 from functools import lru_cache
