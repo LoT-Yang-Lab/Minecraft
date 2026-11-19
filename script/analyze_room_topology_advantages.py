@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.task.optimal import EVENTS, EVENT_SEQUENCES, SEQUENCE_INDICES, SEQUENCE_TYPES, TYPE_MASKS
-from script.classify_room_tasks import enumerate_layouts, enumerate_trials
+from cognitivemap.task.layouts import enumerate_layouts, enumerate_trials
 from script.plot_fixed_center_tasks import KINDS, STYLE, _save, plot_advantage_distribution
 
 SOURCE_MAP = ROOT / "data/maps/rooms_center_001/grid_layout.json"
@@ -111,7 +111,7 @@ def build_analysis(output_dir=OUTPUT_DIR, layout_path=SOURCE_MAP):
     tie_report = pd.Series(tied_types, name="optimal_classes").value_counts().rename_axis(
         "optimal_classes").reset_index(name="count")
     tie_report.to_csv(output_dir / "tie_summary.csv", index=False)
-    sources = [layout_path, Path(__file__), ROOT / "script/classify_room_tasks.py",
+    sources = [layout_path, Path(__file__), ROOT / "src/cognitivemap/task/layouts.py",
                ROOT / "src/cognitivemap/task/optimal.py"]
     summary = {
         "layout_count": len(occupancies), "concrete_layout_count": len(trials),

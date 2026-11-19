@@ -16,9 +16,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.task.grid import build_grid, build_grid_distances
-from cognitivemap.task.optimal import EVENTS, EVENT_SEQUENCES, SEQUENCE_TYPES
-from script.build_normative_tasks import sequence_costs
-from script.classify_room_tasks import enumerate_layouts, enumerate_trials
+from cognitivemap.task.layouts import enumerate_layouts, enumerate_trials
+from cognitivemap.task.optimal import EVENTS, EVENT_SEQUENCES, SEQUENCE_TYPES, sequence_costs
 
 KINDS = ("package", "batch", "mixed")
 POSITION_CODES = 9 ** len(EVENTS)
@@ -38,9 +37,8 @@ def build_datasets(output_dir=DEFAULT_DATASETS, samples_per_layout=600, seed=0,
                    force=False, layout_path=SOURCE_MAP):
     """每具体布局无放回随机采样，只排除跨类并列，不作其他筛选。"""
     output_dir, layout_path = Path(output_dir), Path(layout_path)
-    sources = (Path(__file__), layout_path, ROOT / "script/classify_room_tasks.py",
-               ROOT / "script/build_normative_tasks.py", ROOT / "src/cognitivemap/task/grid.py",
-               ROOT / "src/cognitivemap/task/optimal.py")
+    sources = (Path(__file__), layout_path, ROOT / "src/cognitivemap/task/layouts.py",
+               ROOT / "src/cognitivemap/task/grid.py", ROOT / "src/cognitivemap/task/optimal.py")
     config = {"samples_per_layout": samples_per_layout, "seed": seed,
               "source_sha256": {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest()
                                 for path in sources}}
