@@ -262,6 +262,14 @@ docs/build/
 !/data/maps/rooms_center_001/grid.txt
 !/data/maps/rooms_center_001/grid_metrics.json
 
+# 配送任务的可复现示例
+!/data/maps/rooms_pddl_001/
+/data/maps/rooms_pddl_001/*
+!/data/maps/rooms_pddl_001/grid_layout.json
+!/data/maps/rooms_pddl_001/domain.pddl
+!/data/maps/rooms_pddl_001/problem.pddl
+!/data/maps/rooms_pddl_001/problem.json
+
 # 生成的数值结果
 *.npz
 /results/

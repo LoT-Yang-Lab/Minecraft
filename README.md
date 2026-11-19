@@ -1,5 +1,42 @@
 # 任务结构分类与在线Agent学习
 
+## 独立的配送任务与环境
+
+实现位于 [`cognitivemap.delivery`](src/cognitivemap/delivery/README.md)，直接按四部分组织：
+
+| 部分 | 职责 |
+|---|---|
+| RoomMap | 地图、格子归属、门传送与移动 |
+| Problem | 本局初态与逻辑目标 |
+| Domain | 配对及导航、收集、交付规则 |
+| DeliveryEnv | 当前完整盘面、逐步奖励与执行记录 |
+
+```bash
+/home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py
+```
+
+入口可以直接运行，默认输入为 `data/maps/rooms_pddl_001/grid_layout.json` 与 `problem.json`，输出到 `data/delivery_run/`。
+
+```python
+import json
+from pathlib import Path
+from cognitivemap.delivery import DeliveryEnv, Domain, Problem, RoomMap
+
+folder = Path("data/maps/rooms_pddl_001")
+room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
+problem = Problem.from_file(folder / "problem.json")
+env = DeliveryEnv(room_map, Domain(), problem)
+state = env.reset()
+# state包含player_pos、item_positions、target_positions、progress。
+# 调用方启动操作并选择动作，env.step(action)返回新盘面、奖励、结束标记和本步信息。
+```
+
+Problem不持有地图；地图归属只保存在RoomMap，配对保存在Domain。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。PDDL组合类与运行时事实集合已移除，两份`.pddl`文件保留为形式化参考。
+
+默认地图十个3×3房间、十五对一步门传送；每步成本0.1、成功交互得1分。Package示例24步、收益3.6。完整中文说明见[模块文档](src/cognitivemap/delivery/README.md)。
+
+## 已有 Agent 与实验
+
 当前 Agent 支持 **Direct-Q full、Linear full 与共同 Unigram 基线**。线性模型使用三个房间距离加 bias，共12个参数；直接Q使用三个跨布局共享值。下层统一用完整可执行前沿的多目标SR，动作采用有限逆温度softmax，实际交互后推进程序。接口和数学公式见[Agent说明](docs/agent_comparison.md)。
 
 新版回报为每基本动作−0.1（包括交互），不另加认知成本或终局奖金。分析6已迁移新接口，先做小规模验收，旧训练曲线不代表新模型。分析1—4通过 `cognitivemap.legacy_agent` 显式使用历史模型。
