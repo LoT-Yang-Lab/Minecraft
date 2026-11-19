@@ -111,14 +111,137 @@ r_t=\mathbf1\{\text{成功Collect或Deliver}\}-c_{\mathrm{step}}-c_{\mathrm{item
 
 轨迹的前后状态是独立完整盘面，包含位置、进度、绑定操作、动作前负载、成本与reward，以及区域和完成标记。`env.save(directory)`集中写入地图、Problem配置和trace三份JSON。trace保存Domain名称及配对，无静态事实列表或事实合并步骤。
 
-## 6. 直接运行与测试
+## 6. Basic Agent
+
+`agent.py`包含`SRNavigator`和`BasicAgent`。Basic在开局及每次取送交互后，选择一个可行的`CollectItem(item)`或`DeliverItem(item)`，绑定物品和目标，完成“导航＋一次交互”后再选择。进度0产生取件候选，进度1产生匹配配送候选，进度2不再参与。
+
+SRNavigator按全图合法方向的均匀随机策略构造转移矩阵，并计算
+
+\[
+\Psi=(I-\gamma T)^{-1}.
+\]
+
+导航严格使用[规范文档](../../../docs/note/normative-agent.md#22-successor-representation)的单目标评分，每个物理步取最高分方向，并列时均匀选择。经过其他物品或目的地时，保持已绑定目标。Basic使用全图动作域。
+
+候选成本按同一实际导航策略计算。设当前位置为z、目标为g，期望导航步数满足
+
+\[
+d_g(g)=0,\qquad d_g(z)=1+\sum_a\pi_{\rm nav}(a\mid z,g)d_g(z_a).
+\]
+
+用吸收链线性方程求解后，下一段工作的期望成本为
+
+\[
+c(e)=\bigl(c_{\rm step}+c_{\rm item}\ell\bigr)\bigl(d_g(z)+1\bigr).
+\]
+
+其中负载\(\ell\)取当前动作前携带数量，末尾的1是一次交互。目标处导航为0步，交互仍计费。按文档默认束宽B=1，每次选择期望成本最小的下一段，并列均匀。导航的局部到达奖励只用于SR动作评分，不加入环境真实奖励或片段成本。
+
+```python
+from cognitivemap.delivery import BasicAgent
+
+state = env.reset()
+agent = BasicAgent(env.map, gamma=0.9, arrival_reward=1.0, seed=0)
+agent.reset()
+while not env.terminated:
+    action = agent.act(env)
+    state, reward, terminated, info = env.step(action)
+```
+
+`act(env)`在逻辑边界调用`env.start()`，返回一个物理动作；由调用方执行`env.step()`。环境仍独立负责前提检查、状态转移、计费与逻辑完成。`agent.decisions`保存每次候选、期望成本和选择；`reset()`清空绑定和决策日志，保留固定地图的SR与成本缓存，并继续使用当前随机数流。
+
+Basic没有Q或学习更新。默认导航参数为gamma=0.9、arrival_reward=1.0、seed=0，它们是工程默认值；每步与负载成本读取环境。并列判断统一使用相对容差1e-12、绝对容差0。导航评分q对首次到达读出h严格递增，因此在h的尺度上判断最大项，避免远目标的微小差异被共同成本偏置淹没；动作选择仍与文档的q最大化一致。
+
+## 7. Object-oriented Agent
+
+`ObjectAgent`与Basic共用`SRNavigator`，开局从`Package`和`Batch`中选择一个顶层程序，并保持到整局完成。
+两个程序的物品顺序在执行期间按当前状态决定：
+
+| 程序 | 内部约束 |
+|---|---|
+| Package | 选择未取物品，完成取件与匹配配送后才选择下一件 |
+| Batch | 先从未取物品中逐个选择取件，全部取完后从携带物品中逐个选择配送 |
+
+默认B=1时，内部候选仍比较下一条“导航＋一次交互”的SR期望成本；Package选物品时不提前加入后续配送成本。
+Package的物品绑定贯穿取送两段；Batch的收集阶段与配送阶段切换不触发顶层程序重选。
+目标绑定到本次交互完成，经过其他物品或目的地不会中途改变目标。
+
+学习状态只有两个跨任务共享的标量：`q[0]`对应Package，`q[1]`对应Batch；初值均为0。
+顶层选择遵循
+
+\[
+\pi(g)=\frac{\exp(\beta Q(g))}{\exp(\beta Q(\mathrm{Package}))+\exp(\beta Q(\mathrm{Batch}))}.
+\]
+
+局内Q冻结，成功结束后显式调用`finish_trial`，仅对本局选中的程序执行
+
+\[
+Q(g)\leftarrow Q(g)+\alpha\left[\sum_t r_t-Q(g)\right].
+\]
+
+使用真实环境逐物理步反馈的总和，不按持续时间平均，不使用SR内部到达奖励，也没有bootstrap。
+另一项Q不变。中断时不学习，`learn=False`时不学习，同一局重复结算不重复更新。
+`reset()`清空当局程序、阶段、绑定、选择与学习记录，并保留Q、SR缓存和随机数流。
+`program_probabilities()`在当局结算前使用冻结Q；结算后使用当前Q，显示下次开局的选择概率。
+
+```python
+from cognitivemap.delivery import ObjectAgent
+
+agent = ObjectAgent(env.map, alpha=0.1, beta=1.0, gamma=0.9, seed=0)
+env.reset()
+agent.reset()
+while not env.terminated:
+    state, reward, terminated, info = env.step(agent.act(env))
+learning = agent.finish_trial(env, learn=True)
+# 下一局：env.reset()、agent.reset()；已学到的agent.q继续保留。
+```
+
+当前执行范围是文档的完整取送任务，默认从000到222。Object不为Package额外增加“开局已携带物品”的新细化规则。
+`selection`记录一次顶层选择的Q快照、softmax概率与结果；`decisions`记录各次内部候选、成本、阶段与选择；
+`learning`记录本次终局回报、更新前后Q及是否学习。`act()`仍只启动逻辑操作和返回动作，所有实际执行在`env.step()`中。
+
+默认`alpha=0.1`、`beta=1.0`是演示用工程值；文档规定更新形式和取值条件，没有指定这两个数值。
+
+## 8. 直接运行与测试
 
 ```bash
 /home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py --order batch --item-cost 0.03
+/home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py --item-cost 0.03 --seed 1
+/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py
+/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py --seed 2
+/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py --learn
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest tests/delivery -q
 ```
 
-入口可直接在编辑器中运行。默认读取`data/maps/rooms_pddl_001/grid_layout.json`和`problem.json`，输出到`data/delivery_run/`。示例按固定Package或Batch事件顺序执行，不搜索最优事件顺序。
+入口可直接在编辑器中运行。默认读取`data/maps/rooms_pddl_001/grid_layout.json`和`problem.json`，由Basic自主选择取送顺序，输出到`data/delivery_run/`。
 
-默认Package示例24步、成本2.4、收益3.6。负载成本为0.03时，同一Package示例成本2.76、收益3.24；Batch示例42步、成本6.36、收益−0.36。
+输出包含实际程序、事件、动作及含起点的位置序列，以及总成本与收益。环境继续保存地图、问题和完整`trace.json`；脚本另存`agent_trace.json`，记录Basic参数、每次候选成本与选择。实际步数和收益由执行结果计算。
+
+脚本同时绘制初始任务和Basic的实际执行轨迹，保存为`figures/basic_agent/task_trajectory.png`；`--figure-dir`可更换图片目录。左侧展示初始物品、目的地和玩家，右侧逐步绘制真实移动并编号取送事件，下方按执行顺序列出交互及其物理步编号。虚线连接配对门，一次门传送计一个移动步，空白处没有走廊格。
+
+`figures/basic_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/analyze_basic_cognitive_map/run_analysis.py`生成的`cognitive_map.png`。
+认知地图按1行3列展示理论、数据与差异，使用27节点、54边的进度投影；逐任务的完整状态计算图保存在`data/basic_cognitive_map/`。
+分析入口的`--rebuild-only`可从已有日志重建认知地图，不重新执行Agent。
+
+绘图函数为`cognitivemap.delivery.visualization.plot_delivery(env)`，读取初态和历史记录并返回Matplotlib Figure；不会重新规划或改变执行状态。
+可选`agent_label`用于简短的Agent标识。图内采用`Task`、`Trajectory`、`Events`等英文短标签，蓝色取件、橙色送达、深灰真实路线；详细任务与奖励说明保存在日志和本文中，图片以300 dpi输出。
+
+### Object的固定参数演示
+
+`script/run_object_delivery.py`可以直接点击运行，默认使用同一地图和示例任务。
+固定`alpha=0.1`、`beta=1.0`、`gamma=0.9`、导航到达奖励1、seed=0，两个初始Q均为0，顶层初始概率各50%。
+演示默认关闭学习，整个过程Q保持不变。`--learn`仅在成功结束后开启一次更新；不改变该局执行期间的程序或Q快照。
+
+脚本逐步显示顶层选择、各次合法候选的期望成本、当前物品与阶段、每次实际动作、进度及reward，最后给出完整事件序列与总成本、收益。
+数据独立保存在`data/object_delivery_run/`，包括环境的三份JSON以及程序选择与学习的`agent_trace.json`；
+任务和真实轨迹图保存在`figures/object_agent/task_trajectory.png`。
+通过`--output-dir`、`--figure-dir`可以更换保存目录。
+
+`figures/object_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/analyze_object_cognitive_map/run_analysis.py`生成的`cognitive_map.png`。
+认知地图按2行3列展示理论、数据与差异；上行为完整取送交互的合并进度图，理论27节点、48条按程序区分的边，下行为文档压缩图，理论15节点、24边。
+压缩只用于显示，逐任务的完整状态计算图、执行日志与比较结果继续保存在`data/object_cognitive_map/`；分析入口的`--rebuild-only`不会重新执行Agent。
+
+默认seed=0选择Batch，实际序列为取B→取A→取C→送B→送C→送A，36物理步，收益2.4。
+seed=2选择Package，实际序列为取A→送A→取B→送B→取C→送C，24物理步，收益3.6。
+不同种子改变顶层抽样和成本并列时的选择；程序内部规则始终保持。
+在两个初始Q为0时开启学习，对应示例只会分别把Batch更新到0.24，或把Package更新到0.36。

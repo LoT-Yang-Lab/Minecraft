@@ -3,5 +3,17 @@
 from .map import Action, RoomMap
 from .task import Domain, Operation, Problem
 from .environment import DeliveryEnv, StepRecord
+from .agent import BasicAgent, ObjectAgent, SRNavigator
 
-__all__ = ["Action", "RoomMap", "Domain", "Operation", "Problem", "DeliveryEnv", "StepRecord"]
+__all__ = [
+    "Action",
+    "RoomMap",
+    "Domain",
+    "Operation",
+    "Problem",
+    "DeliveryEnv",
+    "StepRecord",
+    "BasicAgent",
+    "ObjectAgent",
+    "SRNavigator",
+]

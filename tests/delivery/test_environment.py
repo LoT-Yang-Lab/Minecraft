@@ -9,7 +9,6 @@ from unittest.mock import Mock
 import pytest
 
 from cognitivemap.delivery import Action, DeliveryEnv, Domain, Operation, Problem, RoomMap
-from script.run_delivery import run_task
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
 MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
@@ -21,6 +20,49 @@ TARGET_POSITIONS = INITIAL_STATE["target_positions"]
 def make_env(initial_state=None, goal=None, domain=None, **costs):
     problem = Problem(INITIAL_STATE if initial_state is None else initial_state, goal=goal)
     return DeliveryEnv(MAP, Domain() if domain is None else domain, problem, **costs)
+
+
+def run_fixed_order(env, order="package"):
+    """在真实环境中完成一个固定顺序：每个目标之间沿地图最短路移动。"""
+    room_map = env.map
+    items = tuple(sorted(env.domain.matches))
+    if order == "package":
+        sequence = [(name, item) for item in items for name in ("Collect", "Deliver")]
+    else:
+        sequence = [(name, item) for name in ("Collect", "Deliver") for item in items]
+    events = []
+    for name, item in sequence:
+        if env.terminated:
+            break
+        # 初态可以已有携带或已送达物品，固定顺序只执行尚未完成的事件。
+        progress = env.state["progress"][item]
+        if (name == "Collect" and progress != 0) or (name == "Deliver" and progress == 2):
+            continue
+        # 目标从环境的当前盘面读取；配对是 Domain 中的固定规则。
+        entity = item if name == "Collect" else env.domain.matches[item]
+        positions = env.state["item_positions"] if name == "Collect" else env.state["target_positions"]
+        target = positions[entity]
+        operation = Operation("Navigate", (f"c{env.player_pos}", f"c{target}"))
+        env.start(operation)
+        while not env.operation_completed and not env.terminated:
+            position = env.player_pos
+            region = env.movement_region
+            # Agent／调用方选择方向；地图只返回合法移动及落点，环境负责真实执行。
+            direction = min(
+                room_map.actions(position, region),
+                key=lambda a: room_map.distances[room_map.move(position, a, region), target],
+            )
+            env.step(direction)
+        if env.terminated:
+            break
+        # 到达不会自动取送；指定对象后执行一次 INTERACT，才改变其任务阶段。
+        cell = f"c{env.player_pos}"
+        args = (item, cell) if name == "Collect" else (item, entity, cell)
+        interaction = Operation(name, args)
+        env.start(interaction)
+        env.step(Action.INTERACT)
+        events.append(interaction)
+    return events
 
 
 def navigate(env, target):
@@ -104,7 +146,7 @@ def test_preconditions_are_checked_once_per_started_operation(monkeypatch, order
     assert len(env.available_operations()) == 90
     applicable.assert_not_called()
 
-    events = run_task(env, order)
+    events = run_fixed_order(env, order)
     assert env.terminated and len(events) == 6
     assert applicable.call_count == 12
     checked = [call.args[1].name for call in applicable.call_args_list]
@@ -411,7 +453,7 @@ def test_illegal_collection_wrong_pair_and_wrong_physical_action_do_not_commit()
 @pytest.mark.parametrize("order,steps,cost", [("package", 24, 2.76), ("batch", 42, 6.36)])
 def test_complete_demo_and_saved_trace_round_trip(tmp_path, order, steps, cost):
     env = make_env(item_cost=0.03)
-    events = run_task(env, order)
+    events = run_fixed_order(env, order)
     assert len(events) == 6 and env.terminated and len(env.history) == steps
     assert sum(record.action == Action.INTERACT for record in env.history) == 6
     assert env.total_cost == pytest.approx(cost)
@@ -471,7 +513,7 @@ def test_complete_demo_and_saved_trace_round_trip(tmp_path, order, steps, cost):
 @pytest.mark.parametrize("expected_progress,event_count", [(1, 1), (2, 2)])
 def test_partial_goal_stops_trial_at_first_satisfying_state(expected_progress, event_count):
     env = make_env(goal={"a": expected_progress})
-    events = run_task(env)
+    events = run_fixed_order(env)
     assert len(events) == event_count and env.terminated and env.progress == (expected_progress, 0, 0)
     assert env.state["item_positions"]["a"] == (None if expected_progress == 1 else TARGET_POSITIONS["goala"])
     before = snapshot(env)
@@ -487,7 +529,7 @@ def test_empty_goal_terminates_without_any_physical_step():
     env = make_env(goal={})
     assert env.terminated and env.progress == (0, 0, 0)
     assert env.operation_completed and not env.available_operations()
-    assert run_task(env) == []
+    assert run_fixed_order(env) == []
     before = snapshot(env)
     with pytest.raises(ValueError, match="已经结束"):
         env.begin_region("R1")
@@ -507,7 +549,7 @@ def test_demo_skips_existing_progress_and_progress_tuple_uses_sorted_matches(ord
     domain = Domain({"c": "goalc", "b": "goalb", "a": "goala"})
     env = make_env(initial, domain=domain)
     assert env.progress == (1, 2, 0)
-    events = run_task(env, order)
+    events = run_fixed_order(env, order)
     assert len(events) == 3
     assert {(op.name, op.args[0]) for op in events} == {("Deliver", "a"), ("Collect", "c"), ("Deliver", "c")}
     assert env.terminated and env.progress == (2, 2, 2)
