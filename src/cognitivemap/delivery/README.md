@@ -202,14 +202,60 @@ learning = agent.finish_trial(env, learn=True)
 
 默认`alpha=0.1`、`beta=1.0`是演示用工程值；文档规定更新形式和取值条件，没有指定这两个数值。
 
-## 8. 直接运行与测试
+## 8. Location-oriented Agent
+
+`location_agent.py`中的`LocationAgent`选择`WorkInRegion(R1)`、`WorkInRegion(R2)`或`WorkInRegion(R3)`，
+区域内部通过`WorkInRoom`逐房间完成当前工作。地图、Problem、Domain与物理环境和前两个Agent相同。
+
+房间是否有工作直接由盘面计算：存在未取物品，或存在当前携带物品的匹配目的地。
+尚未取件的目的地不算当前工作。这个派生判断不写入state；每次交互后重新计算。
+在区域内首次选择时，比较该区域所有合法取送事件的下一段期望成本；选中的事件确定目标房间。
+第一次成功交互后建立房间承诺，后续仅处理该房间中的合法事件，包含刚取件启用的同房间配送。
+房间无工作后再选本区域另一房间，整个区域无工作后调用`end_region()`并重新选择区域。
+后来在其他区域取件可能启用旧区域中的配送，因此允许再次访问旧区域。
+
+区域承诺限制移动落点；房间承诺限制交互目标。`SRNavigator`在区域外使用全图SR，进入后使用区域SR，
+直到区域调用返回。`reference_matrices(region)`按`map.region_cells[region]`的顺序返回区域的参考转移矩阵与SR，
+`action_probabilities(..., region=region)`和`expected_steps(..., region=region)`接收的是绑定区域。
+后者评估完整的接近与进入后切换策略，不能以全图导航步数或地图最短距离替代。
+
+顶层学习三个跨任务共享标量`q`，分别对应R1、R2、R3。整局Q冻结；每次只在当前有工作且非刚返回的区域中softmax选择。
+三个零值在所有三个区域均可用时产生各1/3概率；可用集合变化后概率重新归一化。
+每个物理步按`StepRecord.region`归属到当时的区域程序，包含区域外的接近导航，每步只计一次。
+同局重复调用同一区域的反馈先累加，成功终局后每个使用过的区域更新一次：
+
+\[
+R_n(R)=\sum_{t:\,\mathrm{region}_t=R}r_t,\qquad
+Q_{n+1}(R)=Q_n(R)+\alpha\left[R_n(R)-Q_n(R)\right].
+\]
+
+未使用区域保持原值；区域返回不更新Q，没有bootstrap。中断、`learn=False`及重复结算均不产生额外学习。
+`reset()`清空本局区域、房间、目标和记录，保留Q、SR缓存和随机数流。
+
+```python
+from cognitivemap.delivery import LocationAgent
+
+agent = LocationAgent(env.map, alpha=0.1, beta=1.0, gamma=0.9, seed=0)
+env.reset()
+agent.reset()
+while not env.terminated:
+    state, reward, terminated, info = env.step(agent.act(env))
+learning = agent.finish_trial(env, learn=True)
+```
+
+`selections`记录区域选择，`decisions`记录内部事件候选和成本，`region_calls`记录区域调用区间，
+`learning`记录每个区域的本局累计反馈和更新前后Q。实际动作和奖励仍全部由环境执行与记录。
+
+## 9. 直接运行与测试
 
 ```bash
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_delivery.py --item-cost 0.03 --seed 1
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py --seed 2
-/home/zzh/anaconda3/envs/CogMap/bin/python script/run_object_delivery.py --learn
+/home/zzh/anaconda3/envs/CogMap/bin/python script/basic_agent/step1_example.py
+/home/zzh/anaconda3/envs/CogMap/bin/python script/basic_agent/step1_example.py --item-cost 0.03 --seed 1
+/home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py
+/home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py --seed 2
+/home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py --learn
+/home/zzh/anaconda3/envs/CogMap/bin/python script/location_agent/step1_example.py
+/home/zzh/anaconda3/envs/CogMap/bin/python script/location_agent/step1_example.py --learn
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest tests/delivery -q
 ```
 
@@ -219,29 +265,55 @@ learning = agent.finish_trial(env, learn=True)
 
 脚本同时绘制初始任务和Basic的实际执行轨迹，保存为`figures/basic_agent/task_trajectory.png`；`--figure-dir`可更换图片目录。左侧展示初始物品、目的地和玩家，右侧逐步绘制真实移动并编号取送事件，下方按执行顺序列出交互及其物理步编号。虚线连接配对门，一次门传送计一个移动步，空白处没有走廊格。
 
-`figures/basic_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/analyze_basic_cognitive_map/run_analysis.py`生成的`cognitive_map.png`。
+`figures/basic_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/basic_agent/step6_plot.py`生成的`cognitive_map.png`。
 认知地图按1行3列展示理论、数据与差异，使用27节点、54边的进度投影；逐任务的完整状态计算图保存在`data/basic_cognitive_map/`。
-分析入口的`--rebuild-only`可从已有日志重建认知地图，不重新执行Agent。
+`step5_reconstruct_map.py`从已有日志重建与比较，`step6_plot.py`只读取结果画图，均不重新执行Agent。
 
 绘图函数为`cognitivemap.delivery.visualization.plot_delivery(env)`，读取初态和历史记录并返回Matplotlib Figure；不会重新规划或改变执行状态。
 可选`agent_label`用于简短的Agent标识。图内采用`Task`、`Trajectory`、`Events`等英文短标签，蓝色取件、橙色送达、深灰真实路线；详细任务与奖励说明保存在日志和本文中，图片以300 dpi输出。
 
 ### Object的固定参数演示
 
-`script/run_object_delivery.py`可以直接点击运行，默认使用同一地图和示例任务。
+`script/object_agent/step1_example.py`可以直接点击运行，默认使用同一地图和示例任务。
 固定`alpha=0.1`、`beta=1.0`、`gamma=0.9`、导航到达奖励1、seed=0，两个初始Q均为0，顶层初始概率各50%。
 演示默认关闭学习，整个过程Q保持不变。`--learn`仅在成功结束后开启一次更新；不改变该局执行期间的程序或Q快照。
 
 脚本逐步显示顶层选择、各次合法候选的期望成本、当前物品与阶段、每次实际动作、进度及reward，最后给出完整事件序列与总成本、收益。
 数据独立保存在`data/object_delivery_run/`，包括环境的三份JSON以及程序选择与学习的`agent_trace.json`；
 任务和真实轨迹图保存在`figures/object_agent/task_trajectory.png`。
-通过`--output-dir`、`--figure-dir`可以更换保存目录。
+通过`--data-dir`、`--figure-dir`可以更换保存目录。
 
-`figures/object_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/analyze_object_cognitive_map/run_analysis.py`生成的`cognitive_map.png`。
+`figures/object_agent/`仅保留两个PNG：本入口生成的`task_trajectory.png`，以及`script/object_agent/step6_plot.py`生成的`cognitive_map.png`。
 认知地图按2行3列展示理论、数据与差异；上行为完整取送交互的合并进度图，理论27节点、48条按程序区分的边，下行为文档压缩图，理论15节点、24边。
-压缩只用于显示，逐任务的完整状态计算图、执行日志与比较结果继续保存在`data/object_cognitive_map/`；分析入口的`--rebuild-only`不会重新执行Agent。
+压缩只用于显示，逐任务的完整状态计算图、执行日志与比较结果继续保存在`data/object_cognitive_map/`；第5步从已有日志重建、第6步只画图，均不重新执行Agent。
 
 默认seed=0选择Batch，实际序列为取B→取A→取C→送B→送C→送A，36物理步，收益2.4。
 seed=2选择Package，实际序列为取A→送A→取B→送B→取C→送C，24物理步，收益3.6。
 不同种子改变顶层抽样和成本并列时的选择；程序内部规则始终保持。
 在两个初始Q为0时开启学习，对应示例只会分别把Batch更新到0.24，或把Package更新到0.36。
+
+### Location的固定参数演示与认知地图
+
+`script/location_agent/step1_example.py`直接运行同一地图与示例任务，默认三个Q为0、学习关闭，参数与Object演示一致。
+轨迹与决策保存到`data/location_delivery_run/`，初始任务和真实路径保存到`figures/location_agent/task_trajectory.png`。
+`--learn`在成功终局开启一次按区域累计反馈的更新。
+默认seed=0的区域顺序为R2→R3→R1，24个物理步、收益3.6；每个区域的累计反馈为1.2。
+开启`--learn`时三个Q分别由0更新到0.12，实际本局执行仍使用冻结的零Q。
+
+`script/location_agent/step3_generate_tasks.py`独立生成Location专用循环任务：
+`a:R1→R2、b:R2→R3、c:R3→R1`，每区两个不同格子随机放物品与目的地，玩家固定L0中心。
+默认100题、每题10次，任务种子和执行基础种子20261119，固定三个零Q且不学习。
+任务生成代码仅在本分析目录的`step3_generate_tasks.py`中，不读取Basic或Object的数据，也不按理论或经验覆盖率筛任务。
+
+三个Agent均按六个编号脚本组织，索引见[`script/README.md`](../../../script/README.md)。
+第1步是固定参数示例；批量首次执行3生成任务→2理论图→4真实执行→5重建与比较→6画图。
+理论图含具体任务位置，因此第2步必须在第3步之后执行，各脚本不会隐式运行其他阶段。
+完整状态和比较结果保存到`data/location_cognitive_map/cyclic/`，保留位置以及区域、房间承诺。
+主图`figures/location_agent/cognitive_map.png`对同一批任务汇总理论与数据，
+上行为逐交互进度投影，下行为完整区域调用进度投影；三列是理论、数据与差异。
+该循环任务族对应的理论投影为27节点48交互边、17节点27区域边，计数由枚举得到，经验图仅读真实日志。
+节点和边的缺失、多余集合逐项保存，经验边带原始任务和trial来源，完整态覆盖率逐任务另算。
+
+同目录的`task_trajectory.png`使用首任务的第一条真实日志，只是一个具体执行示例；
+认知图汇总全部100题、1,000局，标题单独说明其范围。第5步可从已有日志重建，
+第6步只读取已保存的结果画图；不会重新生成任务或运行Agent。各Agent目录的README说明阶段输入输出和覆盖率分母。

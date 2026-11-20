@@ -6,8 +6,8 @@ from itertools import permutations
 
 import pytest
 
-from script.analyze_basic_cognitive_map import plots as basic_plots
-from script.analyze_object_cognitive_map import cognitive_map as object_maps
+from script.basic_agent import step6_plot as basic_plots
+from script.object_agent import step5_reconstruct_map as object_maps
 
 
 ITEMS = ("a", "b", "c")

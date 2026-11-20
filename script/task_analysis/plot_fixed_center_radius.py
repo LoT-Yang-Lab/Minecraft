@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from scipy.spatial import ConvexHull
 
-from script.plot_fixed_center_tasks import COLORS, KINDS, NAMES, STYLE, _save
+from script.task_analysis.plot_fixed_center_tasks import COLORS, KINDS, NAMES, STYLE, _save
 
 
 def _envelopes(coordinates, labels):

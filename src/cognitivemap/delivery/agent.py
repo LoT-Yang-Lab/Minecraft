@@ -1,4 +1,4 @@
-"""Basic 与物品导向 Agent 的程序选择、全图 SR 导航和策略成本预测。"""
+"""Basic 与物品导向 Agent，以及各 Agent 共用的 SR 导航和策略成本预测。"""
 
 import numpy as np
 
@@ -7,7 +7,7 @@ from .task import Operation
 
 
 class SRNavigator:
-    """共享全图 SR，按目标读取动作价值并精确评估实际导航策略。"""
+    """共享全图与区域 SR，按目标读出动作价值并评估实际导航策略。"""
 
     def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0):
         if not 0 < gamma < 1:
@@ -27,41 +27,74 @@ class SRNavigator:
                 # 参考策略均匀选择方向；不同方向落在同格时累加概率。
                 self.transition_matrix[position, landing] += 1.0 / len(actions)
         self.sr_matrix = np.linalg.solve(np.eye(size) - gamma * self.transition_matrix, np.eye(size))
+        # 区域参考策略只在本区域格子上定义；需要时再构造并跨任务复用。
+        self._regional_matrices = {}
+        self._regional_indices = {}
         self._expected_steps_cache = {}
 
-    def action_values(self, position, target, step_cost=0.1, item_cost=0.0, load=0):
+    def reference_matrices(self, region="all"):
+        """返回指定动作域的参考转移矩阵与 SR；区域矩阵按 region_cells 排序。"""
+        if region == "all":
+            return self.transition_matrix, self.sr_matrix
+        if region not in self._regional_matrices:
+            cells = self.map.region_cells[region]
+            indices = {cell: index for index, cell in enumerate(cells)}
+            transition = np.zeros((len(cells), len(cells)), dtype=np.float64)
+            for position in cells:
+                actions = self.map.actions(position, region)
+                for action in actions:
+                    landing = self.map.move(position, action, region)
+                    transition[indices[position], indices[landing]] += 1.0 / len(actions)
+            identity = np.eye(len(cells))
+            sr = np.linalg.solve(identity - self.gamma * transition, identity)
+            self._regional_matrices[region] = transition, sr
+            self._regional_indices[region] = indices
+        return self._regional_matrices[region]
+
+    def _first_arrival(self, position, target, region):
+        """在当前活动域读取合法方向及首次到达值；区域外仍使用全图。"""
+        if region != "all" and position in self.map.region_cells[region]:
+            _, sr = self.reference_matrices(region)
+            indices = self._regional_indices[region]
+            actions = np.array(self.map.actions(position, region), dtype=int)
+            landings = [indices[self.map.move(position, action, region)] for action in actions]
+            target_index = indices[target]
+            h = sr[landings, target_index] / sr[target_index, target_index]
+        else:
+            actions = np.array(self.map.actions(position), dtype=int)
+            landings = [self.map.move(position, action) for action in actions]
+            h = self.sr_matrix[landings, target] / self.sr_matrix[target, target]
+        return actions, h
+
+    def action_values(self, position, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
         """按首次到达 SR 读出四个移动方向的价值，非法方向为负无穷。"""
         values = np.full(4, -np.inf, dtype=np.float64)
         cost = step_cost + item_cost * load
-        for action in self.map.actions(position):
-            landing = self.map.move(position, action)
-            h = self.sr_matrix[landing, target] / self.sr_matrix[target, target]
-            values[action] = self.arrival_reward * h - cost * (1 - self.gamma * h) / (1 - self.gamma)
+        actions, h = self._first_arrival(position, target, region)
+        values[actions] = self.arrival_reward * h - cost * (1 - self.gamma * h) / (1 - self.gamma)
         return values
 
-    def action_probabilities(self, position, target, step_cost=0.1, item_cost=0.0, load=0):
+    def action_probabilities(self, position, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
         """只在最高价值的合法方向间均匀选择；已经到达时不再移动。"""
         probabilities = np.zeros(4, dtype=np.float64)
         if position == target:
             return probabilities
-        actions = np.array(self.map.actions(position), dtype=int)
-        landings = [self.map.move(position, action) for action in actions]
-        h = self.sr_matrix[landings, target] / self.sr_matrix[target, target]
+        actions, h = self._first_arrival(position, target, region)
         # q = [r_* + cost*gamma/(1-gamma)]*h - cost/(1-gamma)，系数为正。
         # 在 h 的相对尺度上找最大项，避免共同成本偏置淹没远目标的微小差异。
         best = np.isclose(h, h.max(), rtol=1e-12, atol=0)
         probabilities[actions[best]] = 1.0 / np.count_nonzero(best)
         return probabilities
 
-    def expected_steps(self, target, step_cost=0.1, item_cost=0.0, load=0):
-        """解实际导航策略的吸收链，返回全图各起点到目标的期望移动步数。"""
-        key = (target, step_cost, item_cost, load)
+    def expected_steps(self, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
+        """解实际策略吸收链，包含全图接近与进入绑定区域后的 SR 切换。"""
+        key = (target, step_cost, item_cost, load, region)
         if key not in self._expected_steps_cache:
             size = len(self.map.cells)
             transient = np.arange(size) != target
             policy_matrix = np.zeros((size, size), dtype=np.float64)
             for position in np.flatnonzero(transient):
-                probabilities = self.action_probabilities(position, target, step_cost, item_cost, load)
+                probabilities = self.action_probabilities(position, target, step_cost, item_cost, load, region)
                 for action in self.map.actions(position):
                     landing = self.map.move(position, action)
                     policy_matrix[position, landing] += probabilities[action]

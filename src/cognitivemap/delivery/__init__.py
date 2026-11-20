@@ -4,6 +4,7 @@ from .map import Action, RoomMap
 from .task import Domain, Operation, Problem
 from .environment import DeliveryEnv, StepRecord
 from .agent import BasicAgent, ObjectAgent, SRNavigator
+from .location_agent import LocationAgent
 
 __all__ = [
     "Action",
@@ -15,5 +16,6 @@ __all__ = [
     "StepRecord",
     "BasicAgent",
     "ObjectAgent",
+    "LocationAgent",
     "SRNavigator",
 ]

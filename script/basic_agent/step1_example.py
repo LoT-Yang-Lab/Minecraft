@@ -12,7 +12,8 @@ import sys
 from matplotlib import pyplot as plt
 
 # 默认路径相对于项目确定，在编辑器中直接点击运行也能找到示例数据。
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.delivery import Action, BasicAgent, DeliveryEnv, Domain, Problem, RoomMap
@@ -39,7 +40,7 @@ def main():
     parser.add_argument("--gamma", type=float, default=0.9)
     parser.add_argument("--arrival-reward", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "data/delivery_run")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/delivery_run")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/basic_agent")
     args = parser.parse_args()
 
@@ -49,9 +50,9 @@ def main():
     env = DeliveryEnv(room_map, Domain(), problem, step_cost=args.step_cost, item_cost=args.item_cost)
     agent = BasicAgent(room_map, gamma=args.gamma, arrival_reward=args.arrival_reward, seed=args.seed)
     events = run_task(env, agent)
-    env.save(args.output_dir)
+    env.save(args.data_dir)
     # 决策日志独立于环境轨迹：记录候选与成本，便于核对每一次局部贪心选择。
-    (args.output_dir / "agent_trace.json").write_text(
+    (args.data_dir / "agent_trace.json").write_text(
         json.dumps(
             {
                 "agent": "Basic",
@@ -87,7 +88,7 @@ def main():
     print("位置（行，列，含起点）：", [room_map.cells[z].tolist() for z in positions])
     print(f"进度：{env.progress}；完成：{env.terminated}；物理步数：{len(env.history)}")
     print(f"总成本：{env.total_cost:.3f}；外部收益：{env.total_reward:.3f} = {len(events)} − 总成本")
-    print(f"任务配置与完整轨迹：{args.output_dir}")
+    print(f"任务配置与完整轨迹：{args.data_dir}")
     print(f"任务与轨迹图：{args.figure_dir / 'task_trajectory.png'}")
 
 

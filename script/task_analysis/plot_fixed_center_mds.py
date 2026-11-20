@@ -8,7 +8,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from script.plot_fixed_center_tasks import COLORS, KINDS, NAMES, STYLE, _save
+from script.task_analysis.plot_fixed_center_tasks import COLORS, KINDS, NAMES, STYLE, _save
 
 
 def plot_mds_2d(data_dir, figure_dir=None):

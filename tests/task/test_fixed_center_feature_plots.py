@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from script import plot_fixed_center_features as plots
+from script.task_analysis import plot_fixed_center_features as plots
 
 
 @pytest.fixture

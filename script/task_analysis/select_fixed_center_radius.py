@@ -11,7 +11,7 @@ import pandas as pd
 from numba import get_num_threads, njit, prange, set_num_threads
 
 try:
-    from script.analyze_fixed_center_mds import KINDS, ROOT, SOURCE_DIR, _task_distance
+    from script.task_analysis.analyze_fixed_center_mds import KINDS, ROOT, SOURCE_DIR, _task_distance
 except ModuleNotFoundError:
     from analyze_fixed_center_mds import KINDS, ROOT, SOURCE_DIR, _task_distance
 

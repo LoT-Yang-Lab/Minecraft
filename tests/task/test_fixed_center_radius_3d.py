@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from script import plot_fixed_center_radius as plots
+from script.task_analysis import plot_fixed_center_radius as plots
 
 
 @pytest.fixture

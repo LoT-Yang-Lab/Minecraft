@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from script import plot_fixed_center_mds as plots
+from script.task_analysis import plot_fixed_center_mds as plots
 
 
 @pytest.fixture

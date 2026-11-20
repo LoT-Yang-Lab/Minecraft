@@ -1,17 +1,19 @@
 """验证物品导向认知图的程序约束，以及独立于内部标签的行为重建。"""
 
-import importlib.util
 import json
-import sys
 from copy import deepcopy
 from dataclasses import asdict
 from itertools import permutations
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from cognitivemap.delivery import Action, DeliveryEnv, Domain, ObjectAgent, Operation, Problem, RoomMap, SRNavigator
+
+from script.object_agent.step2_theory import build_theoretical_graph
+from script.object_agent.step5_reconstruct_map import compare_graphs, reconstruct_graph
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
@@ -21,12 +23,12 @@ INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_stat
 
 @pytest.fixture(scope="module")
 def analysis():
-    path = ROOT / "script/analyze_object_cognitive_map/cognitive_map.py"
-    spec = importlib.util.spec_from_file_location("object_cognitive_map_analysis", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    """理论与日志重建来自各自的独立阶段。"""
+    return SimpleNamespace(
+        build_theoretical_graph=build_theoretical_graph,
+        reconstruct_graph=reconstruct_graph,
+        compare_graphs=compare_graphs,
+    )
 
 
 @pytest.fixture(scope="module")

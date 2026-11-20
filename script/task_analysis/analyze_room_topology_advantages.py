@@ -11,13 +11,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.task.optimal import EVENTS, EVENT_SEQUENCES, SEQUENCE_INDICES, SEQUENCE_TYPES, TYPE_MASKS
 from cognitivemap.task.layouts import enumerate_layouts, enumerate_trials
-from script.plot_fixed_center_tasks import KINDS, STYLE, _save, plot_advantage_distribution
+from script.task_analysis.plot_fixed_center_tasks import KINDS, STYLE, _save, plot_advantage_distribution
 
 SOURCE_MAP = ROOT / "data/maps/rooms_center_001/grid_layout.json"
 OUTPUT_DIR = ROOT / "data/room_topology_task_advantages"

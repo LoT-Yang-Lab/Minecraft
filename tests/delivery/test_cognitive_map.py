@@ -1,16 +1,18 @@
 """验证理论任务图与仅从真实物理轨迹重建的经验图。"""
 
-import importlib.util
 import json
-import sys
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from cognitivemap.delivery import Action, BasicAgent, DeliveryEnv, Domain, Operation, Problem, RoomMap, SRNavigator
+
+from script.basic_agent.step2_theory import build_theoretical_graph
+from script.basic_agent.step5_reconstruct_map import compare_graphs, reconstruct_graph
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
@@ -20,13 +22,12 @@ INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_stat
 
 @pytest.fixture(scope="module")
 def analysis():
-    """分析保持为独立脚本模块，不要求将 script 变成运行时包。"""
-    path = ROOT / "script/analyze_basic_cognitive_map/cognitive_map.py"
-    spec = importlib.util.spec_from_file_location("basic_cognitive_map_analysis", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    """理论与日志重建来自各自的独立阶段。"""
+    return SimpleNamespace(
+        build_theoretical_graph=build_theoretical_graph,
+        reconstruct_graph=reconstruct_graph,
+        compare_graphs=compare_graphs,
+    )
 
 
 @pytest.fixture(scope="module")

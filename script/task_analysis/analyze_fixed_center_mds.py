@@ -13,7 +13,7 @@ from numba import get_num_threads, njit, prange, set_num_threads
 from scipy.stats import pearsonr, spearmanr
 from threadpoolctl import threadpool_limits
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 

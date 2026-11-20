@@ -11,7 +11,8 @@ import sys
 
 from matplotlib import pyplot as plt
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.delivery import Action, DeliveryEnv, Domain, ObjectAgent, Problem, RoomMap
@@ -69,7 +70,7 @@ def main():
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
     parser.add_argument("--learn", action="store_true", help="成功完成后更新一次所选程序Q；默认只演示、不学习")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "data/object_delivery_run")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_delivery_run")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
     args = parser.parse_args()
 
@@ -105,8 +106,8 @@ def main():
     learning = run_task(env, agent, learn=args.learn)
 
     # 环境保存地图、问题及逐步逻辑/物理轨迹；内部选择与学习单独记录。
-    env.save(args.output_dir)
-    (args.output_dir / "agent_trace.json").write_text(
+    env.save(args.data_dir)
+    (args.data_dir / "agent_trace.json").write_text(
         json.dumps(
             {
                 "agent": "Object-oriented",
@@ -133,7 +134,7 @@ def main():
     print(f"进度：{env.progress}；完成：{env.terminated}；物理步数：{len(env.history)}")
     print(f"总成本：{env.total_cost:.3f}；真实收益：{env.total_reward:.3f}")
     print(f"终局学习：{'开启' if args.learn else '关闭'}；Q：{learning['q_before']} → {learning['q_after']}")
-    print(f"任务与完整记录：{args.output_dir}")
+    print(f"任务与完整记录：{args.data_dir}")
     print(f"初始任务和实际轨迹：{args.figure_dir / 'task_trajectory.png'}")
 
 

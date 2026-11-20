@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial.distance import cdist
 
 from cognitivemap.task.grid import build_grid, build_grid_distances
-from script.analyze_fixed_center_mds import (
+from script.task_analysis.analyze_fixed_center_mds import (
     KINDS, SOURCE_DIR, analyze_tasks, build_map_features, fit_landmark_mds,
     pair_task_distances, project_landmark_mds, select_landmarks, task_distances,
 )

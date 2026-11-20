@@ -8,7 +8,7 @@ import pytest
 
 from cognitivemap.task.grid import build_grid
 from cognitivemap.task.optimal import EVENTS, SEQUENCE_TYPES, sequence_moves
-from script.build_fixed_center_tasks import KINDS, POSITION_CODES, SOURCE_MAP, build_datasets, classify_costs
+from script.task_analysis.build_fixed_center_tasks import KINDS, POSITION_CODES, SOURCE_MAP, build_datasets, classify_costs
 
 
 @pytest.fixture(scope="module")

@@ -1,0 +1,61 @@
+# 脚本目录与执行顺序
+
+## 从环境开始：不使用 Agent
+
+先运行外层的[`run_task.py`](run_task.py)：
+
+```bash
+python script/run_task.py
+```
+
+脚本直接读取默认地图和任务，按手写的取送顺序及方向键执行。
+通过`env.start(Operation(...))`启动逻辑操作，通过`env.step(Action...)`执行物理动作；
+逐步打印位置、物品进度、reward和完成状态，日志保存到`data/task_example/`。
+没有Agent、SR或学习；`PLAN`中的按键仅对应这份固定任务。
+
+## Agent目录
+
+三个 Agent 各使用一个目录，目录内采用相同的六个编号脚本：
+
+- [basic_agent](basic_agent/README.md)：每次交互后重新选择取送目标。
+- [object_agent](object_agent/README.md)：整局选择 Package 或 Batch。
+- [location_agent](location_agent/README.md)：按区域、房间完成当前工作。
+
+## 六个步骤
+
+| 脚本 | 职责 | 主要输出 |
+|---|---|---|
+| `step1_example.py` | 用固定参数执行一个简单任务，显示执行过程 | 单次执行与轨迹示例 |
+| `step2_theory.py` | 对已保存任务枚举规则允许的完整理论图 | `theoretical_graphs.jsonl.gz` |
+| `step3_generate_tasks.py` | 生成分析任务，保存地图、参数与随机种子 | `configuration.json`、`tasks.jsonl` |
+| `step4_collect_trials.py` | 读取任务，用 Agent 真实执行并记录物理步骤 | `trials.jsonl.gz` |
+| `step5_reconstruct_map.py` | 从真实日志重建认知地图，与同批理论图比较 | 经验图、比较结果与汇总 JSON |
+| `step6_plot.py` | 只读取已保存结果，画认知地图及真实轨迹 | `cognitive_map.png`、`task_trajectory.png` |
+
+第1步是独立示例。批量分析首次执行顺序为 **3 → 2 → 4 → 5 → 6**：
+理论完整状态包含具体格子和物品布局，因此第2步必须先有第3步保存的任务。
+文件编号按上述功能清单保留，脚本不会隐式执行其他步骤。
+
+以 Location 为例：
+
+```bash
+python script/location_agent/step3_generate_tasks.py
+python script/location_agent/step2_theory.py
+python script/location_agent/step4_collect_trials.py
+python script/location_agent/step5_reconstruct_map.py
+python script/location_agent/step6_plot.py
+```
+
+每个入口都有默认参数，可以在编辑器直接运行。重新采集行为只运行第4步；
+从原始日志重新分析只运行第5步；调整绘图只运行第6步。
+更换任务或执行参数后，应依次重新生成对应理论、日志及分析结果。
+
+## 数据与图片
+
+`script/`只保存代码及中文说明；任务和数值结果仍保存在`data/`，图片保存在`figures/`。
+目录整理不改变地图、Agent规则、默认模型参数、任务或真实执行记录。
+
+## 其他分析
+
+[task_analysis](task_analysis/README.md)集中保存分析9、10的任务筛选、特征、MDS和绘图脚本，供原Notebook调用。
+`bak/location_coverage/`保存Location额外覆盖诊断，不属于六步主流程。

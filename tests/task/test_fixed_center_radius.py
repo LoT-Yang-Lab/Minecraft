@@ -5,7 +5,7 @@ from itertools import permutations
 import numpy as np
 import pandas as pd
 
-from script.select_fixed_center_radius import KINDS, radius_groups, select_tasks
+from script.task_analysis.select_fixed_center_radius import KINDS, radius_groups, select_tasks
 
 
 def sample_tasks():

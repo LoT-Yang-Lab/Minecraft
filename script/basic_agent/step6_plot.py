@@ -1,10 +1,27 @@
-"""理论图与执行日志认知图的对照绘图；所有输入均来自分析结果。"""
+"""步骤6：只读取重建结果和原始日志，绘制认知图与首题首局轨迹。"""
 
-from __future__ import annotations
+import argparse
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
+
+from copy import deepcopy
+import gzip
+
+from cognitivemap.delivery import Action, DeliveryEnv, Domain, Problem, RoomMap, StepRecord
+from cognitivemap.delivery.task import Operation
+from cognitivemap.delivery.visualization import plot_delivery
 
 from collections import defaultdict
 
-import matplotlib.pyplot as plt
+import matplotlib
+
+matplotlib.use("Agg")
+from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch
 
@@ -161,3 +178,57 @@ def plot_comparison(summary):
             columnspacing=1.6,
         )
         return fig
+
+
+def plot_reference_trajectory(data_dir, figure_dir):
+    """还原首条已保存的真实轨迹，不调用Agent或重新执行环境动作。"""
+    shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
+    with gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file:
+        trial = json.loads(next(trial_file))
+    with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
+        problem = next(
+            Problem(**payload) for payload in map(json.loads, task_file) if payload["name"] == trial["task_id"]
+        )
+    settings = shared["configuration"]
+    env = DeliveryEnv(
+        RoomMap(shared["layout"]),
+        Domain(shared["matches"]),
+        problem,
+        step_cost=settings["step_cost"],
+        item_cost=settings["item_cost"],
+    )
+    for payload in trial["steps"]:
+        record = payload.copy()
+        record.pop("execution_inputs")
+        record["action"] = Action[record["action"]]
+        operation = record["operation"]
+        record["operation"] = Operation(operation["name"], tuple(operation["args"]))
+        env.history.append(StepRecord(**record))
+    env.state = deepcopy(env.history[-1].next_state)
+    env.total_cost, env.total_reward = trial["total_cost"], trial["total_reward"]
+    figure = plot_delivery(env, agent_label=f"Basic · {trial['task_id']} · trial {trial['repeat'] + 1}")
+    figure.savefig(figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close(figure)
+
+
+def plot_results(data_dir, figure_dir):
+    """从已保存的摘要和日志画两图，保持分析和执行数据只读。"""
+    summary = json.loads((data_dir / "summary.json").read_text(encoding="utf-8"))
+    figure_dir.mkdir(parents=True, exist_ok=True)
+    figure = plot_comparison(summary)
+    figure.savefig(figure_dir / "cognitive_map.png", dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close(figure)
+    plot_reference_trajectory(data_dir, figure_dir)
+    print(f"两张结果图已保存：{figure_dir}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
+    parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/basic_agent")
+    args = parser.parse_args()
+    plot_results(args.data_dir, args.figure_dir)
+
+
+if __name__ == "__main__":
+    main()

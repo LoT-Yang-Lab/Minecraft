@@ -1,0 +1,78 @@
+# Basic Agent：按步骤执行认知地图分析
+
+每个脚本只负责一个阶段，可以在编辑器中直接运行，默认路径相对于项目根目录确定。
+固定参数单例与批量分析分开；批量步骤不会隐式调用前后阶段。
+
+## 一、固定参数运行示例
+
+运行 `step1_example.py`，读取 `data/maps/rooms_pddl_001/` 的默认地图和问题，
+使用固定 SR 参数执行一局任务，打印程序、交互、动作、成本与最终进度。
+
+- 记录保存到 `data/delivery_run/`：环境配置、真实物理轨迹和 Agent 决策。
+- 任务与轨迹图保存到 `figures/basic_agent/task_trajectory.png`。
+- 参数及输入输出目录可以通过 `--help` 查看并修改。
+
+```bash
+python script/basic_agent/step1_example.py
+```
+
+## 二、批量分析顺序
+
+首次运行采用 **3 → 2 → 4 → 5 → 6**。第2步理论图需要一个具体问题作为输入，
+因此先在第3步生成任务；编号表示脚本功能，首次批量执行需遵守这个依赖。
+第1步是独立例子，不是批量分析的前置步骤。
+
+| 脚本 | 输入 | 写出的内容 |
+|---|---|---|
+| `step2_theory.py` | 已保存的配置与任务 | 每题完整理论图 `theoretical_graphs.jsonl.gz` |
+| `step3_generate_tasks.py` | 地图、采样种子、执行参数 | `configuration.json`、`tasks.jsonl` |
+| `step4_collect_trials.py` | 已保存的配置与任务 | 真实执行日志 `trials.jsonl.gz` |
+| `step5_reconstruct_map.py` | 配置、任务、真实日志、理论图 | `empirical_graphs.jsonl.gz`、`summary.json`、`comparisons.json` |
+| `step6_plot.py` | 已保存的摘要、配置、任务与真实日志 | `cognitive_map.png`、`task_trajectory.png` |
+
+```bash
+python script/basic_agent/step3_generate_tasks.py
+python script/basic_agent/step2_theory.py
+python script/basic_agent/step4_collect_trials.py
+python script/basic_agent/step5_reconstruct_map.py
+python script/basic_agent/step6_plot.py
+```
+
+默认批量数据目录为 `data/basic_cognitive_map/`，图片目录为 `figures/basic_agent/`。
+每个阶段都支持 `--data-dir`；第6步另外支持 `--figure-dir`。
+只修改画法时直接运行第6步；只重新计算认知图时运行第5、6步，不重复执行 Agent。
+第6步始终读取首题首局已经保存的轨迹，不重新调用 Agent 或执行环境动作。
+
+## 三、任务和执行规则
+
+第3步统一保存批量执行参数：默认1,000个任务、每题3次；任务种子42、
+执行种子0；导航折扣0.9、到达奖励1、单步成本0.1、负载成本0。
+
+玩家固定在中央房间 L0 的中心格。三个物品和三个目的地从外围81格中无放回抽取，
+六个对象格子互异，允许同房间不同格；只排除完全相同的布局，不按路径、收益或观察结果筛选。
+第2、4步只读取第3步落盘的参数，避免理论和真实执行采用不同设置。
+
+Basic 每次选择 SR 期望成本最小的合法取送程序，并列均匀选择；完成一次交互后再选择。
+理论图展开全部合法取送顺序，不仅保留贪心策略支持的边。标准三物品问题的共同进度图
+包含27个节点、54条边、90条完整合法事件顺序。
+
+## 四、从日志恢复和比较
+
+第5步先以任务初态与真实物理步骤重建经验图，再读取理论图作比较。
+重建只识别实际完成的 Collect / Deliver，不从 Agent 候选、SR 或理论图补边。
+
+结果同时保存两种尺度：每题独立的完整位置状态图，以及跨任务汇总的共同进度图。
+共同进度覆盖率不是每题完整状态图覆盖率；策略支持覆盖率也不同于全部合法边覆盖率。
+第6步的三列依次显示理论、观察、差异；轨迹图只展示首题首局的具体执行。
+
+## 五、小规模运行
+
+下面只在临时目录保存3题×2次的结果，不覆盖正式数据和图片：
+
+```bash
+python script/basic_agent/step3_generate_tasks.py --tasks 3 --repeats 2 --data-dir /tmp/basic_agent_demo
+python script/basic_agent/step2_theory.py --data-dir /tmp/basic_agent_demo
+python script/basic_agent/step4_collect_trials.py --data-dir /tmp/basic_agent_demo
+python script/basic_agent/step5_reconstruct_map.py --data-dir /tmp/basic_agent_demo
+python script/basic_agent/step6_plot.py --data-dir /tmp/basic_agent_demo --figure-dir /tmp/basic_agent_demo_figures
+```

@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import argparse
+from copy import deepcopy
+import gzip
+import json
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
+
+from cognitivemap.delivery import Action, DeliveryEnv, Domain, Operation, Problem, RoomMap, StepRecord
+from cognitivemap.delivery.visualization import plot_delivery
+
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch
 
-from script.analyze_basic_cognitive_map.plots import STYLE, _positions
+from script.basic_agent.step6_plot import STYLE, _positions
 
 
 SCHEMA_COLORS = {"Package": "#E69F00", "Batch": "#009E73"}
@@ -145,3 +160,58 @@ def plot_comparison(displays):
             columnspacing=1.8,
         )
         return fig
+
+
+def plot_reference_trajectory(data_dir, figure_dir):
+    """只还原首题首局已经保存的真实步骤，不运行Agent、不重新规划路线。"""
+    shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
+    with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
+        problem = Problem(**json.loads(next(task_file)))
+    with gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file:
+        trial = json.loads(next(trial_file))
+    assert trial["task_id"] == problem.name
+    settings = shared["configuration"]
+    env = DeliveryEnv(
+        RoomMap(shared["layout"]),
+        Domain(shared["matches"]),
+        problem,
+        step_cost=settings["step_cost"],
+        item_cost=settings["item_cost"],
+    )
+    for payload in trial["steps"]:
+        record = payload.copy()
+        record.pop("execution_inputs")
+        record["action"] = Action[record["action"]]
+        operation = record["operation"]
+        record["operation"] = Operation(operation["name"], tuple(operation["args"]))
+        env.history.append(StepRecord(**record))
+    env.state = deepcopy(env.history[-1].next_state)
+    env.total_cost, env.total_reward = trial["total_cost"], trial["total_reward"]
+    figure = plot_delivery(
+        env, agent_label=f"Object · {trial['recorded_schema']} · example {problem.name.removeprefix('task_')}"
+    )
+    figure.savefig(figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close(figure)
+
+
+def plot_results(data_dir, figure_dir):
+    """只读取已保存分析与日志，保存认知图和首题首局真实轨迹。"""
+    displays = json.loads((data_dir / "display_projections.json").read_text(encoding="utf-8"))
+    figure_dir.mkdir(parents=True, exist_ok=True)
+    figure = plot_comparison(displays)
+    figure.savefig(figure_dir / "cognitive_map.png", dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close(figure)
+    plot_reference_trajectory(data_dir, figure_dir)
+    print(f"Object图片已保存：{figure_dir}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
+    args = parser.parse_args()
+    plot_results(args.data_dir, args.figure_dir)
+
+
+if __name__ == "__main__":
+    main()

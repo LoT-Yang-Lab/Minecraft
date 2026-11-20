@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from script.analyze_room_topology_advantages import (
+from script.task_analysis.analyze_room_topology_advantages import (
     EVENTS, KINDS, SOURCE_MAP, build_analysis, plot_distribution, plot_topology, topology_distances,
 )
 

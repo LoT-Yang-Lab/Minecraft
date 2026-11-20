@@ -16,7 +16,7 @@ from cognitivemap.task.grid import build_grid
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "plot_fixed_center_tasks", ROOT / "script/plot_fixed_center_tasks.py")
+    "plot_fixed_center_tasks", ROOT / "script/task_analysis/plot_fixed_center_tasks.py")
 plots = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(plots)
 

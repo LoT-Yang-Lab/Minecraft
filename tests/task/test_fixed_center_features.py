@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pandas as pd
 
-from script.analyze_fixed_center_features import FEATURE_NAMES, analyze_tasks, build_distance_features
-from script.build_fixed_center_tasks import KINDS, SOURCE_MAP
+from script.task_analysis.analyze_fixed_center_features import FEATURE_NAMES, analyze_tasks, build_distance_features
+from script.task_analysis.build_fixed_center_tasks import KINDS, SOURCE_MAP
 from cognitivemap.task.grid import build_grid, build_grid_distances
 
 
