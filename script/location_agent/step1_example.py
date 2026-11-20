@@ -1,7 +1,11 @@
-"""直接演示位置导向Agent：选择区域、逐房间完成当前工作，并用区域SR移动。
+"""第1步：用固定参数演示 LocationAgent 完成一题，适合先阅读执行过程。
 
 默认使用固定地图、任务和随机种子，三个区域Q从零开始，演示不学习。
 --learn开启成功终局的区域收益更新；所有实际动作、区域调用与内部选择分别保存。
+
+输入为地图 JSON、单题 Problem JSON 和命令行参数；输出为逐步打印、真实执行日志、
+Agent 内部记录和 task_trajectory.png。此例独立于第2～6步的批量认知地图分析，
+不会因为运行了示例而自动生成批量任务或理论图。
 """
 
 import argparse
@@ -11,6 +15,7 @@ import sys
 
 from matplotlib import pyplot as plt
 
+# 从脚本位置找到项目根目录，使“直接点击运行”和在项目根目录运行得到相同的默认路径。
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
@@ -22,9 +27,16 @@ EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 
 
 def run_task(env, agent, learn=False):
-    """区域返回只改变Agent上下文；实际移动、交互和反馈仍由env.step执行。"""
+    """执行到任务完成，返回终局结算记录；同时打印区域、目标和物理动作三个尺度。
+
+    agent.act 负责决定下一次物理动作，env.step 才真正改变环境并计算奖励。
+    区域/房间的内部选择记录只用来解释行为，不代替环境的实际执行记录。
+    reset 清空上一局的执行上下文；是否更新已有 Q 由最终的 learn 参数控制。
+    """
     agent.reset()
     while not env.terminated:
+        # 一次 act 可能新选区域、新选取送目标，也可能只是继续朝已有目标移动。
+        # 比较记录长度，只在发生新选择时打印，避免每个移动步重复输出相同决策。
         previous_selections, previous_decisions = len(agent.selections), len(agent.decisions)
         action = agent.act(env)
         if len(agent.selections) != previous_selections:
@@ -46,6 +58,7 @@ def run_task(env, agent, learn=False):
                 f"选择：{selected['program']}({selected['item']})，"
                 f"目标{selected['room']}:c{selected['target']}；当前区域={agent.region}"
             )
+        # 环境每次只推进一个物理步。即使 Navigate 尚未完成，本步成本也立即计入 reward。
         _, reward, _, info = env.step(action)
         record = info["record"]
         before_room, after_room = env.map.cell_rooms[record.position], env.map.cell_rooms[record.next_position]
@@ -61,6 +74,7 @@ def run_task(env, agent, learn=False):
 
 
 def main():
+    """加载一题、构建环境与 Agent、执行并分别保存环境事实和内部决策解释。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
     parser.add_argument("--problem", type=Path, default=EXAMPLE / "problem.json")
@@ -76,6 +90,7 @@ def main():
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/location_agent")
     args = parser.parse_args()
 
+    # RoomMap 是固定空间；Problem 提供本题物品位置和目标；Domain 提供合法操作规则。
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
     env = DeliveryEnv(
         room_map,
@@ -92,6 +107,7 @@ def main():
         beta=args.beta,
         seed=args.seed,
     )
+    # 同时保存默认值和实际使用值，后续看图或复查日志时无需猜测当时的运行参数。
     parameters = {
         "alpha": args.alpha,
         "beta": args.beta,
@@ -106,6 +122,7 @@ def main():
     }
     print("固定参数：", json.dumps(parameters, ensure_ascii=False))
     learning = run_task(env, agent, learn=args.learn)
+    # 环境日志记录真正发生的动作/状态/反馈；agent_trace 另外记录区域与目标选择过程。
     env.save(args.data_dir)
     (args.data_dir / "agent_trace.json").write_text(
         json.dumps(
@@ -125,11 +142,13 @@ def main():
         + "\n",
         encoding="utf-8",
     )
+    # 轨迹由已完成的 env.history 绘制，不为画图重新运行 Agent。
     figure = plot_delivery(env, agent_label="Location")
     args.figure_dir.mkdir(parents=True, exist_ok=True)
     figure.savefig(args.figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(figure)
 
+    # 最后分别概括“取送事件顺序”和“区域调用顺序”，两者不是同一种时间尺度。
     events = [record.operation for record in env.history if record.action == Action.INTERACT]
     print("\n实际取送序列：", " → ".join(str(event) for event in events))
     print("区域调用顺序：", " → ".join(call["region"] for call in agent.region_calls))

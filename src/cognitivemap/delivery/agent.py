@@ -1,4 +1,10 @@
-"""Basic 与物品导向 Agent，以及各 Agent 共用的 SR 导航和策略成本预测。"""
+"""Basic、物品导向 Agent，以及三类 Agent 共用的 SR 导航器。
+
+阅读顺序：SRNavigator 计算给定目标下的移动策略和预计步数；BasicAgent 在每次
+交互后选择下一目标；ObjectAgent 先选择整局程序，再按该程序限定候选目标。
+act(env) 只启动逻辑操作并返回一个物理动作，调用者通过 env.step(action)
+完成真实执行。SR 的内部到达奖励用于导航读出，环境的真实反馈用于终局学习。
+"""
 
 import numpy as np
 
@@ -7,9 +13,15 @@ from .task import Operation
 
 
 class SRNavigator:
-    """共享全图与区域 SR，按目标读出动作价值并评估实际导航策略。"""
+    """共享全图与区域 SR，按目标读出动作价值并评估实际导航策略。
+
+    参考策略是“在合法方向中均匀随机移动”，T 的行、列对应当前格子和下一格子，
+    M = (I - gamma*T)^(-1) 为这一参考策略的后继表示。执行时从 M 读取首次到达
+    目标的折扣值，再选择分数最高的方向；实际执行策略与参考随机游走分别计算。
+    """
 
     def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0):
+        """按固定地图构造全图 T、M；区域矩阵和目标步数在首次查询时缓存。"""
         if not 0 < gamma < 1:
             raise ValueError("gamma 必须在 0 与 1 之间")
         if not arrival_reward > 0:
@@ -26,6 +38,7 @@ class SRNavigator:
                 landing = room_map.move(position, action)
                 # 参考策略均匀选择方向；不同方向落在同格时累加概率。
                 self.transition_matrix[position, landing] += 1.0 / len(actions)
+        # 解线性方程得到逆矩阵的作用；不需要对每个目标重新构造参考策略。
         self.sr_matrix = np.linalg.solve(np.eye(size) - gamma * self.transition_matrix, np.eye(size))
         # 区域参考策略只在本区域格子上定义；需要时再构造并跨任务复用。
         self._regional_matrices = {}
@@ -33,7 +46,11 @@ class SRNavigator:
         self._expected_steps_cache = {}
 
     def reference_matrices(self, region="all"):
-        """返回指定动作域的参考转移矩阵与 SR；区域矩阵按 region_cells 排序。"""
+        """返回 (T, M)；全图使用全局格子编号，区域使用区域内的局部编号。
+
+        例如每个区域有27格，则区域矩阵为27×27，行列顺序与 region_cells 一致。
+        _regional_indices 把全局格子编号映射到这个局部行列位置。
+        """
         if region == "all":
             return self.transition_matrix, self.sr_matrix
         if region not in self._regional_matrices:
@@ -52,7 +69,12 @@ class SRNavigator:
         return self._regional_matrices[region]
 
     def _first_arrival(self, position, target, region):
-        """在当前活动域读取合法方向及首次到达值；区域外仍使用全图。"""
+        """返回合法方向及各方向落点的首次到达读出 h，两数组按位置一一对应。
+
+        h(z', g) = M[z', g] / M[g, g]，用目标对角项消除目标处重复访问的贡献。
+        从落点直接到达目标时 h=1。绑定区域但尚在区域外时使用全图 SR；
+        一旦进入区域，使用区域 SR 和只允许落在该区域内的动作。
+        """
         if region != "all" and position in self.map.region_cells[region]:
             _, sr = self.reference_matrices(region)
             indices = self._regional_indices[region]
@@ -67,7 +89,12 @@ class SRNavigator:
         return actions, h
 
     def action_values(self, position, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
-        """按首次到达 SR 读出四个移动方向的价值，非法方向为负无穷。"""
+        """返回长度4的导航动作分数，顺序为 UP、DOWN、LEFT、RIGHT。
+
+        每步移动成本 c = step_cost + item_cost*load；h 衡量落点到目标的折扣可达性。
+        分数由内部到达读出奖励减去折扣移动成本组成，非法方向保持负无穷。
+        这里没有 INTERACT，也不把内部到达奖励写入环境的真实收益。
+        """
         values = np.full(4, -np.inf, dtype=np.float64)
         cost = step_cost + item_cost * load
         actions, h = self._first_arrival(position, target, region)
@@ -75,7 +102,11 @@ class SRNavigator:
         return values
 
     def action_probabilities(self, position, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
-        """只在最高价值的合法方向间均匀选择；已经到达时不再移动。"""
+        """返回四方向的实际选择概率：最大值并列时均分，其余方向概率为0。
+
+        到达目标时返回全零数组，调用者应转入交互阶段，而不是继续抽样移动。
+        这是带并列随机的最大分数选择，不是对四方向做 softmax。
+        """
         probabilities = np.zeros(4, dtype=np.float64)
         if position == target:
             return probabilities
@@ -87,7 +118,12 @@ class SRNavigator:
         return probabilities
 
     def expected_steps(self, target, step_cost=0.1, item_cost=0.0, load=0, region="all"):
-        """解实际策略吸收链，包含全图接近与进入绑定区域后的 SR 切换。"""
+        """返回从每个全局格子到 target 的实际策略期望移动步数数组。
+
+        先用 action_probabilities 组装真实执行策略的转移矩阵，再以目标为终点
+        解 t(z)=1+sum(P(z,z')*t(z'))，并令 t(target)=0。并列方向的随机性也计入
+        期望；包含区域外接近及入域后的切换。结果不含末尾取送交互的那一步。
+        """
         key = (target, step_cost, item_cost, load, region)
         if key not in self._expected_steps_cache:
             size = len(self.map.cells)
@@ -101,6 +137,7 @@ class SRNavigator:
 
             # 目标为吸收终点；其余格满足 t(z) = 1 + Σ π(a|z)t(z')。
             steps = np.zeros(size, dtype=np.float64)
+            # 删除终点行列后只剩尚未到达目标的状态，解 (I-P_remaining)*t=1。
             remaining = policy_matrix[np.ix_(transient, transient)]
             steps[transient] = np.linalg.solve(np.eye(size - 1) - remaining, np.ones(size - 1))
             steps.flags.writeable = False
@@ -116,12 +153,18 @@ class BasicAgent:
     """
 
     def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0, seed=0):
+        """创建导航器及随机数流；随机性只用于最优方向或目标的并列选择。"""
         self.navigator = SRNavigator(room_map, gamma, arrival_reward)
         self.rng = np.random.default_rng(seed)
         self.reset()
 
     def reset(self):
-        """清空当前执行与决策记录，继续保留 SR 缓存和当前随机数流。"""
+        """清空当前执行与决策记录，继续保留 SR 缓存和当前随机数流。
+
+        phase 为 None/navigate/interact，表示尚未选择、正在导航、正在交互。
+        target 和 interaction 保存已绑定的终点与取送操作，导航途中不更换目标。
+        此方法只重置 Agent；环境初态由调用者另行 env.reset()。
+        """
         self.program = None
         self.target = None
         self.interaction = None
@@ -129,7 +172,11 @@ class BasicAgent:
         self.decisions = []
 
     def act(self, env):
-        """在交互边界选择工作，在已绑定目标内执行导航或一次 INTERACT。"""
+        """返回下一次 Action，并按需通过 env.start 启动导航或交互。
+
+        一次调用不推进物理步；调用者必须把返回动作交给 env.step。只有成功
+        交互后才重新比较下一目标，从而把“选择目标”和“到达该目标”分开。
+        """
         if env.terminated:
             raise ValueError("任务已经结束")
         state = env.state
@@ -139,6 +186,7 @@ class BasicAgent:
         if self.phase is None or (self.phase == "interact" and env.operation_completed):
             candidates = []
             for item, destination in sorted(env.domain.matches.items()):
+                # 进度0只允许去取件，进度1只允许去匹配目的地，进度2不再产生候选。
                 progress = state["progress"][item]
                 if progress == 0:
                     program, target = "CollectItem", state["item_positions"][item]
@@ -152,6 +200,8 @@ class BasicAgent:
                 candidates.append({"program": program, "item": item, "target": int(target), "cost": float(cost)})
 
             costs = np.array([candidate["cost"] for candidate in candidates])
+            # 文档默认 B=1 对应下一条“导航+交互”边的最小成本选择；不累计全局剩余路线。
+            # 用相对容差识别浮点并列，并均匀抽样，避免物品编号决定平手结果。
             best = np.flatnonzero(np.isclose(costs, costs.min(), rtol=1e-12, atol=0))
             selected = candidates[int(self.rng.choice(best))]
             self.program, self.target = selected["program"], selected["target"]
@@ -162,6 +212,7 @@ class BasicAgent:
                 else Operation("Deliver", (item, env.domain.matches[item], cell))
             )
             self.phase = "navigate"
+            # 决策记录是诊断信息；经验认知地图仍应从环境实际 steps 独立重建。
             self.decisions.append(
                 {
                     "step": len(env.history),
@@ -198,6 +249,7 @@ class ObjectAgent:
     PROGRAMS = ("Package", "Batch")
 
     def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0, alpha=0.1, beta=1.0, seed=0):
+        """Q按 PROGRAMS 顺序保存两个共享标量；alpha 控制学习，beta 控制选择敏感度。"""
         if not 0 <= alpha <= 1:
             raise ValueError("alpha 必须在 0 与 1 之间")
         if not np.isfinite(beta) or beta < 0:
@@ -210,7 +262,12 @@ class ObjectAgent:
         self.reset()
 
     def reset(self):
-        """清空单局执行与结算记录；保留 Q、共享 SR 缓存和随机数流。"""
+        """清空单局执行与结算记录；保留 Q、共享 SR 缓存和随机数流。
+
+        schema 是整局 Package/Batch；stage 是该程序的取件/送件阶段；
+        phase 是单次操作的导航/交互阶段。三者的时间尺度不同。
+        _trial_q 保存开局快照，_start_step 界定本 Agent 要结算的真实日志范围。
+        """
         self.schema = None
         self.stage = None
         self.item = None
@@ -227,7 +284,11 @@ class ObjectAgent:
         self._trial_q = None
 
     def program_probabilities(self):
-        """局内使用冻结 Q；结算后显示更新 Q 对下一局的 softmax 概率。"""
+        """按 PROGRAMS 顺序返回两个概率；局内读冻结Q，结算后读更新后的Q。
+
+        概率正比于 exp(beta*Q)。先减最大Q避免指数溢出，不改变归一化结果；
+        初始Q均为0时两个程序各为1/2，beta=0时也始终均匀。
+        """
         values = self._trial_q if self._trial_q is not None and self.learning is None else self.q
         logits = self.beta * (values - values.max())
         probabilities = np.exp(logits)
@@ -238,6 +299,7 @@ class ObjectAgent:
         if env.terminated:
             raise ValueError("任务已经结束")
         if self._env is None:
+            # 第一次 act 才绑定本局环境并选择程序。后续物品和阶段切换不会重选程序。
             self._env = env
             self._history = env.history
             self._start_step = len(env.history)
@@ -251,6 +313,7 @@ class ObjectAgent:
                 "selected": self.schema,
             }
         elif env is not self._env or env.history is not self._history:
+            # env.reset 会换一份 history，因此复用同一个环境对象也必须同步 reset Agent。
             raise ValueError("切换任务前需要 reset Agent")
 
         state = env.state
@@ -275,6 +338,7 @@ class ObjectAgent:
 
             candidates = []
             for item in items:
+                # 顶层程序已限定 items；此处仅按当前阶段给每个可用物品绑定交互位置。
                 destination = env.domain.matches[item]
                 if self.stage == "collect":
                     program, target = "CollectItem", state["item_positions"][item]
@@ -289,6 +353,7 @@ class ObjectAgent:
             best = np.flatnonzero(np.isclose(costs, costs.min(), rtol=1e-12, atol=0))
             selected = candidates[int(self.rng.choice(best))]
             self.item = selected["item"]
+            # Package 会跨取件、送件保持 item；Batch 在当前阶段的候选中逐次重选。
             self.program, self.target = selected["program"], selected["target"]
             cell = f"c{self.target}"
             self.interaction = (
@@ -323,7 +388,12 @@ class ObjectAgent:
         return Action.INTERACT
 
     def finish_trial(self, env, learn=True):
-        """成功后用真实整局反馈更新一次；测试、中断与重复结算不产生学习。"""
+        """成功终局后返回结算记录，并按 learn 决定是否更新本局选中的Q。
+
+        R为本局真实环境reward之和，更新 Q <- Q_start + alpha*(R-Q_start)，
+        另一程序的Q不变；没有后续状态的bootstrap。第一次结算的结果会被缓存，
+        重复调用直接返回同一记录；learn=False适用于测试和认知地图采集。
+        """
         if env is not self._env or env.history is not self._history or not env.terminated or self.schema is None:
             return None
         if self.learning is not None:
@@ -332,6 +402,7 @@ class ObjectAgent:
         total_return = float(sum(record.reward for record in env.history[self._start_step :]))
         index = self.PROGRAMS.index(self.schema)
         if learn:
+            # 只在成功终局更新一次，整局执行过程始终使用 _trial_q 的冻结偏好。
             self.q[index] = self._trial_q[index] + self.alpha * (total_return - self._trial_q[index])
         self.learning = {
             "program": self.schema,

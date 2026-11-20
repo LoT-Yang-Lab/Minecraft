@@ -20,27 +20,40 @@ class Operation:
 
     名称只使用 Navigate、Collect、Deliver；格子参数使用 cN 字符串。
     参数合法性由环境入口检查，动作前提由 Domain 判断。
+    例如Navigate("c40", "c19")绑定起点和终点，Collect("a", "c19")绑定物品和格子。
+    frozen只防止重新给name/args赋值，操作本身不保存执行进度或物理路线。
     """
 
     name: str
     args: tuple[str, ...]
 
     def __str__(self) -> str:
+        """把操作显示为Navigate(c40,c19)形式，便于终端输出和人工核对。"""
         return f"{self.name}({','.join(self.args)})"
 
     __repr__ = __str__
 
 
 class Domain:
-    """配送的三种固定规则，以及跨 trial 不变的物品与目的地配对。"""
+    """配送的三种固定规则，以及跨trial不变的物品与目的地配对。
+
+    只表达合法前提和完成后的状态效果；不搜索路径、不计算步数或reward。
+    参数中的cN是格子名，具体格子是否属于地图由环境入口检查。
+    """
 
     name = "delivery"
 
     def __init__(self, matches: dict[str, str] | None = None):
+        """保存物品→目的地配对，例如a→goala；复制输入，避免被外部字典改写。"""
         self.matches = {"a": "goala", "b": "goalb", "c": "goalc"} if matches is None else matches.copy()
 
     def applicable(self, state: State, operation: Operation) -> bool:
-        """直接检查当前位置和物品进度是否满足动作前提。"""
+        """检查一次给定逻辑操作是否可在state启动，不改变state。
+
+        Navigate要求声明起点等于玩家当前位置；Collect要求未取件且人在物品格；
+        Deliver要求正在携带、目的地匹配且人在目的地格。导航终点的空间合法性
+        由DeliveryEnv.start检查，物理移动可行性由RoomMap检查。
+        """
         player_pos = state["player_pos"]
         if operation.name == "Navigate":
             source, _ = operation.args
@@ -68,6 +81,8 @@ class Domain:
 
         前提已在环境 start 时检查；导航完成时传入的是实际到达后的盘面，
         因此不再用原始起点重新检查前提，也不处理导航途中每一步的移动。
+        返回状态是deepcopy，输入盘面保持不变。进度0/1/2分别表示未取件、背包中、
+        已送达；已送达物品位置记在目的地，背包内物品位置为None。
         """
         successor = deepcopy(state)
         if operation.name == "Navigate":
@@ -87,12 +102,19 @@ class Domain:
         return successor
 
     def is_goal(self, state: State, goal: dict[str, int]) -> bool:
-        """目标中的每件物品都必须处于指定进度；空目标自然成立。"""
+        """目标中指定的每件物品都须达到要求进度；允许goal只包含部分物品。
+
+        默认Problem要求三件都为2；空goal按all的语义成立。不要求玩家回到起点。
+        """
         return all(state["progress"][item] == progress for item, progress in goal.items())
 
 
 class Problem:
-    """一份独立的问题初态与目标，不保存地图、配对或运行中的状态。"""
+    """一份独立的问题初态与目标，不保存地图、配对或运行中的状态。
+
+    initial_state给出player_pos、item_positions、target_positions、progress；
+    goal给出结束所需的物品进度。固定地图另交给RoomMap，具体取送规则另交给Domain。
+    """
 
     def __init__(
         self,
@@ -100,15 +122,22 @@ class Problem:
         goal: dict[str, int] | None = None,
         name: str = "delivery-task",
     ):
+        """复制初态和目标；省略goal时要求初态列出的每件物品最终都送达。"""
         self.name = name
         self.initial_state = deepcopy(initial_state)
         self.goal = {item: 2 for item in self.initial_state["progress"]} if goal is None else deepcopy(goal)
 
     @classmethod
     def from_file(cls, path: str | Path) -> "Problem":
-        """读取包含一份初态和可选目标的问题 JSON。"""
+        """读取问题JSON，并把name、initial_state、可选goal交给构造方法。
+
+        文件不需要包含地图或Domain规则，环境装配时再检查它们是否相互一致。
+        """
         return cls(**json.loads(Path(path).read_text(encoding="utf-8")))
 
     def to_dict(self) -> dict:
-        """返回独立的可序列化配置，修改导出结果不会影响问题。"""
+        """返回name、initial_state、goal组成的独立字典，用于JSON保存或重建。
+
+        返回值中的嵌套字典也是副本，修改导出结果不会改变本Problem的初态。
+        """
         return deepcopy({"name": self.name, "initial_state": self.initial_state, "goal": self.goal})

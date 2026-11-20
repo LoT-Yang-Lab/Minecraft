@@ -1,4 +1,9 @@
-"""根据初始盘面与逐步执行记录绘制配送任务，不重建导航路径。"""
+"""根据初始盘面与逐步执行记录绘制配送任务，不重建导航路径。
+
+左图固定展示本局初态，右图叠加实际移动和取送编号，下方列出按物理步计时的交互事件。
+门的虚线只表明一步传送关系，线条跨过的空白区域没有可行走格子。
+绘图不调用Agent、SR或env.step，因而重画不会改变本局行为或产生新的随机路径。
+"""
 
 from __future__ import annotations
 
@@ -23,6 +28,8 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
 
     只读取 problem.initial_state 与 history；每支路线箭头都直接使用一次
     真实移动的起点和落点。门之间的展示空白不表示可行走的走廊。
+    agent_label可选，用于标记Agent或样本范围。返回Figure由调用者决定文件路径、
+    分辨率以及何时关闭；本函数本身不写入data或figures目录。
     """
     room_map = env.map
     initial = env.problem.initial_state
@@ -31,10 +38,12 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
     pickup, dropoff, path, ink = "#0072B2", "#E69F00", "#4d4d4d", "#262626"
 
     def xy(position):
+        """把全局格子编号转为绘图(x,y)；地图的(row,col)须交换成(col,row)。"""
         row, col = room_map.cells[position]
         return float(col), float(row)
 
     def draw_map(ax):
+        """绘制一个面板的固定房间、门和比例，不放本局对象也不画执行路线。"""
         # 先画配对关系，再用房间底色覆盖；空白处仅保留细虚线。
         for door in room_map.layout["doors"]:
             row, col = door["from"]
@@ -74,15 +83,22 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
                 zorder=8,
             )
         door_positions = {tuple(door[end]) for door in room_map.layout["doors"] for end in ("from", "to")}
+        # 两个方向共享同一对门端点，集合去重后每个门格只画一个灰点。
         for row, col in door_positions:
             ax.scatter(col, row, s=5, color="#afb6bb", linewidths=0, zorder=3)
         rows, cols = room_map.cells.T
         ax.set_xlim(float(cols.min()) - 2.8, float(cols.max()) + 2.8)
         ax.set_ylim(float(rows.max()) + 1.9, float(rows.min()) - 2.6)
+        # y轴反向，让图像行号向下增长，与地图JSON及实际格子坐标一致。
         ax.set_aspect("equal")
         ax.set_axis_off()
 
     def draw_initial_symbols(ax):
+        """按初态放取件圆点、目的地方块和起点星号，两个面板使用同一盘面。
+
+        背包内物品位置为None，已送达物品位置保留在目的地；这里只绘制progress=0
+        的取件点。目的地始终单独显示，其位置独立于物品当前进度。
+        """
         for item, position in sorted(initial["item_positions"].items()):
             if position is not None and initial["progress"][item] == 0:
                 x, y = xy(position)
@@ -99,6 +115,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
         ax.scatter(x, y, s=100, marker="*", color=ink, edgecolor="white", linewidth=0.5, zorder=8)
 
     with mpl.rc_context({"font.family": "DejaVu Sans", "font.size": 8, "axes.unicode_minus": False}):
+        # 局部绘图样式只在这个with内生效，避免修改Notebook其他图片的全局字体设置。
         fig = plt.figure(figsize=(9.2, 5.6), facecolor="white")
         grid = fig.add_gridspec(
             2, 2, height_ratios=(5.4, 0.8), left=0.035, right=0.965, top=0.86, bottom=0.055, hspace=0.16, wspace=0.08
@@ -117,6 +134,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
             occurrence = visits[edge]
             visits[edge] += 1
             teleport = room_map.cell_rooms[source] != room_map.cell_rooms[target]
+            # 同一无向边反复经过时，交替弯向两侧；半径变化只为区分重复轨迹，不改变数据。
             bend = 0 if occurrence == 0 else (1 if occurrence % 2 else -1) * ((occurrence + 1) // 2)
             radius = bend * (0.027 if teleport else 0.19)
             if source > target:
@@ -139,11 +157,13 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
         for ax in axes:
             draw_initial_symbols(ax)
 
+        # 空日志也能显示初始任务：此时终点与起点相同，时间线显示No events。
         final_position = env.history[-1].next_position if env.history else initial["player_pos"]
         final_x, final_y = xy(final_position)
         axes[1].scatter(final_x, final_y, s=116, marker="o", facecolors="none", edgecolors=ink, linewidth=0.8, zorder=8)
         interaction_visits = Counter()
         for number, record in enumerate(events, start=1):
+            # 编号来自实际INTERACT出现顺序，与底部时间线一一对应，而非规划时的预期顺序。
             occurrence = interaction_visits[record.position]
             interaction_visits[record.position] += 1
             # 固定放在格子右下方，避开房间上方标签；重复交互再向下错开。
@@ -204,6 +224,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
         )
 
         timeline = fig.add_subplot(grid[1, :])
+        # 时间线横向位置按事件次序排列；t来自物理步index+1，不是认知决策次数。
         timeline.set_xlim(-0.45, max(len(events) - 0.55, 0.45))
         timeline.set_ylim(-0.05, 1.0)
         timeline.set_axis_off()

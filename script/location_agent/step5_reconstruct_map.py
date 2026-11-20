@@ -1,4 +1,10 @@
-"""第五步：只从真实物理日志重建认知地图，比较理论并保存显示数据。"""
+"""第5步：从真实物理日志重建认知地图，与独立理论图比较并保存绘图输入。
+
+输入为第3步任务/配置、第2步理论图和第4步 trials.jsonl.gz；输出为经验图、
+逐题比较、固定分母覆盖曲线、共同进度投影和一条示例轨迹的数据。
+重建只读 steps 中实际发生的状态、操作和区域归属，不读理论图补经验边。
+先逐题保留位置与执行上下文进行比较，再在显示层聚合进度；两种覆盖范围不能混用。
+"""
 
 import argparse
 from collections import Counter
@@ -23,7 +29,12 @@ LEVELS = ("full", "compressed")
 
 
 def reconstruct_graph(problem, trials, room_map, domain=None):
-    """仅从任务、环境状态和真实物理步恢复区域调用；不读取Agent决策记录。"""
+    """从同一道题的真实 steps 恢复两级经验图，不读取 Agent 决策记录。
+
+    full 的一条边结束于一次成功取件/送件；compressed 的一条边结束于一次区域返回。
+    source/target 包含完整状态与承诺上下文。每局都从本题根节点独立开始，绝不跨局
+    拼接区域内部片段；尚未结束的片段只列入 incomplete_trials，不冒充完整调用。
+    """
     domain = Domain() if domain is None else domain
     root = _node(problem.initial_state)
     graphs = {
@@ -41,6 +52,7 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
     incomplete = []
 
     def record_edge(level, source, target, region, program, item, segment):
+        """把实际连续步骤累计到对应边，保留出现次数与真实步数/成本/奖励。"""
         graph = graphs[level]
         graph["nodes"].setdefault(source["id"], source)
         graph["nodes"].setdefault(target["id"], target)
@@ -59,13 +71,18 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
     for trial in trials:
         for graph in graphs.values():
             graph["trial_count"] += 1
+        # segment 对应当前一次交互，call_segment 对应整次区域调用；二者开始点不同。
+        # 在每局内部重新初始化，防止上一局尾部与下一局开头形成并不存在的边。
         source, call_source, segment, call_segment = root, root, [], []
         for step in trial["steps"]:
             segment.append(step)
             call_segment.append(step)
             operation = step["operation"]
+            # Navigate 的每个移动步都留在当前片段；只有成功交互才创建交互层边界。
             if operation["name"] not in ("Collect", "Deliver") or not step["operation_completed"]:
                 continue
+            # 环境记录的 region 表示本次调用归属；不能用玩家当前所在区域替代，
+            # 因为接近目标区域之前的全图移动也属于这一次区域调用。
             region = segment[0]["region"]
             room = source["context"]["room"] or room_map.cell_rooms[step["next_state"]["player_pos"]]
             target = _after_interaction(step["next_state"], region, room, room_map, domain.matches, problem.goal)
@@ -73,9 +90,11 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
             record_edge("full", source, target, region, program, operation["args"][0], segment)
             source, segment = target, []
             if target["context"]["region"] is None:
+                # 用成功交互后的真实状态重新判断区域是否已无工作，才结束区域级边。
                 record_edge("compressed", call_source, target, region, "WorkInRegion", None, call_segment)
                 call_source, call_segment = target, []
         if segment or call_segment:
+            # 未完成片段只留证据，不把它截断成一个已成功完成的取送事件或区域调用。
             incomplete.append(trial.get("trial_id", problem.name))
     for graph in graphs.values():
         graph["nodes"] = list(graph["nodes"].values())
@@ -99,7 +118,11 @@ def compare_graphs(theory, empirical):
 
 
 def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_cost=0.0, domain=None):
-    """逐步核对真实日志的区域/房间承诺、实际移动、SR动作支持和反馈归属。"""
+    """后验核对实际执行是否遵守规则，返回问题清单与导航策略一致率。
+
+    逐步重算合法动作、状态效果、区域/房间承诺、负载成本和反馈，并核对实际动作
+    是否在 SR 策略的正概率支持内。这些检查只评价已有日志，不参与重建、补边或改写日志。
+    """
     domain = Domain() if domain is None else domain
     issues, movement_steps, consistent_moves = [], 0, 0
     for trial in trials:
@@ -108,12 +131,14 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
         for index, record in enumerate(trial["steps"]):
 
             def issue(kind):
+                """记录问题发生的具体局和物理步，便于回到原始日志核查。"""
                 issues.append({"trial_id": trial.get("trial_id", problem.name), "step": index, "kind": kind})
 
             state, operation, region = record["state"], record["operation"], record["region"]
             if state != expected_state:
                 issue("state_continuity")
             if active_region is None:
+                # 只在区域调用开始时检查顶层可选区域；调用内部不允许跳到别的区域。
                 available = {work["region"] for work in _work(state, room_map, domain.matches)}
                 available.discard(context["previous_region"])
                 if region not in available:
@@ -121,6 +146,7 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
                 active_region = region
             elif region != active_region:
                 issue("region_commitment")
+            # 尚未进入所选区域时可在全图移动；进入之后只能使用该区域的导航域。
             movement_region = active_region if state["player_pos"] in room_map.region_cells[active_region] else "all"
             if record["movement_region"] != movement_region:
                 issue("movement_domain")
@@ -129,6 +155,7 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
             if not np.isclose(record["cost"], expected_cost) or record["load"] != load:
                 issue("step_cost")
             if operation["name"] == "Navigate":
+                # 由实际方向键推导下一格，再核对目标、完成标记和 SR 支持，不只相信日志标记。
                 movement_steps += 1
                 action = Action[record["action"]]
                 target = int(operation["args"][1][1:])
@@ -152,6 +179,7 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
                     issue("navigation_completion")
                 expected_reward = -expected_cost
             else:
+                # 交互由 Domain 重算逻辑效果，再依据新状态决定房间/区域是否应返回。
                 op = Operation(operation["name"], tuple(operation["args"]))
                 if record["action"] != "INTERACT" or not domain.applicable(state, op):
                     issue("illegal_interaction")
@@ -184,7 +212,11 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
 
 
 def build_task_projection(theory, empirical):
-    """同一任务的两种尺度独立投影，经验频率只使用该任务的真实出边计数。"""
+    """把同一题的完整节点压到三位进度，分别保留理论、策略支持和实际观察。
+
+    边仍以“起始进度、结束进度、区域”为身份；同端点不同区域不能合并。
+    观察边的 frequency 是该进度节点实际所有出边次数中的占比，不是整批任务占比。
+    """
     projections = {}
     for level in ("full", "compressed"):
         expected, observed = theory["graphs"][level], empirical["graphs"][level]
@@ -215,7 +247,11 @@ def build_task_projection(theory, empirical):
 
 
 def build_display_projection(summary):
-    """主图只比较本批循环任务的共同进度图，代表轨迹不参与主图范围选择。"""
+    """取本批全部循环任务的共同进度图作为主图，并附精确差异集合。
+
+    reference_task 只供单局轨迹示例，不决定认知地图主图的任务范围。
+    因而主图完全恢复表示跨任务共同投影一致，不表示每道具体题的全部完整状态已被观察。
+    """
     displays = {level: deepcopy(summary["by_level"][level]["projection"]) for level in ("full", "compressed")}
     scope = summary["scope"]
     displays.update(
@@ -232,6 +268,7 @@ def build_display_projection(summary):
 def compare_projection(projection):
     """比较进度＋区域的精确集合；不将投影覆盖率解释为完整状态图覆盖率。"""
     expected_nodes, observed_nodes = set(projection["theoretical_nodes"]), set(projection["observed_nodes"])
+    # 必须把 region 放进集合键：端点相同却由不同区域调用产生的边，结构上仍需分别恢复。
     expected_edges = {(edge["source"], edge["target"], edge["region"]) for edge in projection["theoretical_edges"]}
     observed_edges = {(edge["source"], edge["target"], edge["region"]) for edge in projection["observed_edges"]}
     return {
@@ -256,7 +293,12 @@ def compare_projection(projection):
 
 
 def rebuild_analysis(data_dir):
-    """经验图先由物理步独立恢复，再与理论逐任务比较，最后只在显示层合并进度。"""
+    """完整执行“重建→逐题比较/审计→共同投影→保存”，不重跑 Agent。
+
+    同题各局先恢复带位置/承诺的完整图；理论文件只在经验图已经建好后读入比较。
+    单局投影随后累加为整批共同进度图，并为每条经验边保存 task_id/trial_id 来源。
+    覆盖曲线最后统一使用全部任务理论投影的固定分母，避免随已见任务变化而误读。
+    """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
     settings = shared["configuration"]
@@ -270,6 +312,8 @@ def rebuild_analysis(data_dir):
         "selection_rule": "任务文件中的第一题、第一条真实执行；不按覆盖率挑选",
         "scope": "single_example_trajectory",
     }
+    # full 是逐次交互层，compressed 是区域调用层；每层分别维护完整态与投影统计。
+    # 这里 full 字段统计逐题完整节点身份，不等于外层名为 full 的显示层。
     aggregates = {
         level: {
             "theoretical_nodes": set(),
@@ -286,13 +330,16 @@ def rebuild_analysis(data_dir):
     totals, comparisons, event_sequences, region_sequences = Counter(), [], Counter(), Counter()
 
     def edge_key(edge):
+        """从完整边取得进度投影键，保留区域归属。"""
         return edge["progress_before"], edge["progress_after"], edge["region"]
 
     def projected_edge(key):
+        """把集合键写回可保存为 JSON 的投影边结构。"""
         source, target, region = key
         return {"source": source, "target": target, "region": region}
 
     def add_observation(aggregate, graph, trial):
+        """累计一局实际投影计数与成本，并保存可回查到原日志的 source_trials。"""
         aggregate["observed_nodes"].update(node["progress"] for node in graph["nodes"])
         for edge in graph["edges"]:
             key = edge_key(edge)
@@ -306,6 +353,7 @@ def rebuild_analysis(data_dir):
                 }
             for field in ("count", "total_cost", "total_movement_steps"):
                 aggregate["observed_edges"][key][field] += edge[field]
+            # 共同图的一条边可能来自多题多局；每一份出现次数都有原始执行来源。
             aggregate["observed_edges"][key]["source_trials"].append(
                 {"task_id": trial["task_id"], "trial_id": trial["trial_id"], "count": edge["count"]}
             )
@@ -315,10 +363,12 @@ def rebuild_analysis(data_dir):
         gzip.open(data_dir / "theoretical_graphs.jsonl.gz", "rt", encoding="utf-8") as theories,
         gzip.open(data_dir / "empirical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as empirical_file,
     ):
+        # 第4步按任务连续写入，groupby 读到同一道题的所有重复局；理论文件保持同一任务顺序。
         for task_index, (task_id, group) in enumerate(groupby(map(json.loads, logs), key=lambda row: row["task_id"])):
             trials, problem = list(group), tasks[task_id]
             empirical = reconstruct_graph(problem, trials, room_map, domain)
             empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
+            # 到这里经验图已经仅凭实际 steps 构建完毕；理论从此处起只用于后验比较。
             theory = json.loads(next(theories))
             assert theory["task_id"] == task_id
             if task_id == reference_task["task_id"]:
@@ -329,6 +379,7 @@ def rebuild_analysis(data_dir):
                     json.dumps({"problem": problem.to_dict(), "trial": trials[0]}, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                 )
+            # 完整态非法边/缺失边与执行审计分别记录，不用进度图的高覆盖率代替合法性检查。
             comparison = compare_graphs(theory, empirical)
             audit = audit_execution(
                 problem, trials, room_map, navigator, settings["step_cost"], settings["item_cost"], domain
@@ -349,6 +400,7 @@ def rebuild_analysis(data_dir):
                 actual_ids = {edge["id"] for edge in actual["edges"]}
                 expected_nodes = {node["id"] for node in expected["nodes"]}
                 actual_nodes = {node["id"] for node in actual["nodes"]}
+                # 先用本题完整节点/边ID比较，再累计各题计数；不同题不会因进度相同而相互补齐。
                 aggregate["full"].update(
                     theoretical_nodes=len(expected_nodes),
                     theoretical_edges=len(legal_ids),
@@ -363,6 +415,7 @@ def rebuild_analysis(data_dir):
                 aggregate["counts"]["policy_consistent_choices"] += sum(
                     edge["count"] for edge in actual["edges"] if edge["id"] in greedy_ids
                 )
+                # 共同进度投影单独累计，只服务文档尺度的跨任务显示与覆盖计算。
                 aggregate["theoretical_nodes"].update(node["progress"] for node in expected["nodes"])
                 for edge in expected["edges"]:
                     key = edge_key(edge)
@@ -370,6 +423,7 @@ def rebuild_analysis(data_dir):
                     if edge["policy_reachable"]:
                         aggregate["supported_edges"][key] = projected_edge(key)
             for trial in trials:
+                # 再逐局重建是为了记录随采集进度增长的覆盖；每一局仍是独立片段。
                 observed = reconstruct_graph(problem, [trial], room_map, domain)
                 event_sequences[
                     tuple(
@@ -381,6 +435,7 @@ def rebuild_analysis(data_dir):
                 call_edges = observed["graphs"]["compressed"]["edges"]
                 inferred_regions = tuple(edge["region"] for edge in call_edges)
                 region_sequences[inferred_regions] += 1
+                # 内部调用日志仅在这里对照，检查推断是否一致；不参与上面的边生成。
                 recorded_regions = tuple(call["region"] for call in trial.get("region_calls", []))
                 totals.update(
                     trials=1,
@@ -392,6 +447,7 @@ def rebuild_analysis(data_dir):
                 )
                 for level, aggregate in aggregates.items():
                     add_observation(aggregate, observed["graphs"][level], trial)
+                    # 先存当时观察集合的快照，等全部理论任务读完再统一计算覆盖分母。
                     aggregate["coverage"].append(
                         {
                             "trial": totals["trials"],
@@ -423,6 +479,7 @@ def rebuild_analysis(data_dir):
             aggregate["supported_edges"],
         )
         counts, full = aggregate["counts"], aggregate["full"]
+        # frequency 按当前源进度的全部真实出边归一化，边宽表达“到此后如何选择”。
         outgoing = Counter()
         for edge in actual.values():
             outgoing[edge["source"]] += edge["count"]
@@ -452,6 +509,7 @@ def rebuild_analysis(data_dir):
             illegal_edges=full["illegal_edges"],
             policy_consistency=counts["policy_consistent_choices"] / counts["programs"],
         )
+        # 这组覆盖率对应逐题完整状态身份，通常低于跨任务共同投影覆盖率，应分开解读。
         full.update(
             node_coverage=full["observed_legal_nodes"] / full["theoretical_nodes"],
             edge_coverage=full["observed_legal_edges"] / full["theoretical_edges"],
@@ -487,6 +545,7 @@ def rebuild_analysis(data_dir):
         event_sequences=[{"sequence": list(key), "count": count} for key, count in event_sequences.most_common()],
         region_sequences=[{"sequence": list(key), "count": count} for key, count in region_sequences.most_common()],
     )
+    # 原始配置、任务、理论与执行日志只读；本步骤仅写经验图及可重复生成的分析派生结果。
     payloads = (
         ("summary.json", summary),
         ("comparisons.json", comparisons),
@@ -501,6 +560,7 @@ def rebuild_analysis(data_dir):
     )
     for name, payload in payloads:
         (data_dir / name).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # 第6步直接读取此文件绘图，不再运行 Agent，也不会因画图改变统计范围。
     displays = build_display_projection(summary)
     (data_dir / "display_projections.json").write_text(
         json.dumps(displays, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -520,6 +580,7 @@ def rebuild_analysis(data_dir):
 
 
 def main():
+    """从已有批量日志重建结果；无需重新执行任务，适合修改显示后重算分析派生文件。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
     args = parser.parse_args()

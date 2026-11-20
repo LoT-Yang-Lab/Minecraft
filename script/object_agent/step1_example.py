@@ -1,7 +1,13 @@
-"""直接演示ObjectAgent：开局选Package/Batch，按程序约束取送并用SR移动。
+"""步骤1：用固定任务和固定参数，展示 ObjectAgent 一局如何完成取送。
 
-默认参数和种子固定，Q从零开始且演示时不学习；--learn可开启成功终局
-的一次价值更新。每步实际执行、内部候选、真实收益与初始任务/轨迹分别保存。
+输入是地图 grid_layout.json 和任务 problem.json；此脚本可以独立运行，
+不要求先完成批量分析。顶层只有 Package、Batch 两个跨任务共享的标量 Q，
+开局按 softmax 抽一次程序，随后整局遵守该程序，具体物品仍按 SR 期望成本选择。
+
+默认 Q 从零开始且不学习；--learn 只在成功终局更新所选程序的 Q 一次。
+输出包括 data/object_delivery_run/ 中的环境日志和内部决策记录，以及
+figures/object_agent/task_trajectory.png。它是单局示例，不代表批量认知地图。
+批量分析的依赖顺序是步骤3→2→4→5→6，与本示例互相独立。
 """
 
 import argparse
@@ -22,14 +28,21 @@ EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 
 
 def run_task(env, agent, learn=False):
-    """启动一个完整程序并逐步执行；物理动作和真实反馈只由env.step完成。"""
+    """执行已创建环境的一整局，返回终局结算记录。
+
+    agent.act 负责确定程序、目标和下一步动作；env.step 才真正改变物理位置、
+    物品进度并返回真实 reward。这里显示候选的期望成本与环境实际成本，
+    便于区分“规划时的估计”和“执行后的反馈”。learn 不影响局内的执行规则。
+    """
     agent.reset()
     while not env.terminated:
+        # decisions 仅在选择新的取送目标时增长；沿途每走一格不重复输出候选。
         previous_decisions = len(agent.decisions)
         action = agent.act(env)
         if len(agent.decisions) != previous_decisions:
             decision = agent.decisions[-1]
             if previous_decisions == 0:
+                # 顶层概率只在开局读取；后续更换物品不重新抽 Package/Batch。
                 selection = agent.selection
                 print(
                     f"开局Q：{selection['q']}；程序概率："
@@ -43,6 +56,7 @@ def run_task(env, agent, learn=False):
             )
             print(f"\n候选期望成本：{candidates}")
             print(f"选择：{selected['program']}({selected['item']})，目标c{selected['target']}，" f"阶段={agent.stage}")
+        # 一次 step 对应一个真实方向键或一次交互；record 同时保留前后状态。
         _, reward, _, info = env.step(action)
         record = info["record"]
         before_room = env.map.cell_rooms[record.position]
@@ -54,11 +68,13 @@ def run_task(env, agent, learn=False):
             f"--{action.name}--> {after_room}:c{record.next_position}  "
             f"进度={progress}，reward={reward:+.3f}{completed}"
         )
-    # 最终step之后由调用方显式结算；不会依赖一次不存在的后续act调用。
+    # 最终 step 之后显式结算，避免依赖一次不存在的后续 act 调用。
+    # 开启学习时仅更新本局所选 Q：Q←Q+alpha*(整局真实收益-Q)；另一项不变。
     return agent.finish_trial(env, learn=learn)
 
 
 def main():
+    """读取示例与参数，运行一局，再把可核对的原始记录和轨迹写入独立目录。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
     parser.add_argument("--problem", type=Path, default=EXAMPLE / "problem.json")
@@ -74,6 +90,7 @@ def main():
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
     args = parser.parse_args()
 
+    # 地图给出固定格子拓扑，Problem 给出本局初始位置和目标；Domain 给出取送规则。
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
     env = DeliveryEnv(
         room_map,
@@ -90,6 +107,7 @@ def main():
         beta=args.beta,
         seed=args.seed,
     )
+    # 把本局使用的参数与初始 Q 一起保存，后续读图时不必猜测运行设置。
     parameters = {
         "alpha": args.alpha,
         "beta": args.beta,
@@ -105,7 +123,8 @@ def main():
     print("固定参数：", json.dumps(parameters, ensure_ascii=False))
     learning = run_task(env, agent, learn=args.learn)
 
-    # 环境保存地图、问题及逐步逻辑/物理轨迹；内部选择与学习单独记录。
+    # env.save 保存地图、问题和逐步执行记录；内部选择与终局更新单独保存。
+    # 内部记录用于理解示例，批量步骤5不会把它们当作经验图的边。
     env.save(args.data_dir)
     (args.data_dir / "agent_trace.json").write_text(
         json.dumps(
@@ -124,11 +143,13 @@ def main():
         + "\n",
         encoding="utf-8",
     )
+    # 图中的路线直接来自这次 env.history，不再运行一次 Agent 来绘制“示意路线”。
     figure = plot_delivery(env, agent_label=f"Object · {agent.schema}")
     args.figure_dir.mkdir(parents=True, exist_ok=True)
     figure.savefig(args.figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(figure)
 
+    # 方向键记录用于物理步数；交互记录单独抽出后才是取送事件顺序。
     events = [record.operation for record in env.history if record.action == Action.INTERACT]
     print("\n实际取送序列：", " → ".join(str(event) for event in events))
     print(f"进度：{env.progress}；完成：{env.terminated}；物理步数：{len(env.history)}")

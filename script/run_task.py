@@ -31,9 +31,14 @@ PLAN = (
 
 
 def run_task(env):
-    """按写好的六段计划执行；没有策略选择、路径搜索、SR或参数学习。"""
+    """直接把PLAN交给环境，执行结果保留在env.state、env.history和累计反馈中。
+
+    目标格从当前任务读取，方向键则逐字使用PLAN；没有策略选择、路径搜索、SR或学习。
+    每个事件先完成Navigate，再另起一次Collect/Deliver并执行INTERACT。
+    """
     for name, item, directions in PLAN:
         destination = env.domain.matches[item]
+        # 配对关系来自Domain；取件查物品位置，送件查独立保存的目的地位置。
         target = env.state["item_positions"][item] if name == "Collect" else env.state["target_positions"][destination]
 
         # 1. 启动一次逻辑导航。start 检查操作前提，不消耗物理步。
@@ -63,8 +68,10 @@ def run_task(env):
 
 
 def main():
+    """读取固定示例，创建环境，运行手写计划并把真实结果保存到指定目录。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step-cost", type=float, default=0.1)
+    # 负载成本按动作前携带件数计费；默认0便于先观察单步固定成本的最小例子。
     parser.add_argument("--item-cost", type=float, default=0.0)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/task_example")
     args = parser.parse_args()
@@ -78,6 +85,7 @@ def main():
     run_task(env)
 
     # 只保存环境产生的真实记录，没有 Agent 的候选、选择或学习日志。
+    # 三份文件分别保存固定地图、本局初态与目标、含状态/成本/reward的物理步骤。
     env.save(args.data_dir)
     print(f"\n完成：{env.terminated}；最终进度：{env.progress}；物理步数：{len(env.history)}")
     print(f"总成本：{env.total_cost:.2f}；总收益：{env.total_reward:.2f}")

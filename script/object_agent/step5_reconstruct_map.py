@@ -1,4 +1,13 @@
-"""步骤5：只用真实日志重建Object认知地图，再与独立理论图比较。"""
+"""步骤5：从外部真实轨迹恢复 Object 认知地图，再核对独立理论图。
+
+输入是步骤3的 configuration.json、tasks.jsonl，步骤4的 trials.jsonl.gz，
+以及步骤2的 theoretical_graphs.jsonl.gz。经验图先仅由任务与 steps 重建，
+随后理论图才参与比较；内部 Q、候选和 recorded_schema 均不能用来补经验边。
+
+写出 empirical_graphs.jsonl.gz（每题完整经验图）、comparisons.json（逐题差异）、
+summary.json（分程序汇总与覆盖统计）、display_projections.json（两种显示图）。
+完整状态始终逐题比较；不同任务只有在三位进度投影中才合并。接着运行步骤6绘图。
+"""
 
 import argparse
 from collections import Counter
@@ -35,14 +44,19 @@ def reconstruct_graph(problem, trials):
     trial_count = 0
     for trial in trials:
         trial_count += 1
+        # 只抽取确已成功完成的 Collect/Deliver；导航步不算事件，失败交互也不算。
         events = [
             (record["operation"]["name"], record["operation"]["args"][0])
             for record in trial["steps"]
             if record["operation"]["name"] in ("Collect", "Deliver") and record["operation_completed"]
         ]
+        # 必须每件物品恰好取一次、送一次，才允许把整局归入某种完整程序。
+        # 不能只因一个局部片段是 AB 或 AA，就推断整局为 Package 或 Batch。
         complete = len(events) == 2 * size and all(
             events.count((name, item)) == 1 for item in item_ids for name in ("Collect", "Deliver")
         )
+        # Package 是三对相同物品的“取后立即送”；配对之间的顺序不限。
+        # Batch 是前三个全取、后三个全送；各阶段内部的物品顺序不限。
         schema = None
         if complete and all(
             events[index][0] == "Collect" and events[index + 1] == ("Deliver", events[index][1])
@@ -68,6 +82,8 @@ def reconstruct_graph(problem, trials):
     graphs = {}
     for schema, observed in groups.items():
         if observed:
+            # 复用 Basic 的物理日志分段：导航起点至下一次成功交互共同构成一条边。
+            # 这里传入的只是按实际事件分好的局，不会再次调用 Agent 选择动作。
             graph = reconstruct_basic_graph(problem, observed)
         else:
             graph = {
@@ -79,6 +95,7 @@ def reconstruct_graph(problem, trials):
                 "program_count": 0,
                 "metadata": {"level": "macro_program_boundary", "source": "physical_execution_log"},
             }
+        # 添加程序上下文，使完整图中相同状态的 Package 与 Batch 身份仍然分开。
         graph["metadata"]["schema_source"] = "inferred_from_completed_collect_deliver_sequence"
         graphs[schema] = _with_schema(graph, schema)
     return {
@@ -92,7 +109,11 @@ def reconstruct_graph(problem, trials):
 
 
 def compare_graphs(theory, empirical):
-    """按程序比较完整状态与进度投影，保留未分类执行和未观察空图。"""
+    """对同一道题的两种程序分别比较节点、边、策略支持及期望/实际成本。
+
+    完整状态含玩家位置和物品位置等信息，进度投影只保留三位0/1/2状态。
+    未分类执行单独保留；某程序从未被选时，空经验图不能被理论节点填充。
+    """
     return {
         "task_id": theory["task_id"],
         "by_schema": {
@@ -115,6 +136,7 @@ def build_display_projection(summary, compressed=True):
     by_schema = {}
 
     def retained(progress):
+        """完整显示保留全部进度；压缩显示隐藏恰有一件正在携带的中间节点。"""
         return not compressed or progress.count("1") != 1
 
     for schema in SCHEMAS:
@@ -140,6 +162,8 @@ def build_display_projection(summary, compressed=True):
         theoretical_edges.update(edges)
         by_schema[schema] = {"nodes": len(nodes), "edges": len(edges)}
 
+        # 经验显示图只能来自实际完整六事件序列。重复出现的相同序列以 count 加权，
+        # 而不是把已观察到的边任意拼接，再声称那些新组合也真正执行过。
         for row in result["event_sequences"]:
             progress = {item: 0 for item in "abc"}
             path = ["000"]
@@ -147,14 +171,17 @@ def build_display_projection(summary, compressed=True):
                 operation, item = event[:-1].split("(")
                 progress[item] = {"Collect": 1, "Deliver": 2}[operation]
                 path.append("".join(str(progress[item]) for item in "abc"))
-            # 每条真实路径独立压缩后计数，不能拼接不同 trial 的半段。
+            # 每条真实路径独立隐藏中间节点，再把相邻保留节点记为一段显示边。
+            # 因而“压缩边”表示实际连续片段，不是修改 Agent 的操作粒度或学习单位。
             path = [node for node in path if retained(node)]
             observed_nodes.update(path)
             for source, target in zip(path, path[1:]):
                 key = (schema, source, target)
                 observed_counts[key] = observed_counts.get(key, 0) + row["count"]
 
-    # 同一进度的所有程序共用分母，000 的边宽也反映开局程序选择比例。
+    # 显示频率的分母是“所有程序从同一进度出发的实际边次数之和”。
+    # 所以每个进度的所有出边频率合计为1，000边宽也反映开局程序选择比例。
+    # 这是跨具体位置与任务汇总的条件频率，并非某个完整状态下的策略概率。
     outgoing_counts = {}
     for (_, source, _), count in observed_counts.items():
         outgoing_counts[source] = outgoing_counts.get(source, 0) + count
@@ -181,10 +208,17 @@ def build_display_projection(summary, compressed=True):
 
 
 def rebuild_analysis(data_dir):
-    """只用任务与物理/逻辑序列重建，再逐任务逐程序比较；进度投影只用于显示。"""
+    """逐题重建完整图，汇总投影、经验频率、覆盖过程与实际完整事件顺序。
+
+    完整图的节点标识不带 task_id，因此只在同一道题内做集合交集，再累计
+    计数；绝不把不同位置布局的完整图当成一个图。投影显式丢弃具体位置，
+    才能跨题合并。覆盖率、选择频率、策略一致率使用各自的分母，含义不同。
+    """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
         tasks = {payload["name"]: Problem(**payload) for payload in map(json.loads, task_file)}
+    # 按顶层程序分别存储：完整态计数、进度集合、原始边累计量及整局事件顺序。
+    # set/dict 去重后统计“出现过多少种”，Counter 则统计“实际发生多少次”。
     aggregates = {
         schema: {
             "theoretical_nodes": set(),
@@ -203,9 +237,11 @@ def rebuild_analysis(data_dir):
     schema_counts = Counter({schema: 0 for schema in SCHEMAS})
 
     def edge_key(edge):
+        """进度投影仍区分取/送操作与物品，避免不同动作仅因端点相同就混成一条。"""
         return edge["progress_before"], edge["progress_after"], edge["program"], edge["item"]
 
     def projected_edge(key):
+        """把投影集合使用的元组键转成可写入 JSON 的边记录。"""
         source, target, program, item = key
         return {"source": source, "target": target, "program": program, "item": item}
 
@@ -220,6 +256,7 @@ def rebuild_analysis(data_dir):
             trials, problem = list(group), tasks[task_id]
             empirical = reconstruct_graph(problem, trials)
             empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
+            # 到这里经验图已经生成并写盘；现在才读同题理论图做比较，防止理论泄漏。
             theory = json.loads(next(theory_file))
             assert theory["task_id"] == task_id
             comparisons.append(compare_graphs(theory, empirical))
@@ -229,11 +266,14 @@ def rebuild_analysis(data_dir):
                 expected, actual = theory["graphs"][schema], empirical["graphs"][schema]
                 aggregate = aggregates[schema]
                 legal_ids = {edge["id"] for edge in expected["edges"]}
+                # legal 是全部合法边；greedy 是任意节点局部可选边；policy 还要求
+                # 从开局沿当前策略可达。理论合法但非贪心的边也必须留在理论分母内。
                 policy_ids = {edge["id"] for edge in expected["edges"] if edge["policy_reachable"]}
                 greedy_ids = {edge["id"] for edge in expected["edges"] if edge["selection_probability"] > 0}
                 actual_ids = {edge["id"] for edge in actual["edges"]}
                 legal_node_ids = {node["id"] for node in expected["nodes"]}
                 actual_node_ids = {node["id"] for node in actual["nodes"]}
+                # 每题先取完整态集合交集，再加到汇总；任务之间不共用节点身份。
                 aggregate["full"].update(
                     theoretical_nodes=len(legal_node_ids),
                     theoretical_edges=len(legal_ids),
@@ -244,10 +284,13 @@ def rebuild_analysis(data_dir):
                     illegal_nodes=len(actual_node_ids - legal_node_ids),
                     illegal_edges=len(actual_ids - legal_ids),
                 )
+                # programs 是实际取送子程序调用次数，重复边也按发生次数累计。
+                # 策略一致率检查每次真实调用是否落在该完整状态的成本最小候选上。
                 aggregate["counts"]["programs"] += sum(edge["count"] for edge in actual["edges"])
                 aggregate["counts"]["policy_consistent_choices"] += sum(
                     edge["count"] for edge in actual["edges"] if edge["id"] in greedy_ids
                 )
+                # 三位进度投影才跨题取并集；理论支持与观察边分别存储，不互相补齐。
                 aggregate["theoretical_nodes"].update(node["progress"] for node in expected["nodes"])
                 for edge in expected["edges"]:
                     key = edge_key(edge)
@@ -290,8 +333,12 @@ def rebuild_analysis(data_dir):
                                 "total_cost": 0.0,
                                 "total_movement_steps": 0,
                             }
+                        # 先累计次数、实际总成本和移动步数，最后再除次数得到加权均值。
+                        # 不能直接平均“每题均值”，否则观察次数少的题会被赋予过大权重。
                         for field in ("count", "total_cost", "total_movement_steps"):
                             aggregate["observed_edges"][key][field] += edge[field]
+                    # 记录当前已见理论/经验投影交集的数量，不把它误称为成功率。
+                    # _observed 暂存截至该局的观察集合，待全部任务的支持集确定后再比。
                     aggregate["coverage"].append(
                         {
                             "trial": totals["trials"],
@@ -313,6 +360,8 @@ def rebuild_analysis(data_dir):
             aggregate["observed_edges"],
             aggregate["supported_edges"],
         )
+        # summary 中每种程序内部单独计算出边频率，分母为该程序在同一进度的
+        # 所有实际调用次数；显示合并图另由 build_display_projection 跨程序归一化。
         outgoing = Counter()
         for edge in actual.values():
             outgoing[edge["source"]] += edge["count"]
@@ -320,8 +369,11 @@ def rebuild_analysis(data_dir):
             edge["frequency"] = edge["count"] / outgoing[edge["source"]]
             edge["mean_cost"] = edge["total_cost"] / edge["count"]
             edge["mean_movement_steps"] = edge["total_movement_steps"] / edge["count"]
+        # 用最终全部任务的策略支持并集，回看各时点已经观察了多少条支持边。
         for row in aggregate["coverage"]:
             row["policy_supported_observed_count"] = len(row.pop("_observed") & supported.keys())
+        # 最终投影覆盖率以全部任务理论并集为分母；策略覆盖率仅以策略支持集为
+        # 分母。选择一致率以真实调用总次数为分母，三者不能混为同一个指标。
         counts.update(
             trials=schema_counts[schema],
             node_coverage=len(expected_nodes & actual_nodes) / len(expected_nodes),
@@ -334,6 +386,8 @@ def rebuild_analysis(data_dir):
             ),
             distinct_event_sequences=len(aggregate["sequences"]),
         )
+        # 完整态覆盖率使用“逐题分别比较后相加”的计数，比投影更严格。
+        # 不同任务相同进度但不同位置，不能借彼此的观察补足完整态覆盖。
         full.update(
             node_coverage=full["observed_legal_nodes"] / full["theoretical_nodes"],
             edge_coverage=full["observed_legal_edges"] / full["theoretical_edges"],
@@ -356,6 +410,8 @@ def rebuild_analysis(data_dir):
                 {"sequence": list(sequence), "count": count} for sequence, count in aggregate["sequences"].most_common()
             ],
         }
+    # 程序选择频率以所有真实 trial 为分母；未分类执行也计入总局数并单列诊断。
+    # recorded_schema 仅用于一致性核对，从未参与实际事件的程序分类。
     totals.update(
         illegal_edges=sum(aggregate["full"]["illegal_edges"] for aggregate in aggregates.values()),
         schema_selection_consistency=totals["schema_selection_consistent"] / totals["trials"],
@@ -366,6 +422,7 @@ def rebuild_analysis(data_dir):
         "schema_counts": dict(schema_counts),
         "schema_frequencies": {schema: schema_counts[schema] / totals["trials"] for schema in SCHEMAS},
     }
+    # 原始逐题经验图与分析汇总分别保存；显示压缩不会覆盖完整图或原始日志。
     for filename, payload in (("summary.json", summary), ("comparisons.json", comparisons)):
         (data_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     displays = {
@@ -380,6 +437,7 @@ def rebuild_analysis(data_dir):
 
 
 def main():
+    """从已有原始日志重新计算分析文件；不采样新任务、不执行或训练 Agent。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
     args = parser.parse_args()

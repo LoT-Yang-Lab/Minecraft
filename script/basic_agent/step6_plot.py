@@ -1,4 +1,10 @@
-"""步骤6：只读取重建结果和原始日志，绘制认知图与首题首局轨迹。"""
+"""步骤6：只读取重建结果和原始日志，绘制认知图与首题首局轨迹。
+
+输入为步骤5的 summary.json，以及步骤3/4的配置、任务与真实日志。
+输出仅两张图：cognitive_map.png展示跨任务的进度投影，
+task_trajectory.png展示第一条日志对应的单次真实轨迹。这里不重新运行
+Agent，不产生新行为数据，也不将理论边补到观察图中。
+"""
 
 import argparse
 import json
@@ -20,6 +26,7 @@ from collections import defaultdict
 
 import matplotlib
 
+# 批量绘图不打开交互窗口，适合在服务器或编辑器中直接执行。
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
@@ -35,6 +42,7 @@ STYLE = {
     "axes.facecolor": "white",
     "svg.fonttype": "none",
 }
+# 取件和送件固定配色；差异图另用紫色表示缺失、红色表示额外观测。
 COLLECT = "#0072B2"
 DELIVER = "#E69F00"
 MISSING = "#8E6BB0"
@@ -42,11 +50,17 @@ EXTRA = "#C44E52"
 
 
 def _edge_key(edge):
+    """以进度端点、程序和物品识别一条投影边，不把不同操作混在一起。"""
     return edge["source"], edge["target"], edge["program"], edge["item"]
 
 
 def _positions(nodes, edges):
-    """按进度总和向上分层，同层按逆字典序排列以匹配文档参考图。"""
+    """返回进度节点的固定二维坐标，供三个面板共同使用。
+
+    三位进度的总和决定纵层0至6；同层逆字典序左右排列、整体居中，
+    与Basic文档参考图一致。使用理论/观测节点并集定位，避免观察缺点时
+    改变剩余节点的位置；横向距离只用于排版，不代表物理距离或成本。
+    """
     layers = defaultdict(list)
     for node in sorted(nodes, reverse=True):
         layers[sum(map(int, node))].append(node)
@@ -56,13 +70,19 @@ def _positions(nodes, edges):
 
 
 def plot_comparison(summary):
-    """三列依次显示理论、实际观察与二者的边集合差异。"""
+    """根据步骤5摘要创建理论、观察、差异三列图，返回Matplotlib图对象。
+
+    此处读取的是跨任务共同进度投影，不是每道任务各自的完整状态图。
+    理论列含全部合法边；观察列只含真实执行出现的边；差异列高亮两者
+    集合差。少量重复下未观测到理论边是覆盖不足，不等同于发生非法行为。
+    """
     projection = summary["projection"]
     nodes = projection["theoretical_nodes"]
     edges = projection["theoretical_edges"]
     observed = {_edge_key(edge): edge for edge in projection["observed_edges"]}
     visited = set(projection["observed_nodes"])
     theoretical = {_edge_key(edge) for edge in edges}
+    # 先统一布局再画三列；差异只由边集合计算，不用线宽或成本近似判断。
     pos = _positions(set(nodes) | visited, edges)
     missing = theoretical - observed.keys()
     extra = observed.keys() - theoretical
@@ -72,6 +92,7 @@ def plot_comparison(summary):
         fig.subplots_adjust(left=0.035, right=0.985, top=0.82, bottom=0.16, wspace=0.1)
 
         for panel, ax in enumerate(axes):
+            # 观察面板不遍历理论边，所以真实未出现的边不会被画成已观察。
             panel_edges = list(observed.values()) if panel == 1 else edges
             if panel == 2:
                 panel_edges = [*edges, *(observed[key] for key in sorted(extra))]
@@ -80,9 +101,12 @@ def plot_comparison(summary):
                 color = COLLECT if edge["program"] == "CollectItem" else DELIVER
                 width, alpha, style = 0.75, 0.75, "-"
                 if panel == 1:
+                    # frequency为该进度源节点所有出边中的出现比例；越粗越常见，
+                    # 并非reward更高、路径更短或在每个完整状态都更可能。
                     width = 0.55 + 1.65 * observed[key]["frequency"]
                     alpha = 0.8
                 elif panel == 2:
+                    # 红实线=数据多出的非法投影边；灰线=匹配；紫虚线=未观测。
                     if key in extra:
                         color, width, alpha = EXTRA, 1.4, 0.95
                     elif key in observed:
@@ -105,6 +129,8 @@ def plot_comparison(summary):
                     )
                 )
 
+            # 理论/观察各画自身节点，差异列画并集；白色节点中的三位数字
+            # 按固定物品顺序表示0未取、1携带、2送达，不表示所在房间。
             panel_nodes = set(nodes) if panel == 0 else visited if panel == 1 else set(nodes) | visited
             for node in sorted(panel_nodes):
                 x, y = pos[node]
@@ -133,6 +159,7 @@ def plot_comparison(summary):
             ax.set_aspect("equal")
             ax.axis("off")
 
+        # 计数反映当前进度投影集合规模，不能解释成每题完整图的覆盖率。
         counts = [
             f"{len(nodes)} nodes · {len(edges)} edges",
             f"{len(visited)} nodes · {len(observed)} edges",
@@ -181,11 +208,17 @@ def plot_comparison(summary):
 
 
 def plot_reference_trajectory(data_dir, figure_dir):
-    """还原首条已保存的真实轨迹，不调用Agent或重新执行环境动作。"""
+    """读取第一局真实日志，将其轨迹图保存到 figure_dir。
+
+    data_dir须包含配置、任务和步骤4日志。创建环境仅用于复用已有绘图
+    接口：后面直接恢复StepRecord、最终盘面与总收益，不调用Agent、
+    env.start或env.step，因而不会受新一次随机选择影响而画出另一条路径。
+    """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     with gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file:
         trial = json.loads(next(trial_file))
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
+        # 根据日志task_id找对应初态，不假定“文件第一题”永远等于“首局”。
         problem = next(
             Problem(**payload) for payload in map(json.loads, task_file) if payload["name"] == trial["task_id"]
         )
@@ -198,12 +231,15 @@ def plot_reference_trajectory(data_dir, figure_dir):
         item_cost=settings["item_cost"],
     )
     for payload in trial["steps"]:
+        # JSON中枚举和操作被写成名称/字典，这里只恢复绘图所需的Python类型。
+        # execution_inputs是核对用扩展信息，不属于StepRecord构造参数。
         record = payload.copy()
         record.pop("execution_inputs")
         record["action"] = Action[record["action"]]
         operation = record["operation"]
         record["operation"] = Operation(operation["name"], tuple(operation["args"]))
         env.history.append(StepRecord(**record))
+    # 所有物理历史仍来自原日志；用末条next_state设置绘图时显示的最终状态。
     env.state = deepcopy(env.history[-1].next_state)
     env.total_cost, env.total_reward = trial["total_cost"], trial["total_reward"]
     figure = plot_delivery(env, agent_label=f"Basic · {trial['task_id']} · trial {trial['repeat'] + 1}")
@@ -212,7 +248,11 @@ def plot_reference_trajectory(data_dir, figure_dir):
 
 
 def plot_results(data_dir, figure_dir):
-    """从已保存的摘要和日志画两图，保持分析和执行数据只读。"""
+    """读取 data_dir 的摘要/日志，在 figure_dir 保存两张300dpi图。
+
+    认知图汇总全部已处理任务，轨迹图仅显示首局，两图统计范围不同。
+    保存后关闭图对象以释放绘图资源；此步不改写任务、原日志或数值摘要。
+    """
     summary = json.loads((data_dir / "summary.json").read_text(encoding="utf-8"))
     figure_dir.mkdir(parents=True, exist_ok=True)
     figure = plot_comparison(summary)
@@ -223,6 +263,7 @@ def plot_results(data_dir, figure_dir):
 
 
 def main():
+    """选择数值数据目录和独立图目录，生成当前Basic分析的两张结果图。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/basic_agent")

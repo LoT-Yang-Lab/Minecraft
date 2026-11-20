@@ -1,7 +1,11 @@
-"""直接运行 Basic Agent，展示自主取送选择、物理动作与真实收益。
+"""步骤1：用固定参数执行一个 Basic 示例，查看选择、轨迹和真实收益。
 
-完整流程：读取地图与任务 → 创建环境和 Basic → 比较下一段取送成本 →
-绑定目标并用 SR 导航 → 交互后重新选择 → 保存决策与真实执行轨迹。
+本文件可以独立运行：读取地图和单局任务，创建环境与 Agent，执行到全部
+送达，再保存环境日志、Agent 决策日志和轨迹图；不依赖步骤2至步骤6。
+Basic 没有程序 Q，也不学习参数。默认 B=1 表示每次只比较下一段
+“导航＋一次取件或送件”的期望成本，不搜索后续的完整取送顺序。
+
+批量认知地图分析则需先生成任务，依赖顺序为3→2→4→5→6。
 """
 
 import argparse
@@ -23,8 +27,14 @@ EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 
 
 def run_task(env, agent):
-    """Agent 启动逻辑操作并给出方向；环境逐步执行，独立计算奖励和结束条件。"""
+    """在给定环境中执行到终止，返回本次运行完成的取送操作列表。
+
+    env 应处于待执行任务的当前状态；此处只重置 Agent 的目标、阶段和
+    决策记录，不重置环境。agent.act 启动逻辑操作并返回一个物理动作，
+    env.step 才真正推进状态、记录成本与奖励，并判断任务是否完成。
+    """
     agent.reset()
+    # 仅收集本次调用新增的交互；即使环境已有历史，也不会混入旧事件。
     first_step = len(env.history)
     while not env.terminated:
         env.step(agent.act(env))
@@ -32,6 +42,8 @@ def run_task(env, agent):
 
 
 def main():
+    """读取示例参数，运行一局，并写出可独立核对的日志与轨迹图。"""
+    # 固定默认值使直接点击即可复现；命令行参数用于明确改变示例条件。
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
     parser.add_argument("--problem", type=Path, default=EXAMPLE / "problem.json")
@@ -50,6 +62,7 @@ def main():
     env = DeliveryEnv(room_map, Domain(), problem, step_cost=args.step_cost, item_cost=args.item_cost)
     agent = BasicAgent(room_map, gamma=args.gamma, arrival_reward=args.arrival_reward, seed=args.seed)
     events = run_task(env, agent)
+    # 环境日志是实际执行的依据；决策日志另外说明“为什么选择这个目标”。
     env.save(args.data_dir)
     # 决策日志独立于环境轨迹：记录候选与成本，便于核对每一次局部贪心选择。
     (args.data_dir / "agent_trace.json").write_text(
@@ -78,6 +91,8 @@ def main():
     figure.savefig(args.figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(figure)
 
+    # 每个 next_position 对应一个实际物理动作，起点另补在序列最前面。
+    # 本例的每次成功取送产生1单位奖励；导航到达奖励仅供 SR 内部选动作。
     positions = [problem.initial_state["player_pos"], *(r.next_position for r in env.history)]
     print(
         f"地图：{len(room_map.room_cells)}个房间，{len(room_map.cells)}个格，{len(room_map.layout['doors'])}对一步门传送"

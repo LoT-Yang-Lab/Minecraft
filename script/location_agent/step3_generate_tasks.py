@@ -1,4 +1,10 @@
-"""第三步：独立生成 Location 循环任务，保存地图、任务与全部执行参数。"""
+"""第3步：为 LocationAgent 独立生成循环任务，保存地图、任务与全部执行参数。
+
+输入为固定地图与采样参数；输出为 tasks.jsonl 和 configuration.json。
+文件编号按功能划分，首次批量运行顺序是 3→2→4→5→6：先有具体任务，
+才能枚举相应理论图；真实日志随后用于重建，最后绘图。第1步示例可单独运行。
+本任务族只用于 Location 分析，不复用或改写 Basic/Object 的采样数据。
+"""
 
 import argparse
 import hashlib
@@ -24,6 +30,7 @@ def generate_tasks(room_map, count=100, seed=20261119):
     """
     rng = np.random.default_rng(seed)
     items, regions = ("a", "b", "c"), ("R1", "R2", "R3")
+    # layout 的房间坐标是房间中心，换成 cell 编号后作为所有任务共同的初始玩家位置。
     center = tuple(room_map.layout["rooms"][room_map.layout["player_room"]])
     player = room_map.cell_ids[center]
     tasks, seen = [], set()
@@ -34,11 +41,15 @@ def generate_tasks(room_map, count=100, seed=20261119):
             "target_positions": {},
             "progress": dict.fromkeys(items, 0),
         }
+        # 每个区域独立抽样。无放回保证本区域的取件点与送件点不占同一个格子，
+        # 并未要求它们在不同房间，也未要求“某一题能恢复多少理论边”。
         for index, region in enumerate(regions):
             pickup, dropoff = map(int, rng.choice(room_map.region_cells[region], size=2, replace=False))
             state["item_positions"][items[index]] = pickup
+            # 上一区物品的目的地放在本区：R1 放 goalc、R2 放 goala、R3 放 goalb。
             state["target_positions"][f"goal{items[(index - 1) % 3]}"] = dropoff
         signature = tuple(state["item_positions"].values()) + tuple(state["target_positions"].values())
+        # 仅排除六个对象位置完全相同的重复题，不用收益、理论图或实际执行结果挑题。
         if signature not in seen:
             seen.add(signature)
             tasks.append(Problem(state, name=f"cycle_{len(tasks) + 1:06d}"))
@@ -46,14 +57,21 @@ def generate_tasks(room_map, count=100, seed=20261119):
 
 
 def prepare_tasks(args):
-    """只生成任务和配置，不调用理论枚举、不实际执行 Agent。"""
+    """把一批 Problem 序列化为逐行 JSON，并把后续各阶段所需的参数一起固定下来。
+
+    task_seed 决定任务位置，seed 决定后续每次 Agent 执行的随机性，二者职责不同。
+    保存地图内容和输入哈希，可以核对理论图与日志是否来自同一批任务与同一张地图。
+    本阶段不调用理论枚举、不实际执行 Agent，也不读取任何已生成的覆盖结果。
+    """
     layout_bytes = args.layout.read_bytes()
     layout = json.loads(layout_bytes)
     room_map, domain = RoomMap(layout), Domain()
     tasks = generate_tasks(room_map, count=args.tasks, seed=args.task_seed)
+    # 先确定最终写出的字节，再计算哈希，避免“逻辑相同但序列化不同”造成来源难核对。
     task_bytes = "".join(
         json.dumps(problem.to_dict(), ensure_ascii=False, separators=(",", ":")) + "\n" for problem in tasks
     ).encode("utf-8")
+    # 记录完整实验约定：Q 冻结为零，B=1，任务族关系固定；并非在这里训练区域偏好。
     configuration = {
         "agent": "Location-oriented",
         "tasks": len(tasks),
@@ -81,6 +99,7 @@ def prepare_tasks(args):
         "projection": "同一批循环任务的理论与经验图分别聚合到进度＋区域；主图使用全部任务",
         "trajectory_scope": "首任务的首条真实trial，仅作为单次执行示例",
     }
+    # 保存地图副本而非只保存原始文件名，后续步骤可以只依赖这个分析数据目录。
     args.data_dir.mkdir(parents=True, exist_ok=True)
     (args.data_dir / "tasks.jsonl").write_bytes(task_bytes)
     (args.data_dir / "configuration.json").write_text(
@@ -95,6 +114,7 @@ def prepare_tasks(args):
 
 
 def main():
+    """读取默认或命令行参数并生成专用任务；直接运行默认生成100题、每题计划执行10次。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layout", type=Path, default=ROOT / "data/maps/rooms_pddl_001/grid_layout.json")
     parser.add_argument("--tasks", type=int, default=100, help="独立生成循环任务数")
