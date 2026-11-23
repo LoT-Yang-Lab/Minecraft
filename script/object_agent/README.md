@@ -2,8 +2,8 @@
 
 本目录只包含六个有编号的脚本。固定参数例子可以单独运行；批量分析第一次按 **3 → 2 → 4 → 5 → 6** 运行。编号对应分析环节，任务生成必须先于理论枚举。
 
-实现位于 [`agents/object/agent.py`](../../src/cognitivemap/delivery/agents/object/agent.py)，共享执行器与模型位于 [`agents/base`](../../src/cognitivemap/delivery/agents/base/)。
-使用 `from cognitivemap.delivery.agents import ObjectAgent`；环境与任务从 `cognitivemap.delivery.environment` 导入。
+实现位于 [`agents/object.py`](../../src/cognitivemap/agents/object.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+使用 `from cognitivemap.agents import ObjectAgent`；环境与任务从 `cognitivemap.environment` 导入。
 
 ## 一、脚本与输入输出
 

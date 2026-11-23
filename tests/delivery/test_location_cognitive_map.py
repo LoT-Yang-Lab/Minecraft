@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.agents import Domain, LocationAgent, SpatialMDP
-from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import Domain, LocationAgent, SpatialMDP
+from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
 from script.location_agent.step2_theory import build_theoretical_graph
 from script.location_agent.step5_reconstruct_map import (
     audit_execution,

@@ -21,9 +21,9 @@ python script/run_task.py
 - [object_agent](object_agent/README.md)：整局选择 Package 或 Batch。
 - [location_agent](location_agent/README.md)：按区域、房间完成当前工作。
 
-环境实现集中在 [`delivery/environment`](../src/cognitivemap/delivery/environment/)，
-Agent 实现集中在 [`delivery/agents`](../src/cognitivemap/delivery/agents/) 的 `base`、`basic`、`object`、`location` 子目录。
-脚本从 `cognitivemap.delivery.environment` 导入环境与任务，从 `cognitivemap.delivery.agents` 导入 Agent 及内部模型；完整职责见[模块说明](../src/cognitivemap/delivery/README.md)。
+环境实现集中在 [`environment`](../src/cognitivemap/environment/)，
+Agent 实现集中在 [`agents`](../src/cognitivemap/agents/) 的 `base.py`、`model.py`、`basic.py`、`object.py`、`location.py` 模块。
+脚本从 `cognitivemap.environment` 导入环境与任务，从 `cognitivemap.agents` 导入 Agent 及内部模型；完整职责见[模块说明](../src/cognitivemap/README.md)。
 
 ## 六个步骤
 

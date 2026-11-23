@@ -1,7 +1,7 @@
 """BasicAgent：每次完成取送后，在全部合法目标中选择下一段工作。"""
 
-from ..base.agent import BaseAgent
-from ..base.model import ActionSchema
+from .base import BaseAgent
+from .model import ActionSchema
 
 
 class BasicAgent(BaseAgent):

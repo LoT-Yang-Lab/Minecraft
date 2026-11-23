@@ -8,15 +8,15 @@
 |---|---|
 | [environment/env.py](environment/env.py) | `Action`、`State`、`StepRecord`：动作、状态与记录；`RoomMap`：地图；`Problem`：任务；`DeliveryEnv`：物理执行、奖励与终止。`State` 为普通字典 |
 | [environment/visualization.py](environment/visualization.py) | `plot_delivery`：读取真实记录绘制任务和轨迹 |
-| [agents/base/model.py](agents/base/model.py) | `ActionSchema`、`Domain`、`SpatialMDP`：Agent 内部的符号预测与 SR |
-| [agents/base/agent.py](agents/base/agent.py) | `BaseAgent`：共同执行器 |
-| [agents/basic/agent.py](agents/basic/agent.py) | `BasicAgent`：取送工作选择 |
-| [agents/object/agent.py](agents/object/agent.py) | `ObjectAgent`：Package／Batch 程序 |
-| [agents/location/agent.py](agents/location/agent.py) | `LocationAgent`：区域／房间程序 |
+| [agents/model.py](agents/model.py) | `ActionSchema`、`Domain`、`SpatialMDP`：Agent 内部的符号预测与 SR |
+| [agents/base.py](agents/base.py) | `BaseAgent`：共同执行器 |
+| [agents/basic.py](agents/basic.py) | `BasicAgent`：取送工作选择 |
+| [agents/object.py](agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
+| [agents/location.py](agents/location.py) | `LocationAgent`：区域／房间程序 |
 
-`cognitivemap.delivery.environment` 导出 `Action`、`Problem`、`State`、`StepRecord`、`RoomMap`、`DeliveryEnv`、`plot_delivery`。
-`cognitivemap.delivery.agents` 导出 `ActionSchema`、`Domain`、`SpatialMDP`、`BaseAgent` 和三个具体 Agent。
-`cognitivemap.delivery` 保留这些公共导出；新代码按环境与 Agent 分别导入。
+`cognitivemap.environment` 导出 `Action`、`Problem`、`State`、`StepRecord`、`RoomMap`、`DeliveryEnv`、`plot_delivery`。
+`cognitivemap.agents` 导出 `ActionSchema`、`Domain`、`SpatialMDP`、`BaseAgent` 和三个具体 Agent。
+根包 `cognitivemap` 仅保留说明，不汇总公共导出；按环境与 Agent 分别导入，不提供旧模块路径的兼容层。
 
 `DeliveryEnv` 不导入 Agent 或 Domain，也不保存导航目标、程序、区域承诺。
 `BaseAgent` 不持有环境对象；`act(state)` 返回动作，`observe(record)` 接收真实反馈。
@@ -40,11 +40,15 @@
 交付后物品位置写回匹配目的地。目标位置在单局内固定，但仍包含在观察中。
 房间归属、区域归属与地图连接不重复写入动态状态。
 
+`DeliveryEnv.reset(problem)` 检查配对字段、格子有效性和物品进度一致性，再复制初态并清空记录与累计反馈。
+环境允许玩家、物品和目的地位于任意地图格子，也能用合法的中途状态开始任务。
+当前实验的“玩家固定 L0 中心、对象位于外围”由各 Agent 的任务生成脚本规定。
+
 物理动作类型只有六种：`UP、DOWN、LEFT、RIGHT、PICKUP、DELIVER`。
 同格可能有多个物品，因此取送动作带明确的 `item`：
 
 ```python
-from cognitivemap.delivery.environment import Action
+from cognitivemap.environment import Action
 
 env.step(Action("UP"))
 env.step(Action("PICKUP", item="a"))
@@ -54,6 +58,7 @@ env.step(Action("DELIVER", item="a"))
 不需要先启动任何逻辑操作。环境检查当步物理合法性；非法动作抛错且不提交状态或计费。
 十个 3×3 房间共 90 格，十五对门按指定方向键一步传送，展示坐标跨度不计入步数。
 RoomMap 的 `actions(position)` 返回合法方向字符串，`move(position, direction)` 返回落点。
+地图保存实际的一步移动关系；测试需要的最短路线由测试目录独立计算。
 区域只作为静态归属信息，环境不会阻止玩家离开 Agent 选中的区域。
 
 每步按动作前负载计费，成功拾取或交付各给 1 分：
@@ -167,8 +172,8 @@ Q_{n+1}(R)=Q_n(R)+\alpha[R_n(R)-Q_n(R)].
 ```python
 import json
 from pathlib import Path
-from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
-from cognitivemap.delivery.agents import BasicAgent
+from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import BasicAgent
 
 folder = Path("data/maps/rooms_pddl_001")
 room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
@@ -229,7 +234,7 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 比较包含逐步动作、前后状态、成本、奖励、理论图、经验图和覆盖率。
 旧 `Collect` 对应新 `Pickup`；交付目的地改从任务配对读取；这些表示变化经过明确映射后比较。
 另有 72 组对照覆盖不同随机种子、负载成本、非零初始 Q 和连续学习，执行与更新结果全部一致。
-当前 `tests/delivery` 的 166 项测试通过；旧任务分类分析及其测试已清理。
+配送流程的测试位于 `tests/delivery`，覆盖环境、三个 Agent 及认知地图；旧任务分类分析及其测试已清理。
 
 “一致”指重构前后结果一致，不表示每个具体任务的有限采样已覆盖全部理论状态。
 新日志只使用物理动作与独立的 Agent 调用记录；主流程脚本已迁移，旧格式日志需重新采集。

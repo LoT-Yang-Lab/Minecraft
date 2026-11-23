@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from cognitivemap.delivery.environment import Problem, RoomMap
+from cognitivemap.environment import Problem, RoomMap
 
 
 def generate_tasks(room_map, count, seed):

@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.agents import Domain, ObjectAgent
-from cognitivemap.delivery.environment import Problem, RoomMap
+from cognitivemap.agents import Domain, ObjectAgent
+from cognitivemap.environment import Problem, RoomMap
 from script.basic_agent.step2_theory import build_theoretical_graph as build_basic_graph
 
 SCHEMAS = ("Package", "Batch")

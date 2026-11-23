@@ -1,9 +1,11 @@
-"""核对房间地图的房内移动、配对门、静态区域归属与实际最短距离。"""
+"""核对房间地图的房内移动、配对门、静态区域归属与路线连通性。"""
 
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.environment import RoomMap
+from cognitivemap.environment import RoomMap
+
+from tests.delivery.navigation import shortest_directions
 
 
 @pytest.fixture(scope="module")
@@ -81,9 +83,6 @@ def test_within_room_actions_move_one_cell_and_adjacent_rooms_do_not_connect(lay
             assert room_map.move(position, action) == room_map.cell_ids[row + dr, col + dc]
         for position in room_map.room_cells[room]:
             assert "PICKUP" not in room_map.actions(position)
-            assert room_map.neighbors[position] == tuple(
-                room_map.move(position, action) for action in room_map.actions(position)
-            )
             with pytest.raises(ValueError):
                 room_map.move(position, "PICKUP")
 
@@ -109,24 +108,24 @@ def test_paired_doors_transfer_in_both_directions_in_one_step(layout, room_map):
         assert np.abs(room_map.cells[position] - room_map.cells[landing]).sum() > 1
         assert room_map.move(position, forward) == landing
         assert room_map.move(landing, reverse) == position
-        assert room_map.distances[position, landing] == room_map.distances[landing, position] == 1
 
 
-def test_distances_follow_doors_instead_of_display_coordinates(room_map):
-    """最短距离只沿真实房内边和门边累计。"""
-    assert room_map.distances.shape == (90, 90)
-    assert (room_map.distances >= 0).all()
-    np.testing.assert_array_equal(np.diag(room_map.distances), np.zeros(90))
-    np.testing.assert_array_equal(room_map.distances, room_map.distances.T)
-    l0, l1, l2, l3 = (room_map.cell_ids[coordinate] for coordinate in ((2, 2), (2, 5), (2, 11), (2, 17)))
-    assert room_map.distances[l0, l1] == 3
-    assert room_map.distances[l0, l2] == 6
-    assert room_map.distances[l1, l3] == 6
-    # 展示图的两个贴邻格必须绕过门，物理距离并非一格。
-    assert room_map.distances[room_map.cell_ids[2, 3], room_map.cell_ids[2, 4]] == 5
-    assert not room_map.distances.flags.writeable
-    with pytest.raises(ValueError):
-        room_map.distances[l0, l1] = 99
+def test_routes_reach_all_rooms_and_detour_through_doors(layout, room_map):
+    """真实移动可到达所有房间，展示上贴邻的跨房格也必须绕门。"""
+    start = room_map.cell_ids[2, 2]
+    for center in layout["rooms"].values():
+        target = room_map.cell_ids[tuple(center)]
+        position = start
+        for direction in shortest_directions(room_map, start, target):
+            position = room_map.move(position, direction)
+        assert position == target
+
+    position, target = room_map.cell_ids[2, 3], room_map.cell_ids[2, 4]
+    directions = shortest_directions(room_map, position, target)
+    assert len(directions) == 5
+    for direction in directions:
+        position = room_map.move(position, direction)
+    assert position == target
 
 
 def test_region_metadata_never_blocks_cross_region_doors(room_map):

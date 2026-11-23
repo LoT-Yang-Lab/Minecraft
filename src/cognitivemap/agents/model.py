@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ...environment import RoomMap, State
+from ..environment import RoomMap, State
 
 DIRECTIONS = ("UP", "DOWN", "LEFT", "RIGHT")
 

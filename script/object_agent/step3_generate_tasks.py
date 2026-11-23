@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.environment import RoomMap
+from cognitivemap.environment import RoomMap
 from script.basic_agent.step3_generate_tasks import generate_tasks
 
 

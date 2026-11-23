@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.agents import ObjectAgent
-from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
-from cognitivemap.delivery.environment.visualization import plot_delivery
+from cognitivemap.agents import ObjectAgent
+from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment.visualization import plot_delivery
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 

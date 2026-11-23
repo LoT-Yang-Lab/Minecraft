@@ -19,7 +19,7 @@ from collections import Counter
 import gzip
 from itertools import groupby
 
-from cognitivemap.delivery.environment import Problem
+from cognitivemap.environment import Problem
 from script.basic_agent.step2_theory import _edge, _node
 
 

@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.environment.visualization import plot_delivery
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.environment.visualization import plot_delivery
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D

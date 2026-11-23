@@ -19,8 +19,8 @@ import gzip
 
 import numpy as np
 
-from cognitivemap.delivery.agents import ActionSchema, BasicAgent, Domain
-from cognitivemap.delivery.environment import Problem, RoomMap
+from cognitivemap.agents import ActionSchema, BasicAgent, Domain
+from cognitivemap.environment import Problem, RoomMap
 
 
 def _node(state):

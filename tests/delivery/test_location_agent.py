@@ -8,8 +8,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.agents import LocationAgent
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import LocationAgent
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
 
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"

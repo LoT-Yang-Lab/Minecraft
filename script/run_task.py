@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 

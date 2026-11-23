@@ -29,8 +29,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from script.basic_agent.step6_plot import STYLE
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.environment.visualization import plot_delivery
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.environment.visualization import plot_delivery
 
 # 与文档参考图一致：R1绿色、R2蓝色、R3橙色，节点保持白底。
 REGION_COLORS = {"R1": "#009E73", "R2": "#0072B2", "R3": "#E69F00"}

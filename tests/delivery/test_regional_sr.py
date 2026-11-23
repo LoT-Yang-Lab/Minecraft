@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.agents import SpatialMDP
-from cognitivemap.delivery.agents.base.model import DIRECTIONS
-from cognitivemap.delivery.environment import RoomMap
+from cognitivemap.agents import SpatialMDP
+from cognitivemap.agents.model import DIRECTIONS
+from cognitivemap.environment import RoomMap
 
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"

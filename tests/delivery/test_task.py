@@ -6,7 +6,7 @@ from dataclasses import FrozenInstanceError, asdict
 
 import pytest
 
-from cognitivemap.delivery.environment import Action, Problem, State, StepRecord
+from cognitivemap.environment import Action, Problem, State, StepRecord
 
 
 @pytest.fixture

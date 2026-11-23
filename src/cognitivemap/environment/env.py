@@ -7,7 +7,6 @@ DeliveryEnv 接收六种物理动作，维护真实状态、逐步奖励和历�
 """
 
 import json
-from collections import deque
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -40,7 +39,7 @@ class StepRecord:
 
 
 class RoomMap:
-    """保存固定空间结构、归属、门连接和最短距离，查询合法移动及确定落点。
+    """保存固定空间结构、归属和门连接，查询合法移动及确定落点。
 
     cells把整数格子编号映射为展示坐标；cell_ids做反向映射；cell_rooms、room_cells
     表示格子与房间归属，room_regions、region_cells表示外围区域归属。
@@ -73,7 +72,7 @@ class RoomMap:
         self.cell_rooms = {position: room for room, positions in self.room_cells.items() for position in positions}
 
         # 2. 保存固定的格子、房间、区域对应关系。中央 L0 不属于外围区域，
-        # 但仍然参与全图移动和最短距离；区域归属不会过滤任何移动。
+        # 但仍然参与全图移动；区域归属不会过滤任何移动。
         self.room_regions = {room: region for region, rooms in layout["regions"].items() for room in rooms}
         self.region_cells = {
             region: tuple(sorted(position for room in rooms for position in self.room_cells[room]))
@@ -104,25 +103,8 @@ class RoomMap:
             landing = self.cell_ids[tuple(door["to"])]
             moves[position][door["action"]] = landing
             moves[landing][door["reverse_action"]] = position
-        # 始终按上、下、左、右排序；邻居表用于图距离计算。
+        # 始终按上、下、左、右排序，供环境与 Agent 查询合法方向及落点。
         self._moves = tuple({action: mapping[action] for action in offsets if action in mapping} for mapping in moves)
-        self.neighbors = tuple(tuple(mapping.values()) for mapping in self._moves)
-
-        # 4. 从每个格子各做一次 BFS，沿实际一步移动累计最短步数。
-        # 门的展示距离不参与计算；断连位置保持 -1，自身距离为 0。
-        # 距离矩阵只读，防止调用者意外改变全图共用的空间度量。
-        size = len(self.cells)
-        self.distances = np.full((size, size), -1, dtype=np.int64)
-        for start in range(size):
-            self.distances[start, start] = 0
-            queue = deque([start])
-            while queue:
-                position = queue.popleft()
-                for landing in self.neighbors[position]:
-                    if self.distances[start, landing] == -1:
-                        self.distances[start, landing] = self.distances[start, position] + 1
-                        queue.append(landing)
-        self.distances.flags.writeable = False
 
     def actions(self, position: int) -> tuple[str, ...]:
         """按上、下、左、右的顺序返回合法方向；房间与区域边界均以实际门连接为准。"""
@@ -194,17 +176,25 @@ class DeliveryEnv:
         return all(self.state["progress"][item] == progress for item, progress in self.problem.goal.items())
 
     def reset(self, problem: Problem):
-        """检查问题初态，复制为当前盘面，并清空历史与累计反馈。"""
+        """检查初态与地图、进度是否一致，再复制盘面并清空历史与累计反馈。
+
+        玩家、地面物品和目的地均可位于地图中的任意格子；起点与摆放房间
+        的实验限制由任务生成脚本决定。检查通过后才替换当前任务。
+        """
         state, matches = problem.initial_state, problem.matches
+
+        # 1. 配对中的每件物品和每个目的地都必须有对应的状态字段。
         if set(state["item_positions"]) != set(matches) or set(state["progress"]) != set(matches):
             raise ValueError("初态必须给出每件物品的位置和进度")
         if set(state["target_positions"]) != set(matches.values()):
             raise ValueError("初态必须给出每个匹配目的地的位置")
-        if self.map.cell_rooms.get(state["player_pos"]) != "L0":
-            raise ValueError("玩家必须从中央房间 L0 开始")
+
+        # 2. 位置必须是实际可走格；房间与区域归属不影响盘面是否合法。
+        if state["player_pos"] not in self.map.cell_rooms:
+            raise ValueError("玩家必须位于地图格子中")
         for position in state["target_positions"].values():
-            if self.map.cell_rooms.get(position) in (None, "L0"):
-                raise ValueError("目的地必须位于外围房间")
+            if position not in self.map.cell_rooms:
+                raise ValueError("目的地必须位于地图格子中")
         for item, position in state["item_positions"].items():
             progress = state["progress"][item]
             if progress not in (0, 1, 2):
@@ -212,10 +202,12 @@ class DeliveryEnv:
             if progress == 1:
                 if position is not None:
                     raise ValueError("背包中物品的地图位置必须为 None")
-            elif self.map.cell_rooms.get(position) in (None, "L0"):
-                raise ValueError("地面物品必须位于外围房间")
+            elif position not in self.map.cell_rooms:
+                raise ValueError("地面物品必须位于地图格子中")
             if progress == 2 and position != state["target_positions"][matches[item]]:
                 raise ValueError("送达物品必须位于匹配目的地")
+
+        # 3. 只在全部检查通过后开始新任务，旧任务的状态与记录不被部分覆盖。
         self.problem = problem
         self.state = deepcopy(state)
         self.history = []

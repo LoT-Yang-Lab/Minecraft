@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+
+from tests.delivery.navigation import shortest_directions
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
@@ -28,12 +30,7 @@ def make_env(initial_state=None, goal=None, matches=None, **costs):
 
 def navigate(env, target):
     """由测试调用方选择最短路方向，环境逐步执行。"""
-    while env.player_pos != target:
-        position = env.player_pos
-        direction = min(
-            env.map.actions(position),
-            key=lambda kind: env.map.distances[env.map.move(position, kind), target],
-        )
+    for direction in shortest_directions(env.map, env.player_pos, target):
         env.step(Action(direction))
 
 
@@ -72,7 +69,7 @@ def run_fixed_order(env, order="package"):
 
 
 def snapshot(env):
-    """捕获实际状态、历史和累计反馈，用于检查非法动作没有副作用。"""
+    """捕获实际状态、历史和累计反馈，用于检查非法动作或重置没有副作用。"""
     return deepcopy((env.state, env.history, env.total_reward, env.total_cost))
 
 
@@ -94,6 +91,65 @@ def test_reset_and_direct_movement_need_no_started_operation():
     assert env.state["item_positions"]["a"] == 4
     assert env.progress == (2, 0, 0)
     assert env.problem.initial_state == INITIAL_STATE
+
+
+def test_reset_accepts_peripheral_start_and_central_items_and_targets():
+    """外围起点可立即取件，中央房间也可摆放物品与配送目标。"""
+    initial = deepcopy(INITIAL_STATE)
+    central_pickup, central_target = MAP.room_cells["L0"][0], MAP.room_cells["L0"][-1]
+    initial["player_pos"] = ITEM_POSITIONS["a"]
+    initial["item_positions"]["b"] = central_pickup
+    initial["target_positions"]["goala"] = central_target
+    initial["target_positions"]["goalb"] = central_target
+    env = make_env(initial)
+    record = interact(env, "PICKUP", "a")
+    assert len(env.history) == 1 and record.state["player_pos"] == ITEM_POSITIONS["a"]
+    assert env.progress == (1, 0, 0)
+    assert len(run_fixed_order(env)) == 5
+    assert env.terminated and env.progress == (2, 2, 2)
+    assert env.state["item_positions"]["a"] == env.state["item_positions"]["b"] == central_target
+    pickup = next(record for record in env.history if record.action == Action("PICKUP", "b"))
+    assert pickup.state["player_pos"] == pickup.state["item_positions"]["b"] == central_pickup
+    assert env.problem.initial_state == initial
+
+
+def test_reset_resumes_a_real_peripheral_state_with_delivered_and_carried_items():
+    """外围中途状态同时包含送达、携带和未取物品，恢复后能继续完成。"""
+    original = make_env(item_cost=0.2)
+    navigate(original, ITEM_POSITIONS["a"])
+    interact(original, "PICKUP", "a")
+    navigate(original, TARGET_POSITIONS["goala"])
+    interact(original, "DELIVER", "a")
+    navigate(original, ITEM_POSITIONS["b"])
+    interact(original, "PICKUP", "b")
+    initial = deepcopy(original.state)
+    assert original.progress == (2, 1, 0) and MAP.cell_rooms[original.player_pos] != "L0"
+    restored = make_env(initial, item_cost=0.2)
+    assert restored.state == initial and not restored.history
+    assert restored.total_cost == restored.total_reward == 0
+    assert run_fixed_order(restored) == [Action("DELIVER", "b"), Action("PICKUP", "c"), Action("DELIVER", "c")]
+    assert restored.terminated and restored.progress == (2, 2, 2)
+    assert restored.problem.initial_state == original.state == initial
+
+
+@pytest.mark.parametrize("field,key", [("player_pos", None), ("target_positions", "goala"), ("item_positions", "a")])
+@pytest.mark.parametrize("position", [-1, len(MAP.cells)])
+def test_reset_rejects_unknown_cells_without_changing_the_running_environment(field, key, position):
+    """非法格子重置失败时，保留旧任务、盘面、历史对象及已有累计反馈。"""
+    env = make_env(item_cost=0.2)
+    navigate(env, ITEM_POSITIONS["a"])
+    interact(env, "PICKUP", "a")
+    problem, state, history = env.problem, env.state, env.history
+    before = snapshot(env)
+    invalid = deepcopy(INITIAL_STATE)
+    if key is None:
+        invalid[field] = position
+    else:
+        invalid[field][key] = position
+    with pytest.raises(ValueError):
+        env.reset(Problem(invalid))
+    assert env.problem is problem and env.state is state and env.history is history
+    assert snapshot(env) == before
 
 
 @pytest.mark.parametrize("progress,position", [(0, None), (1, 40), (1, 19), (2, None), (2, 19), (3, 19)])
@@ -333,7 +389,7 @@ def test_detours_and_loaded_movements_charge_actual_steps():
     """绕行按实际步数计费，取件后的每次移动立即使用新负载。"""
     env = make_env(item_cost=0.2)
     target = ITEM_POSITIONS["a"]
-    shortest = MAP.distances[env.player_pos, target]
+    shortest = len(shortest_directions(MAP, env.player_pos, target))
     env.step(Action("DOWN"))
     env.step(Action("UP"))
     navigate(env, target)

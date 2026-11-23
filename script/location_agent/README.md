@@ -2,8 +2,8 @@
 
 本目录仅保留六个按职责编号的脚本。默认使用固定地图、固定参数和专用循环任务；生成的数据不混入其他 Agent 分析。
 
-实现位于 [`agents/location/agent.py`](../../src/cognitivemap/delivery/agents/location/agent.py)，共享执行器与模型位于 [`agents/base`](../../src/cognitivemap/delivery/agents/base/)。
-使用 `from cognitivemap.delivery.agents import LocationAgent`；环境与任务从 `cognitivemap.delivery.environment` 导入。
+实现位于 [`agents/location.py`](../../src/cognitivemap/agents/location.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+使用 `from cognitivemap.agents import LocationAgent`；环境与任务从 `cognitivemap.environment` 导入。
 
 ## 脚本职责
 

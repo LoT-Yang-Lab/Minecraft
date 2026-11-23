@@ -8,8 +8,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.agents import BasicAgent, SpatialMDP
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import BasicAgent, SpatialMDP
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
 MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))

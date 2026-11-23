@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from copy import deepcopy
 import gzip
 
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.environment.visualization import plot_delivery
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.environment.visualization import plot_delivery
 
 from collections import defaultdict
 

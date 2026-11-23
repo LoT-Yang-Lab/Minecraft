@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import numpy as np
 
-from ..base.agent import BaseAgent
-from ..base.model import ActionSchema
+from .base import BaseAgent
+from .model import ActionSchema
 
 
 class LocationAgent(BaseAgent):

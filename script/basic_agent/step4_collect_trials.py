@@ -19,8 +19,8 @@ import gzip
 
 import numpy as np
 
-from cognitivemap.delivery.agents import BasicAgent
-from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import BasicAgent
+from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
 
 
 def collect_trials(data_dir):

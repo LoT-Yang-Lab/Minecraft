@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.agents import ActionSchema, Domain, SpatialMDP
-from cognitivemap.delivery.environment import Problem, RoomMap
+from cognitivemap.agents import ActionSchema, Domain, SpatialMDP
+from cognitivemap.environment import Problem, RoomMap
 
 
 def _work(state, room_map, matches):

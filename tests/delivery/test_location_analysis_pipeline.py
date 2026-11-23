@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cognitivemap.delivery.environment import RoomMap
+from cognitivemap.environment import RoomMap
 from script.location_agent.step2_theory import generate_theory
 from script.location_agent.step3_generate_tasks import generate_tasks, prepare_tasks
 from script.location_agent.step4_collect_trials import collect_trials

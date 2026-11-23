@@ -9,7 +9,7 @@ from copy import deepcopy
 import numpy as np
 
 from .model import ActionSchema, DIRECTIONS, Domain, SpatialMDP
-from ...environment import Action
+from ..environment import Action
 
 
 class BaseAgent:

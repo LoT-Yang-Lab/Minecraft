@@ -10,11 +10,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.agents import Domain, ObjectAgent, SpatialMDP
-from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.agents import Domain, ObjectAgent, SpatialMDP
+from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
 
 from script.object_agent.step2_theory import build_theoretical_graph
 from script.object_agent.step5_reconstruct_map import compare_graphs, reconstruct_graph
+from tests.delivery.navigation import shortest_directions
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
@@ -97,11 +98,7 @@ def execute(problem, *, seed=0, order=None, item_cost=0.0):
             entity = item if pickup else problem.matches[item]
             positions = env.state["item_positions"] if pickup else env.state["target_positions"]
             target = positions[entity]
-            while env.player_pos != target:
-                direction = min(
-                    MAP.actions(env.player_pos),
-                    key=lambda candidate: MAP.distances[MAP.move(env.player_pos, candidate), target],
-                )
+            for direction in shortest_directions(MAP, env.player_pos, target):
                 env.step(Action(direction))
             env.step(Action("PICKUP" if pickup else "DELIVER", item))
     trial = {"task_id": problem.name, "steps": [asdict(record) for record in env.history]}

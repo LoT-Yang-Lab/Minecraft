@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery.environment import Problem
+from cognitivemap.environment import Problem
 from script.basic_agent.step5_reconstruct_map import (
     completed_event,
     compare_graphs as compare_basic_graphs,

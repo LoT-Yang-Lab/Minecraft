@@ -3,8 +3,8 @@
 每个脚本只负责一个阶段，可以在编辑器中直接运行，默认路径相对于项目根目录确定。
 固定参数单例与批量分析分开；批量步骤不会隐式调用前后阶段。
 
-实现位于 [`agents/basic/agent.py`](../../src/cognitivemap/delivery/agents/basic/agent.py)，共享执行器与模型位于 [`agents/base`](../../src/cognitivemap/delivery/agents/base/)。
-使用 `from cognitivemap.delivery.agents import BasicAgent`；环境与任务从 `cognitivemap.delivery.environment` 导入。
+实现位于 [`agents/basic.py`](../../src/cognitivemap/agents/basic.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+使用 `from cognitivemap.agents import BasicAgent`；环境与任务从 `cognitivemap.environment` 导入。
 
 ## 一、固定参数运行示例
 
