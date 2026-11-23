@@ -1,4 +1,4 @@
-# 脚本目录与执行顺序
+# 配送任务与认知地图脚本
 
 ## 从环境开始：不使用 Agent
 
@@ -57,9 +57,10 @@ python script/location_agent/step6_plot.py
 ## 数据与图片
 
 `script/`只保存代码及中文说明；任务和数值结果仍保存在`data/`，图片保存在`figures/`。
-目录整理不改变地图、Agent规则、默认模型参数、任务或真实执行记录。
+当前流程使用`data/maps/rooms_pddl_001/`中的配送地图与任务示例。
 
-## 其他分析
+## 历史方法与额外诊断
 
-[task_analysis](task_analysis/README.md)集中保存分析9、10的任务筛选、特征、MDS和绘图脚本，供原Notebook调用。
+[分析9 Notebook](../notebooks/9_fixed_center_task_advantages.ipynb)保留格子距离分类、特征分析与代表任务选择的方法；[分析10 Notebook](../notebooks/10_room_topology_task_advantages.ipynb)保留房间拓扑距离分类方法。两份Notebook仅作历史参考，输出已清空；其旧实现、地图、数据和图片已移除，不能直接运行，需迁移到当前地图与环境后执行。
+
 `bak/location_coverage/`保存Location额外覆盖诊断，不属于六步主流程。

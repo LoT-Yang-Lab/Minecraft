@@ -1,4 +1,4 @@
-# 配送任务、认知地图与任务类型分析
+# 配送任务与 Agent 认知地图
 
 只执行环境、不使用Agent的入门示例：
 
@@ -117,7 +117,7 @@ python script/location_agent/step6_plot.py
 现存Basic 3,000局全部完成，进度投影恢复27/27节点、54/54边，策略可达完整状态边覆盖率87.19%。
 
 各目录第6步绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
-历史任务筛选、特征和MDS脚本集中到`script/task_analysis/`，Location额外覆盖诊断归入`script/bak/`。
+Location额外覆盖诊断归入`script/bak/`。
 
 三个Agent的结果图片统一为以下六个PNG，各目录仅保留两张：
 
@@ -130,76 +130,27 @@ python script/location_agent/step6_plot.py
 图片采用简洁的科学期刊版式：300 dpi、统一无衬线字体、细线与白底，只保留简短英文面板标签、必要计数和图例。
 任务图中蓝色为取件点、橙色为送达点，深灰箭头为真实轨迹；数学定义与详细读图说明保留在文档中。
 
-## 保留的任务类型分析
+## 历史任务分析方法存档
 
-当前保留两条独立工作线：上面的PDDL参考、配送环境和三个Agent的认知地图；下面的分析9、10用于任务分类与代表任务选择。两条工作线使用不同地图，数据不混用。旧Agent训练实验及分析1–8已经移除。
+[分析9 Notebook](notebooks/9_fixed_center_task_advantages.ipynb)和[分析10 Notebook](notebooks/10_room_topology_task_advantages.ipynb)仅保留原代码与分析思路，输出已清空。旧连续格子地图、任务分析实现、测试、数据和图片已移除，**两份Notebook不能直接运行，需先迁移到当前地图与环境**。
 
-### 分析9：真实格子距离、任务优势与代表任务
+- 分析9：按真实格子距离比较Package、Batch、Mixed三类事件顺序的最短移动步数，保留唯一最优类别，以其相对次优类别的优势筛选任务，再用距离特征、PCA、MDS及覆盖半径选择代表任务。
+- 分析10：用房间拓扑距离比较相同三类事件顺序，忽略走廊长度，分析类别与优势的离散频数和密度。
 
-打开[分析9 Notebook](notebooks/9_fixed_center_task_advantages.ipynb)，可从头完成以下流程：
-
-1. 使用十房间连续格子地图，player固定在中央L10的中心格。外围九房间每房最多一个目标，枚举1,680个占位布局及每个布局的6种配对，共10,080个具体房间布局。
-2. 每个具体布局无放回采样600个格子任务，seed=0，共6,048,000个候选；分别计算三类事件顺序的最短移动步数。
-3. 剔除跨类别并列最优的任务，保留唯一最优类别及相对次优类别的优势，展示数量、标签例子与概率密度。
-4. 对优势恰为18步的全部任务分析21维距离特征/PCA与486维地图特征/MDS，显示二维和可交互旋转的三维分布。
-5. 在原始地图任务距离上按r=1、2、3、4选出覆盖中心与代表任务，在二维/三维显示成员范围；三维滑条可切换r，不单独保存HTML。
-
-**三种事件结构互斥**，且每个Ai必须先于其Bi：
-
-| 类别 | 顺序规则 | 合法顺序数 |
-|---|---|---:|
-| Package | 三个连续的匹配Ai→Bi对，包裹间任意排列 | 6 |
-| Batch | 三个A全部完成后再完成三个B，阶段内任意排列 | 36 |
-| Mixed | 其余合法交错顺序 | 48 |
-
-设三类最短移动步数为J_P、J_B、J_M。只有某一类严格最小时才归类；类内允许多条顺序并列。优势为：
-
-\[
-\Delta=\text{次优类别最短步数}-\text{最优类别最短步数}>0.
-\]
-
-分类比较几何移动步数，不加入SR、认知成本或终局奖励。每条顺序都有六次交互，因此是否统一加六次交互不改变类别或优势。
-
-本次保留结果：Package **478,168**题、Batch **1,421,212**题、Mixed **3,728,933**题，跨类别并列剔除419,687题。优势18步子集分别为20,034、32,904、54,323题，共107,261题。
-
-地图MDS使用最优整对换号后的六目标平均移动距离；每类2,048个地标，其余任务外推。PCA与MDS分别拟合各类任务，三类坐标系独立。r表示原任务距离的覆盖半径，投影凸包只显示成员范围，不是低维空间中的半径球；中心数量也不表示自然类别数。
-
-独立生成入口（均有默认参数）：
-
-```bash
-python script/task_analysis/build_fixed_center_tasks.py
-python script/task_analysis/analyze_fixed_center_features.py
-python script/task_analysis/analyze_fixed_center_mds.py
-python script/task_analysis/select_fixed_center_radius.py
-```
-
-### 分析10：房间拓扑距离的任务优势
-
-[分析10 Notebook](notebooks/10_room_topology_task_advantages.ipynb)沿用分析9的10,080个具体房间布局，但不采样格子位置。保留10个房间与4个岔路节点，19条无向连接各记1步，忽略走廊长度。player固定L10，三类顺序及并列处理与分析9一致。
-
-结果为Package **514**个、Batch **2,298**个、Mixed **5,530**个，跨类并列1,738个。优势3拓扑步时，三类分别有6、170、836个布局。Notebook展示拓扑、距离矩阵、分类例子、精确频数与概率密度。
-
-```bash
-python script/task_analysis/analyze_room_topology_advantages.py
-```
-
-分析9的格子步和分析10的拓扑步是不同单位。两份分析均保留原始离散频数；密度图仅做平滑展示，每类曲线面积为1。
+两份分析都要求每个物品先取后送，并剔除跨类别并列最优的任务；格子步与拓扑步单位不同。以上是历史方法说明，不代表当前配送地图的分析结果。
 
 ## 数据和图片位置
 
-`data/`只放数据，`figures/`放静态图片；三维交互图直接嵌入Notebook。
+`data/`只放数据，`figures/`放静态图片。
 
 | 内容 | 数据目录 | 图片目录 |
 |---|---|---|
-| 新配送地图与PDDL参考 | `data/maps/rooms_pddl_001/` | — |
+| 配送地图与PDDL参考 | `data/maps/rooms_pddl_001/` | — |
 | Basic演示和认知地图 | `data/delivery_run/`、`data/basic_cognitive_map/` | `figures/basic_agent/` |
 | Object演示和认知地图 | `data/object_delivery_run/`、`data/object_cognitive_map/` | `figures/object_agent/` |
 | Location演示和专用循环任务认知地图 | `data/location_delivery_run/`、`data/location_cognitive_map/cyclic/` | `figures/location_agent/` |
-| 分析9地图与任务池 | `data/maps/rooms_center_001/`（仅地图）、`data/maps/rooms_fixed_center_candidates_001/` | `figures/fixed_center_task_candidates/` |
-| 分析9特征、MDS和代表任务 | `data/fixed_center_features_delta18/`、`data/fixed_center_mds_delta18/`、`data/fixed_center_radius_delta18/` | 同上目录下的`delta18_*`子目录 |
-| 分析10拓扑与类别结果 | `data/room_topology_task_advantages/` | `figures/room_topology_task_advantages/` |
 
-生成结果不纳入Git；两套地图示例和分析代码保留在版本管理中。任务池生成会核对参数和源码摘要，参数或算法改变时需要显式重新生成。
+生成结果不纳入Git；当前配送地图示例与分析代码保留在版本管理中。
 
 ## 验证
 
@@ -207,4 +158,4 @@ python script/task_analysis/analyze_room_topology_advantages.py
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest
 ```
 
-`tests/delivery/`验证新环境、三个Agent及认知地图；`tests/task/`验证分析9、10的任务成本、特征、投影、覆盖范围和绘图。`docs/note/`保留研究定义与参考材料。
+`tests/delivery/`验证配送环境、三个Agent及认知地图。`docs/note/`保留研究定义与参考材料。
