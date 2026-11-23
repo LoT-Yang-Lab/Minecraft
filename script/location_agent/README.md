@@ -2,10 +2,12 @@
 
 本目录仅保留六个按职责编号的脚本。默认使用固定地图、固定参数和专用循环任务；生成的数据不混入其他 Agent 分析。
 
-独立 Agent 实现位于 [`agents/location.py`](../../src/cognitivemap/agents/location.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
+Location 子类位于 [`agents/location.py`](../../src/cognitivemap/agents/location.py)，共同执行基类位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import LocationAgent`；环境与任务从 `cognitivemap.environment` 导入。
-Location 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
-`reset(problem)` 绑定本局任务并保留空间缓存，区域／房间承诺、调用日志、随机流和 Q 由 Location 自己管理。
+Location 继承 `BasicAgent` 复用取送内部子程序，再通过 `BaseAgent` 执行基础动作；
+通过 `self.representation` 访问 `problem`、`domain` 与 `mdp`；
+每个实例独立保存表征、日志与随机流。`reset(problem)` 复用基类的任务绑定和空间缓存，
+Location 自己管理区域／房间承诺、区域调用及 Q 更新。
 
 ## 脚本职责
 
@@ -97,8 +99,9 @@ python script/location_agent/step6_plot.py --data-dir /tmp/location-analysis/dat
 Agent 的成本参数应与环境一致。
 
 基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver。
-共享执行函数组织 CollectItem／DeliverItem 目标并处理 B=1 比较、展开、物理动作和反馈；
+BasicAgent 组织 CollectItem／DeliverItem 目标并处理 B=1 比较与内部展开，BaseAgent 执行基础动作和处理反馈；
 Location 自己决定区域／房间程序约束及其学习，Representation 只提供符号规则与空间模型。
+顶层仍仅选择 WorkInRegion 的区域绑定；继承的取送程序只在区域／房间内部使用，不增加顶层可选项。
 
 `ActionSchema` 是规则模板；`domain.ground()` 生成 Agent 内部使用的 `GroundAction`：
 `Navigate(cSource,cTarget)`、`Pickup(item,cTarget)`、`Deliver(item,cTarget)`。

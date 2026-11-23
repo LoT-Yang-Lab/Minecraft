@@ -16,8 +16,8 @@ python script/run_task.py
 |---|---|
 | [environment](src/cognitivemap/environment/) | `RoomMap` 地图与移动、`Problem` 任务、`DeliveryEnv` 物理执行及轨迹绘图 |
 | [agents/representation.py](src/cognitivemap/agents/representation.py) | `Representation`：组合 PDDL 符号表征 `Domain` 与空间 `SpatialMDP`；`ActionSchema` 定义规则模板，`GroundAction` 表示绑定动作 |
-| [agents/execution.py](src/cognitivemap/agents/execution.py) | 共享执行函数：目标组织、B=1 选择、展开、物理动作与反馈 |
-| [agents/basic.py](src/cognitivemap/agents/basic.py) | `BasicAgent`：每次交互后选择取送工作 |
+| [agents/base.py](src/cognitivemap/agents/base.py) | `BaseAgent`：持有表征、随机流与成本，执行绑定后的 Navigate／Pickup／Deliver 并接收真实反馈 |
+| [agents/basic.py](src/cognitivemap/agents/basic.py) | `BasicAgent`：定义 CollectItem／DeliverItem，组织取送目标并按 B=1 选择下一段工作 |
 | [agents/object.py](src/cognitivemap/agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
 | [agents/location.py](src/cognitivemap/agents/location.py) | `LocationAgent`：区域／房间程序 |
 
@@ -41,7 +41,7 @@ state = env.reset(problem)
 # state包含player_pos、item_positions、target_positions、progress。
 agent = BasicAgent(room_map, gamma=0.9, arrival_reward=1.0, seed=0)
 agent.reset(problem)
-# 三个独立 Agent 都显式持有自己的 Representation。
+# 三类 Agent 通过 BaseAgent 各自持有自己的 Representation。
 # 任务、符号模型与空间模型统一从 representation 读取。
 representation = agent.representation
 initial_state = representation.problem.initial_state
@@ -55,11 +55,14 @@ agent.finish_trial(learn=False)
 
 Problem不持有地图；地图归属只保存在RoomMap，配对保存在Problem。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。两份`.pddl`文件保留为形式化参考，环境不加载它们。
 
-`BasicAgent`、`ObjectAgent`、`LocationAgent` 是三个独立类，均显式持有 `self.representation`。
+`BasicAgent` 继承 `BaseAgent`，`ObjectAgent`、`LocationAgent` 再继承 `BasicAgent` 复用内部取送子程序；
+每个实例持有自己的 `self.representation`。
 `Representation(room_map, gamma, arrival_reward)` 组合 PDDL 符号表征与 MDP：初始化时任务和 Domain 未绑定，
 `agent.reset(problem)` 通过 `representation.set_problem(problem)` 绑定初态、目标、配对并创建 Domain，复用已有 MDP／SR 缓存。
-Domain 只给出基础 Pickup／Deliver 候选；共享执行函数把候选组织成 CollectItem／DeliverItem 目标，
-负责 B=1 比较、展开和执行反馈；各 Agent 决定独有的程序约束与学习。Representation 不保存执行日志、随机流或 Q。
+Domain 给出基础 Pickup／Deliver 候选；BasicAgent 把候选组织成 CollectItem／DeliverItem 目标，负责 B=1 比较和程序展开。
+BaseAgent 只执行子类提供的基础绑定动作，不定义取送程序，也不自动将 Navigate 与交互组合。
+Object／Location 覆盖顶层选择，分别使用 Package／Batch 和 WorkInRegion 程序；继承内部子程序不增加其顶层可选项。
+Representation 不保存执行日志、随机流或 Q；程序 Q 更新仍由 Object／Location 实现。
 
 Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态。`facts(state)` 从观察生成不可变事实集合；
 `schemas` 保存三个规则模板，`ground()` 绑定为具体动作，`is_applicable()` 检查前提，`result()` 计算理论后继。
@@ -175,4 +178,7 @@ Location额外覆盖诊断归入`script/bak/`。
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest
 ```
 
-`tests/delivery/`验证配送环境、表征、三个Agent及认知地图。本次 Representation 重构另以同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务；执行与更新结果均与基线一致。`docs/note/`保留研究定义与参考材料。
+`tests/delivery/`验证配送环境、表征、BaseAgent、三个具体Agent及认知地图。
+此前 Representation 重构曾以同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果与当时基线一致。
+本次将基础动作执行与 Basic 取送程序分层后，190 项测试通过；同样的 108 局、3,564 个物理步与整理前逐项一致，包含轨迹、决策、程序／区域承诺、回报及 Q 更新。
+`docs/note/`保留研究定义与参考材料。

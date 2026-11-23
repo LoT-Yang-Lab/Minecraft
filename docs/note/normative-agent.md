@@ -111,6 +111,14 @@ For example, $\mathsf{Pickup}(A,\mathrm{c1})$ is a ground action, applicable onl
 
 例如，`domain.schemas["Pickup"]` 是含变量模板，`domain.ground("Pickup", "a", "c19")` 是具体绑定动作。配对来自本局 Problem，地图来自 RoomMap；Representation 组合二者，环境与表征各自使用同一任务配置。
 
+**Agent 的代码组织。** 继承关系是 BaseAgent → BasicAgent → ObjectAgent／LocationAgent。
+BaseAgent 创建各实例自己的 Representation，保存成本、随机流、绑定动作队列和执行记录，
+只执行 Navigate／Pickup／Deliver 及其物理反馈，不定义 CollectItem／DeliverItem，也不默认组合导航与交互。
+BasicAgent 加入这两个取送程序、目标组织、B=1 比较与展开，并继承无学习终局结算。
+Object 与 Location 复用内部取送子程序，覆盖顶层选择并保留各自 Q 更新；其可独立选择的程序仍为 Package／Batch 和 WorkInRegion，
+继承内部子程序不增加顶层 CollectItem／DeliverItem 选项。子类通过 `_plan()` 明确给出下一段绑定动作。
+Representation 只提供符号与空间知识，环境只执行真实动作。
+
 #### 1.2.4 Initial state and goal
 
 **Initial state.** Init specifies the trial's starting facts, which combine with the fixed facts above to form $s_0$. For an example layout with starting cell c0 in L0:

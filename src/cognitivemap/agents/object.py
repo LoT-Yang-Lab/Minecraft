@@ -2,12 +2,11 @@
 
 import numpy as np
 
-from . import execution
-from .representation import Representation
+from .basic import BasicAgent
 
 
-class ObjectAgent:
-    """顶层程序整局保持；内部按默认B=1选择下一次取送，成功终局更新一次。"""
+class ObjectAgent(BasicAgent):
+    """复用 Basic 的取送子程序；顶层只选 Package/Batch，终局更新一次。"""
 
     PROGRAMS = ("Package", "Batch")
 
@@ -15,9 +14,7 @@ class ObjectAgent:
         self, room_map, gamma=0.9, arrival_reward=1.0, alpha=0.1, beta=1.0, seed=0, step_cost=0.1, item_cost=0.0
     ):
         """独立持有表征与随机流，程序Q跨任务共享。"""
-        self.representation = Representation(room_map, gamma, arrival_reward)
-        self.step_cost, self.item_cost = step_cost, item_cost
-        self.rng = np.random.default_rng(seed)
+        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost)
         if not 0 <= alpha <= 1 or not np.isfinite(beta) or beta < 0:
             raise ValueError("alpha须在0到1之间，beta须为有限非负值")
         self.alpha, self.beta = alpha, beta
@@ -27,7 +24,7 @@ class ObjectAgent:
 
     def reset(self, problem):
         """清空当局程序、物品承诺和学习记录，保留Q与随机流。"""
-        execution.reset(self, problem)
+        super().reset(problem)
         self.schema = self.stage = self.item = None
         self.selection = None
         self._trial_q = None
@@ -41,7 +38,7 @@ class ObjectAgent:
 
     def _targets(self, state, context):
         """按给定程序与物品承诺筛取送目标，纯查询供执行和理论展开共同使用。"""
-        targets = execution.work_targets(self, state)
+        targets = self.work_targets(state)
         schema, item = context.get("schema"), context.get("item")
         if schema == "Package":
             if item is not None and state["progress"][item] != 2:
@@ -81,19 +78,11 @@ class ObjectAgent:
         if self.item is not None and state["progress"][self.item] == 2:
             self.item = None
         targets = self._targets(state, dict(schema=self.schema, item=self.item))
-        plan = execution.choose_target(self, state, targets)
+        plan = self.choose_target(state, targets)
         self.item = self.decisions[-1]["selected"]["item"]
         self.stage = "collect" if plan[-1].name == "Pickup" else "deliver"
         self.decisions[-1].update(schema=self.schema, stage=self.stage)
         return plan
-
-    def act(self, state):
-        """按当前程序输出一个物理动作，等待真实反馈后再继续。"""
-        return execution.act(self, state)
-
-    def observe(self, record):
-        """接收真实执行结果，推进本局动作与调用记录。"""
-        execution.observe(self, record)
 
     def finish_trial(self, learn=True):
         """汇总整局真实反馈；只更新选中程序，重复结算或测试不会再学习。"""

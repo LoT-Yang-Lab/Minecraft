@@ -4,12 +4,11 @@ from copy import deepcopy
 
 import numpy as np
 
-from . import execution
-from .representation import Representation
+from .basic import BasicAgent
 
 
-class LocationAgent:
-    """按共享Q选择区域，逐房间处理当前工作，区域返回后允许重新选择。"""
+class LocationAgent(BasicAgent):
+    """复用 Basic 的取送子程序；按共享 Q 选择区域并逐房间完成当前工作。"""
 
     PROGRAMS = ("R1", "R2", "R3")
 
@@ -17,9 +16,7 @@ class LocationAgent:
         self, room_map, gamma=0.9, arrival_reward=1.0, alpha=0.1, beta=1.0, seed=0, step_cost=0.1, item_cost=0.0
     ):
         """复用三基础schema和SR，额外维护三个跨任务区域价值。"""
-        self.representation = Representation(room_map, gamma, arrival_reward)
-        self.step_cost, self.item_cost = step_cost, item_cost
-        self.rng = np.random.default_rng(seed)
+        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost)
         if not 0 <= alpha <= 1 or not np.isfinite(beta) or beta < 0:
             raise ValueError("alpha须在0到1之间，beta须为有限非负值")
         self.alpha, self.beta = alpha, beta
@@ -29,7 +26,7 @@ class LocationAgent:
 
     def reset(self, problem):
         """清空本局区域、房间、调用区间与结算，保留Q和空间模型。"""
-        execution.reset(self, problem)
+        super().reset(problem)
         self.room = None
         self.selections = []
         self.region_calls = []
@@ -40,7 +37,7 @@ class LocationAgent:
     def work_targets(self, state):
         """当前进度产生合法取送目标，给每个目标附加静态房间与区域归属。"""
         targets = []
-        for target in execution.work_targets(self, state):
+        for target in super().work_targets(state):
             room = self.representation.mdp.map.cell_rooms[target["target"]]
             targets.append({**target, "room": room, "region": self.representation.mdp.map.room_regions[room]})
         return targets
@@ -136,17 +133,9 @@ class LocationAgent:
         candidates = [
             t for t in targets if t["region"] == self.region and (self.room is None or t["room"] == self.room)
         ]
-        plan = execution.choose_target(self, state, candidates, region=self.region)
+        plan = self.choose_target(state, candidates, region=self.region)
         self.decisions[-1].update(region=self.region, room=self.room)
         return plan
-
-    def act(self, state):
-        """按当前程序输出一个物理动作，等待真实反馈后再继续。"""
-        return execution.act(self, state)
-
-    def observe(self, record):
-        """接收真实执行结果，推进本局动作与调用记录。"""
-        execution.observe(self, record)
 
     def finish_trial(self, learn=True):
         """按实际调用区间累计奖励，每个使用区域只在终局更新一次Q。

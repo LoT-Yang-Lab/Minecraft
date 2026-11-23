@@ -3,10 +3,12 @@
 每个脚本只负责一个阶段，可以在编辑器中直接运行，默认路径相对于项目根目录确定。
 固定参数单例与批量分析分开；批量步骤不会隐式调用前后阶段。
 
-独立 Agent 实现位于 [`agents/basic.py`](../../src/cognitivemap/agents/basic.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
+Basic 子类位于 [`agents/basic.py`](../../src/cognitivemap/agents/basic.py)，共同执行基类位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import BasicAgent`；环境与任务从 `cognitivemap.environment` 导入。
-Basic 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
-`reset(problem)` 绑定本局任务并保留空间缓存，执行日志与随机流由 Basic 自己管理。
+Basic 继承 `BaseAgent`，通过 `self.representation` 访问 `problem`、`domain` 与 `mdp`；
+基类的 `reset(problem)` 绑定本局任务并保留空间缓存，每个实例独立保存执行日志与随机流。
+Basic 加入 CollectItem／DeliverItem、取送目标组织、B=1 比较与合法展开，继承基础动作执行和无学习终局结算。
+BaseAgent 只执行 Navigate／Pickup／Deliver，不预设取送程序。
 
 ## 一、固定参数运行示例
 
@@ -59,7 +61,7 @@ python script/basic_agent/step6_plot.py
 
 Basic 每次选择 SR 期望成本最小的合法取送程序，并列均匀选择；完成一次交互后再选择。
 基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver；
-共享执行函数将其组织成 CollectItem／DeliverItem 目标并负责 B=1 选择、展开与执行反馈，Basic 不学习程序 Q。
+BasicAgent 将其组织成 CollectItem／DeliverItem 目标并负责 B=1 选择与展开，BaseAgent 执行基础动作并处理反馈；Basic 不学习程序 Q。
 理论图展开全部合法取送顺序，不仅保留贪心策略支持的边。标准三物品问题的共同进度图
 包含27个节点、54条边、90条完整合法事件顺序。
 

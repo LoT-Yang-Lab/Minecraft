@@ -2,10 +2,12 @@
 
 本目录只包含六个有编号的脚本。固定参数例子可以单独运行；批量分析第一次按 **3 → 2 → 4 → 5 → 6** 运行。编号对应分析环节，任务生成必须先于理论枚举。
 
-独立 Agent 实现位于 [`agents/object.py`](../../src/cognitivemap/agents/object.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
+Object 子类位于 [`agents/object.py`](../../src/cognitivemap/agents/object.py)，共同执行基类位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import ObjectAgent`；环境与任务从 `cognitivemap.environment` 导入。
-Object 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
-`reset(problem)` 绑定本局任务并保留空间缓存，程序承诺、日志、随机流和 Q 由 Object 自己管理。
+Object 继承 `BasicAgent` 复用取送内部子程序，再通过 `BaseAgent` 执行基础动作；
+通过 `self.representation` 访问 `problem`、`domain` 与 `mdp`；
+每个实例独立保存表征、日志与随机流。`reset(problem)` 复用基类的任务绑定和空间缓存，
+Object 自己管理 Package／Batch 承诺和 Q 更新。
 
 ## 一、脚本与输入输出
 
@@ -55,7 +57,8 @@ python script/object_agent/step6_plot.py
 
 Package 取一件后必须送完该件，再选下一件；Batch 先取完再送。程序内部仍根据当前受约束候选的 SR 期望成本贪心选择，并列均分，不提前优化整局顺序。
 基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver；
-共享执行函数将其组织成 CollectItem／DeliverItem 目标并负责 B=1 比较、展开与执行反馈，Object 自己施加 Package／Batch 约束并完成程序学习。
+BasicAgent 将其组织成 CollectItem／DeliverItem 目标并负责 B=1 比较和内部展开，BaseAgent 执行 Navigate／Pickup／Deliver 并处理反馈。
+Object 覆盖顶层选择，施加 Package／Batch 约束并完成程序学习；继承的取送程序只作为内部子程序，不增加顶层可选项。
 
 环境只执行 `UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP(item)`、`DELIVER(item)` 六种真实动作。
 环境和 Agent 分别通过 `reset(problem)` 接收任务，随后按 `act(state)`、`step(action)`、

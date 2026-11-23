@@ -24,13 +24,17 @@ python script/run_task.py
 环境实现集中在 [`environment`](../src/cognitivemap/environment/)，
 Agent 实现集中在 [`agents`](../src/cognitivemap/agents/)：
 [`representation.py`](../src/cognitivemap/agents/representation.py) 定义 PDDL 符号表征、空间 MDP 与组合类 `Representation`；
-[`execution.py`](../src/cognitivemap/agents/execution.py) 提供共享执行函数，`basic.py`、`object.py`、`location.py` 分别定义独立 Agent。
+[`base.py`](../src/cognitivemap/agents/base.py) 定义基础动作执行类 `BaseAgent`。
+`BasicAgent` 继承它加入取送程序；`ObjectAgent`／`LocationAgent` 继承 BasicAgent 复用内部子程序，并各自定义顶层规则。
 脚本从 `cognitivemap.environment` 导入环境与任务，从 `cognitivemap.agents` 导入 Agent 及 `Representation` 等表征类。
 每个 Agent 通过 `agent.representation` 访问本局任务、Domain 与 MDP；重置只重新绑定任务，空间缓存跨任务保留。
-Domain 给出基础 Pickup／Deliver 候选，共享执行函数组织 CollectItem／DeliverItem 目标并处理 B=1 比较、展开、物理动作和反馈。
+Domain 给出基础 Pickup／Deliver 候选，BasicAgent 组织 CollectItem／DeliverItem 目标并处理 B=1 比较与展开；
+BaseAgent 只执行 Navigate／Pickup／Deliver 绑定动作、输出物理动作并接收反馈，不定义取送程序。
 `ActionSchema` 是规则模板，`GroundAction` 是 `domain.ground()` 生成的绑定动作；
 `domain.facts(state)` 提供显式谓词视图，理论图使用 `domain.result()`，真实执行只读取环境反馈。
-各 Agent 自己管理程序约束、日志、随机流与学习；完整职责见[模块说明](../src/cognitivemap/README.md)。
+表征、日志与随机流各实例独立；子类定义程序约束，Object／Location 另外实现程序学习。
+Object／Location 的顶层程序库不因继承内部取送程序而增加可选项。
+完整职责见[模块说明](../src/cognitivemap/README.md)。
 
 ## 六个步骤
 

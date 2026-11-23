@@ -10,6 +10,7 @@ import pytest
 
 from cognitivemap.agents import (
     ActionSchema,
+    BaseAgent,
     BasicAgent,
     Domain,
     GroundAction,
@@ -28,7 +29,7 @@ DOMAIN = Domain({"a": "goala", "b": "goalb", "c": "goalc"}, MAP)
 AGENTS = (BasicAgent, ObjectAgent, LocationAgent)
 
 
-class ExplicitPlanAgent(BasicAgent):
+class ExplicitPlanAgent(BaseAgent):
     """由测试子类明确提供基础动作列表，不引入默认取送策略。"""
 
     def __init__(self, action_schemas):
@@ -204,13 +205,12 @@ def test_representation_initializes_spatial_knowledge_without_binding_a_problem(
     )
 
 
-def test_agents_are_independent_classes_with_separate_representations():
-    """三种 Agent 通过组合持有自己的知识，执行入口由各自的类声明。"""
-    agents = [agent_type(MAP) for agent_type in AGENTS] + [BasicAgent(MAP)]
+def test_agents_share_base_execution_but_keep_separate_knowledge_randomness_and_runtime():
+    """继承共享执行能力；每个实例仍独立持有表征、随机流及本局状态。"""
+    agents = [agent_type(MAP) for agent_type in AGENTS] + [BasicAgent(MAP), BaseAgent(MAP)]
     problem = Problem(INITIAL_STATE)
     for agent in agents:
-        assert type(agent).__bases__ == (object,)
-        assert {"__init__", "reset", "act", "observe", "finish_trial"} <= type(agent).__dict__.keys()
+        assert isinstance(agent, BaseAgent)
         assert isinstance(agent.representation, Representation)
         assert not any(hasattr(agent, name) for name in ("problem", "domain", "mdp"))
         agent.reset(problem)
@@ -219,6 +219,41 @@ def test_agents_are_independent_classes_with_separate_representations():
     assert len({id(agent.representation.domain) for agent in agents}) == len(agents)
     assert len({id(agent.representation.mdp) for agent in agents}) == len(agents)
     assert len({id(agent.representation.mdp.sr_matrix) for agent in agents}) == len(agents)
+    assert len({id(agent.rng) for agent in agents}) == len(agents)
+    assert all(
+        len({id(getattr(agent, name)) for agent in agents}) == len(agents)
+        for name in ("records", "action_schemas", "_plan_queue")
+    )
+    other_random_states = [deepcopy(agent.rng.bit_generator.state) for agent in agents[1:]]
+    env = make_env()
+    agents[0].observe(env.step(agents[0].act(env.state))[3]["record"])
+    assert agents[0].records and agents[0].decisions and agents[0].ground_action is not None
+    for agent, random_state in zip(agents[1:], other_random_states):
+        assert not agent.records and not agent.action_schemas and not agent._plan_queue
+        if isinstance(agent, BasicAgent):
+            assert not agent.decisions
+        else:
+            assert not hasattr(agent, "decisions")
+        assert agent.ground_action is agent._pending_action is None
+        assert agent.rng.bit_generator.state == random_state
+
+
+def test_base_agent_requires_an_explicit_plan_and_never_invents_a_target():
+    """基类只执行基础符号动作，不提供取送程序、目标比较或默认展开。"""
+    agent = BaseAgent(MAP)
+    problem = Problem(INITIAL_STATE)
+    agent.reset(problem)
+    assert not any(
+        hasattr(agent, name)
+        for name in ("work_targets", "choose_target", "program", "target", "interaction", "decisions")
+    )
+
+    with pytest.raises(NotImplementedError):
+        agent.act(problem.initial_state)
+
+    assert not agent.records and not agent.action_schemas
+    assert agent.ground_action is agent._pending_action is None
+    assert not any(hasattr(agent, name) for name in ("program", "target", "interaction", "decisions"))
 
 
 def test_set_problem_rebinds_task_knowledge_and_preserves_spatial_matrices_and_caches():
@@ -274,11 +309,15 @@ def test_domain_interactions_bind_only_basic_actions_with_current_pairings():
 
 @pytest.mark.parametrize("agent_type", AGENTS)
 def test_reset_binds_a_new_problem_without_replacing_agent_representation(agent_type):
-    """重开任务时保留同一知识容器，并以新初态和新目标判断终止。"""
+    """重开任务保留参数、空间知识与随机流，并以新初态及目标判断终止。"""
     env, agent = make_env(), agent_type(MAP)
     agent.reset(env.problem)
+    if hasattr(agent, "q"):
+        agent.q[:] = [0.25 * (index + 1) for index in range(len(agent.q))]
     agent.observe(env.step(agent.act(env.state))[3]["record"])
     representation, mdp = agent.representation, agent.representation.mdp
+    sr, random_state = mdp.sr_matrix, deepcopy(agent.rng.bit_generator.state)
+    q = agent.q.copy() if hasattr(agent, "q") else None
     initial = deepcopy(INITIAL_STATE)
     initial["progress"]["a"], initial["item_positions"]["a"] = 1, None
     problem = Problem(initial, goal={"a": 1}, matches={"a": "goalb", "b": "goala", "c": "goalc"})
@@ -286,6 +325,9 @@ def test_reset_binds_a_new_problem_without_replacing_agent_representation(agent_
     agent.reset(problem)
 
     assert agent.representation is representation and representation.mdp is mdp
+    assert mdp.sr_matrix is sr and agent.rng.bit_generator.state == random_state
+    if q is not None:
+        assert (agent.q == q).all()
     assert representation.problem is problem and representation.domain.matches == problem.matches
     assert agent.terminated and agent.records == agent.decisions == agent.action_schemas == []
 
@@ -307,6 +349,7 @@ def test_explicit_navigation_list_never_inserts_pickup_or_delivery():
     assert env.total_reward == pytest.approx(-0.6)
     assert [schema["name"] for schema in agent.action_schemas] == ["Navigate", "Navigate"]
     assert [schema["end_step"] for schema in agent.action_schemas] == [3, 6]
+    assert not any(hasattr(agent, name) for name in ("program", "target", "interaction", "decisions"))
 
 
 def test_domain_prediction_is_a_separate_state_without_real_environment_effects():
@@ -367,6 +410,8 @@ def test_observe_confirms_interaction_from_reported_progress():
     agent.reset(Problem(initial, goal={"a": 1}))
     action = agent.act(initial)
     assert action == Action("PICKUP", "a")
+    assert [schema["name"] for schema in agent.action_schemas] == ["Pickup"]
+    assert not any(hasattr(agent, name) for name in ("program", "target", "interaction", "decisions"))
     unchanged = StepRecord(0, deepcopy(initial), action, deepcopy(initial), 0.1, -0.1, False)
     agent.observe(unchanged)
     assert agent.last_interaction is None and not agent.terminated

@@ -2,25 +2,26 @@
 
 ## 1. 职责与依赖
 
-环境直接接受物理动作。三个独立 Agent 各持有自己的 `Representation`，由它组合 PDDL 符号表征与 MDP 空间模型；
-Agent 根据表征决定目标、程序和行动。
+环境直接接受物理动作。BasicAgent 继承 BaseAgent，ObjectAgent／LocationAgent 继承 BasicAgent，
+每个实例各持有自己的 `Representation`，
+由它组合 PDDL 符号表征与 MDP 空间模型；Agent 根据表征决定目标、程序和行动。
 
 | 模块 | 内容 |
 |---|---|
 | [environment/env.py](environment/env.py) | `Action`、`State`、`StepRecord`：动作、状态与记录；`RoomMap`：地图；`Problem`：任务；`DeliveryEnv`：物理执行、奖励与终止。`State` 为普通字典 |
 | [environment/visualization.py](environment/visualization.py) | `plot_delivery`：读取真实记录绘制任务和轨迹 |
 | [agents/representation.py](agents/representation.py) | `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation`：显式符号规则、SR 与任务表征组合 |
-| [agents/execution.py](agents/execution.py) | 共享执行函数：目标组织、B=1 选择、展开、物理动作与反馈 |
-| [agents/basic.py](agents/basic.py) | `BasicAgent`：取送工作选择 |
+| [agents/base.py](agents/base.py) | `BaseAgent`：持有表征、成本与随机流，执行基础绑定动作并处理物理反馈 |
+| [agents/basic.py](agents/basic.py) | `BasicAgent`：定义取送程序、组织目标、B=1 比较与展开 |
 | [agents/object.py](agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
 | [agents/location.py](agents/location.py) | `LocationAgent`：区域／房间程序 |
 
 `cognitivemap.environment` 导出 `Action`、`Problem`、`State`、`StepRecord`、`RoomMap`、`DeliveryEnv`、`plot_delivery`。
-`cognitivemap.agents` 导出 `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation` 和三个具体 Agent。
+`cognitivemap.agents` 导出 `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation`、`BaseAgent` 和三个具体 Agent。
 根包 `cognitivemap` 仅保留说明，不汇总公共导出；按环境与 Agent 分别导入，不提供旧模块路径的兼容层。
 
 `DeliveryEnv` 不导入 Agent 或 Domain，也不保存导航目标、程序、区域承诺。
-三个 Agent 是独立类，均显式保存 `self.representation`，通过共享函数复用执行过程。
+三个 Agent 通过共同基类 `BaseAgent` 复用执行过程；表征、随机流和记录均属于各自实例。
 Agent 与 Representation 均不持有环境对象；`act(state)` 返回动作，`observe(record)` 接收真实反馈。
 
 ## 2. 任务与物理动作
@@ -148,7 +149,7 @@ assert ("Carrying", "a") in domain.facts(carrying)
 这是文档 `Deliver(i,h,z)` 的任务特化，不搜索目的地，也不省略配对检查。
 Navigate 只绑定起点、终点；区域与负载由执行上下文提供，区域候选约束和区域 SR 负责区域执行限制。
 
-共享执行函数根据基础候选组织 CollectItem／DeliverItem 目标；高层程序名保留，基础取件动作统一叫 Pickup。
+BasicAgent 根据基础候选组织 CollectItem／DeliverItem 目标；高层程序名保留，基础取件动作统一叫 Pickup。
 真实执行在绑定动作开始时检查一次符号前提，不调用 `result()` 修改盘面。
 Navigate 由多个方向动作实现，Agent 观察到真实位置到达后结束；Pickup／Deliver 各对应一次真实交互，
 只有环境反馈确认成功才推进程序。同格 Navigate 零步结束。
@@ -182,11 +183,22 @@ c(e)=(c_{\rm step}+c_{\rm item}\ell)\,[d_g(z)+1].
 全图与区域矩阵跨任务复用；期望步数仅按 `(target, region)` 缓存。
 成本和负载在上述工作成本公式中使用，不重复计算相同的导航步数。
 
-## 4. 共享执行函数与独立 Agent
+## 4. BaseAgent 与三个具体 Agent
 
-`agents/execution.py` 只定义共享函数，负责基础候选到目标的组织、B=1 期望成本比较、schema 展开、物理动作与反馈处理。
-三个 Agent 分别保存当前 `ground_action`、待执行展开、反馈、调用日志与随机流；Object／Location 另保存各自的程序 Q 与学习上下文。
-各 Agent 通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段基础 schema 列表，保留自身程序约束。
+`agents/base.py` 定义共同基类 `BaseAgent`。它创建 `Representation`，保存成本参数、随机流、当前 `ground_action`、
+待执行绑定动作队列、反馈与调用日志。它只识别 Navigate／Pickup／Deliver：Navigate 用 SR 逐步输出方向，
+Pickup／Deliver 各输出一次对应的物理交互，再依据真实反馈判断完成。
+BaseAgent 不定义 CollectItem／DeliverItem，不筛选取送目标，也不默认将 Navigate 与某个交互组合。
+表征描述任务与空间知识，基类负责使用这些知识执行子类给出的绑定动作。
+
+继承关系是 `BaseAgent → BasicAgent → ObjectAgent／LocationAgent`。
+BasicAgent 加入 CollectItem／DeliverItem、目标组织、B=1 目标比较和 Navigate＋交互展开。
+Object／Location 复用这些内部取送子程序，并覆盖自己的顶层 `_plan()` 和合法展开；
+其独立可选程序仍分别只有 Package／Batch 和 WorkInRegion，继承不增加顶层 CollectItem／DeliverItem 选项。
+
+三个子类通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段绑定动作列表，保留自身程序约束。
+BaseAgent 不默认选择具体程序；`_plan()` 必须由子类实现。Basic 直接使用基类的无学习终局结算，
+Object／Location 分别管理程序选择、Q 和学习上下文，并实现自己的终局更新。
 `refinements` 不抽样，也不把贪心偏好当成合法性约束。
 
 表征统一通过 `agent.representation.problem`、`agent.representation.domain`、`agent.representation.mdp` 访问。
@@ -198,13 +210,19 @@ c(e)=(c_{\rm step}+c_{\rm item}\ell)\,[d_g(z)+1].
 | `reset(problem)` | 调用 `representation.set_problem(problem)` 绑定本局任务，清执行上下文，保留空间缓存、已学参数与随机流 |
 | `act(state)` | 返回一个物理动作；同一步尚未反馈时重复调用返回同一动作 |
 | `observe(record)` | 消费一次真实反馈，确认 schema 完成，包含最后交付 |
-| `finish_trial(learn=True)` | 成功终局结算，重复调用不重复学习 |
+| `finish_trial(learn=True)` | 基类只做无学习终局结算；Object／Location 按各自规则更新，重复调用不重复学习 |
 
 ### BasicAgent
 
 Basic 的程序是 CollectItem／DeliverItem，每个程序展开为 Navigate＋Pickup／Deliver。
 开局和每次成功交互后比较全部合法目标的期望成本，目标在导航途中保持。
-Basic 没有程序 Q，也不学习。
+Basic 继承基础动作执行方法与无学习结算；取送目标和程序的合法展开、选择由 Basic 定义。
+它没有程序 Q，也不学习。Object／Location 通过继承复用以下取送辅助方法：
+
+| BasicAgent 方法 | 功能 |
+|---|---|
+| `work_targets(state)` | 根据 Domain 的基础候选组织 CollectItem／DeliverItem 目标；Location 另附加房间与区域 |
+| `choose_target(state, candidates, region="all")` | 比较下一段 SR 期望成本，记录选择，返回 Navigate＋交互的绑定动作列表 |
 
 ### ObjectAgent
 
@@ -307,8 +325,9 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 比较包含逐步动作、前后状态、成本、奖励、理论图、经验图和覆盖率。
 旧 `Collect` 对应新 `Pickup`；交付目的地改从任务配对读取；这些表示变化经过明确映射后比较。
 另有 72 组对照覆盖不同随机种子、负载成本、非零初始 Q 和连续学习，执行与更新结果全部一致。
-本次 Representation 重构另用同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果全部一致。
-配送流程的测试位于 `tests/delivery`，覆盖环境、表征、三个 Agent 及认知地图；旧任务分类分析及其测试已清理。
+此前 Representation 重构另用同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果与当时基线全部一致。
+本次将基础动作执行与 Basic 取送程序分层后，190 项测试通过；108 局、3,564 个物理步的轨迹、决策、程序／区域承诺、回报和 Q 更新与整理前全部一致。
+配送流程的测试位于 `tests/delivery`，覆盖环境、表征、BaseAgent、三个具体 Agent 及认知地图；旧任务分类分析及其测试已清理。
 
 “一致”指重构前后结果一致，不表示每个具体任务的有限采样已覆盖全部理论状态。
 新日志只使用物理动作与独立的 Agent 调用记录；主流程脚本已迁移，旧格式日志需重新采集。
