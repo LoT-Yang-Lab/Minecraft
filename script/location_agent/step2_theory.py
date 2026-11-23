@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agents import ActionSchema, Domain, SpatialMDP
+from cognitivemap.agents import Domain, SpatialMDP
 from cognitivemap.environment import Problem, RoomMap
 
 
@@ -245,15 +245,15 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
                 if candidate["region"] != region or context["room"] not in (None, candidate["room"]):
                     continue
                 target_pos, item = candidate["target_pos"], candidate["item"]
-                navigation = ActionSchema("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
+                navigation = domain.ground("Navigate", f'c{state["player_pos"]}', f"c{target_pos}")
                 interaction = (
-                    ActionSchema("Pickup", (item, f"c{target_pos}"))
+                    domain.ground("Pickup", item, f"c{target_pos}")
                     if candidate["program"] == "CollectItem"
-                    else ActionSchema("Deliver", (item, f"c{target_pos}"))
+                    else domain.ground("Deliver", item, f"c{target_pos}")
                 )
                 # 理论边从当前边界直接描述“完成导航＋成功交互”的逻辑结果。
                 # 物理移动并未实际发生；其期望步数由下方导航策略单独计算。
-                successor = domain.predict(domain.predict(state, navigation), interaction)
+                successor = domain.result(domain.result(state, navigation), interaction)
                 target = _after_interaction(
                     successor, region, candidate["room"], room_map, domain.matches, problem.goal
                 )
@@ -262,9 +262,7 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
                     pending.append(target)
                 # 本次交互前负载固定；+1把交互本身也作为一个付费物理步计入目标成本。
                 load = sum(value == 1 for value in state["progress"].values())
-                movement = float(
-                    navigator.expected_steps(target_pos, step_cost, item_cost, load, region=region)[state["player_pos"]]
-                )
+                movement = float(navigator.expected_steps(target_pos, region=region)[state["player_pos"]])
                 edge = _edge(source, target, region, candidate["program"], item)
                 edge.update(
                     room=candidate["room"],
@@ -319,7 +317,7 @@ def generate_theory(data_dir):
             problem = Problem(**{**row, "matches": row.get("matches", shared["matches"])})
             theory = build_theoretical_graph(
                 problem,
-                Domain(problem.matches),
+                Domain(problem.matches, navigator.map),
                 navigator,
                 settings["step_cost"],
                 settings["item_cost"],

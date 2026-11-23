@@ -2,25 +2,26 @@
 
 ## 1. 职责与依赖
 
-环境直接接受物理动作。Agent 持有自己的符号表征与空间模型，决定目标、程序和行动。
+环境直接接受物理动作。三个独立 Agent 各持有自己的 `Representation`，由它组合 PDDL 符号表征与 MDP 空间模型；
+Agent 根据表征决定目标、程序和行动。
 
 | 模块 | 内容 |
 |---|---|
 | [environment/env.py](environment/env.py) | `Action`、`State`、`StepRecord`：动作、状态与记录；`RoomMap`：地图；`Problem`：任务；`DeliveryEnv`：物理执行、奖励与终止。`State` 为普通字典 |
 | [environment/visualization.py](environment/visualization.py) | `plot_delivery`：读取真实记录绘制任务和轨迹 |
-| [agents/model.py](agents/model.py) | `ActionSchema`、`Domain`、`SpatialMDP`：Agent 内部的符号预测与 SR |
-| [agents/base.py](agents/base.py) | `BaseAgent`：共同执行器 |
+| [agents/representation.py](agents/representation.py) | `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation`：显式符号规则、SR 与任务表征组合 |
+| [agents/execution.py](agents/execution.py) | 共享执行函数：目标组织、B=1 选择、展开、物理动作与反馈 |
 | [agents/basic.py](agents/basic.py) | `BasicAgent`：取送工作选择 |
 | [agents/object.py](agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
 | [agents/location.py](agents/location.py) | `LocationAgent`：区域／房间程序 |
 
 `cognitivemap.environment` 导出 `Action`、`Problem`、`State`、`StepRecord`、`RoomMap`、`DeliveryEnv`、`plot_delivery`。
-`cognitivemap.agents` 导出 `ActionSchema`、`Domain`、`SpatialMDP`、`BaseAgent` 和三个具体 Agent。
+`cognitivemap.agents` 导出 `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation` 和三个具体 Agent。
 根包 `cognitivemap` 仅保留说明，不汇总公共导出；按环境与 Agent 分别导入，不提供旧模块路径的兼容层。
 
 `DeliveryEnv` 不导入 Agent 或 Domain，也不保存导航目标、程序、区域承诺。
-`BaseAgent` 不持有环境对象；`act(state)` 返回动作，`observe(record)` 接收真实反馈。
-三个具体 Agent 均继承 BaseAgent，复用基础 schema 执行、SR 与下一段成本比较。
+三个 Agent 是独立类，均显式保存 `self.representation`，通过共享函数复用执行过程。
+Agent 与 Representation 均不持有环境对象；`act(state)` 返回动作，`observe(record)` 接收真实反馈。
 
 ## 2. 任务与物理动作
 
@@ -72,25 +73,87 @@ r_t=\mathbf1\{\text{成功取件或送件}\}-c_{\rm step}-c_{\rm item}\ell_t.
 `step()` 返回 `(state, reward, terminated, info)`，`info["record"]` 是独立的真实物理步快照。
 完成判断由环境根据 `Problem.goal` 执行，默认全部物品进度为 2。
 
-## 3. 三个基础 action schema 与空间表征
+## 3. Representation：PDDL 符号表征与空间 MDP
 
-`ActionSchema` 表示已绑定的符号动作：
+`Representation(room_map, gamma=0.9, arrival_reward=1.0)` 将任务、符号规则与空间模型放在同一个明确入口下：
+
+| 字段或方法 | 职责 |
+|---|---|
+| `problem` | 初始化为 `None`；绑定后通过 `Problem` 读取初态 `initial_state`、目标 `goal` 与配对 `matches` |
+| `domain` | 初始化为 `None`；绑定任务时按其配对与地图创建 `Domain` |
+| `mdp` | 初始化时创建 `SpatialMDP`，保存地图与空间计算缓存 |
+| `set_problem(problem)` | 绑定本局任务并创建对应 Domain，保留已有 MDP／SR 缓存 |
+
+Representation 不选择程序或目标，不保存执行日志、随机数生成器或程序 Q，也不接收环境引用。
+同一 Agent 更换任务时复用其 Representation；执行上下文与学习参数由 Agent 自己管理。
 
 ```python
-ActionSchema("Navigate", ("c40", "c19"))
-ActionSchema("Pickup", ("a", "c19"))
-ActionSchema("Deliver", ("a", "c4"))
+from cognitivemap.agents import Representation
+
+representation = Representation(room_map, gamma=0.9, arrival_reward=1.0)
+assert representation.problem is None
+assert representation.domain is None
+representation.set_problem(problem)
+# 任务事实来自绑定的 Problem；基础候选不含高层程序名。
+initial_state = representation.problem.initial_state
+goal = representation.problem.goal
+interactions = representation.domain.candidate_interactions(initial_state)
 ```
 
-`Domain(problem.matches)` 描述前提与预测效果：
+### 显式谓词、规则模板与绑定动作
 
-- `applicable(state, action_schema)`：检查符号前提。
-- `predict(state, action_schema)`：在副本上预测成功后的状态，用于规划及理论图。
-- `targets(state)`：列出未取物品或已携带物品的取送目标，远处目标仍需导航。
-- `is_goal(state, goal)`：判断内部预测是否达到目标。
+`Domain(problem.matches, room_map)` 保存三个基础规则。`domain.schemas` 中的 `ActionSchema`
+是尚未绑定对象的规则模板，字段为 `name`、`parameters`、`preconditions`、`add_effects`、`delete_effects`。
+`domain.ground()` 代入具体对象后生成 `GroundAction`，它保存 `name`、`args` 及绑定后的前提和效果。
 
-真实执行不调用 `predict()` 修改盘面。Navigate 由多个方向动作实现，Agent 观察到真实位置到达后结束；
-Pickup／Deliver 各对应一次真实交互，只有环境反馈确认成功才推进程序。同格 Navigate 零步结束。
+```python
+domain = representation.domain
+pickup_schema = domain.schemas["Pickup"]  # 含变量的规则模板。
+pickup = domain.ground("Pickup", "a", "c19")  # 绑定动作 Pickup(a,c19)。
+navigate = domain.ground("Navigate", "c40", "c19")
+delivery = domain.ground("Deliver", "a", "c4")
+
+facts = domain.facts(initial_state)
+assert ("At", "agent", "c40") in facts
+assert ("Uncollected", "a") in facts
+assert domain.is_applicable(initial_state, navigate)
+at_item = domain.result(initial_state, navigate)
+assert domain.is_applicable(at_item, pickup)
+carrying = domain.result(at_item, pickup)
+assert ("Carrying", "a") in domain.facts(carrying)
+```
+
+`facts(state)` 从观察字典生成不可变的 `frozenset`，每个事实都是元组：
+
+| 谓词 | 表示方式 | 来源 |
+|---|---|---|
+| `At` | `("At", "agent", "c40")`；物品与目的地同理 | 当前状态中的位置；背包中的物品没有地图位置 |
+| `Matched` | `("Matched", "a", "goala")` | 本局任务配对 |
+| `In` | `("In", "c19", "L1")`、`("In", "L1", "R1")`、`("In", "c19", "R1")` | 固定地图的房间与区域归属 |
+| 进度 | `("Uncollected", "a")`／`("Carrying", "a")`／`("Delivered", "a")` | 每件物品的进度 0／1／2，三者互斥 |
+
+事实集合是状态的符号视图，不额外维护一份可变世界。未出现的事实按封闭世界假设视为假。
+独立使用 `Domain(matches)` 时可以省略地图，此时事实中不包含 `In`；Agent 的 Representation 会传入地图。
+
+| 方法 | 功能 |
+|---|---|
+| `ground(name, *args)` | 绑定规则参数与效果；不检查当前状态，也不执行动作 |
+| `is_applicable(state, action)` | 检查绑定动作的全部前提是否成立 |
+| `result(state, action)` | 按 $(s\setminus\mathrm{Del})\cup\mathrm{Add}$ 计算符号后继，返回独立状态字典供理论分析；调用方保证前提成立 |
+| `candidate_interactions(state)` | 列出基础 Pickup／Deliver 绑定候选；远处候选仍需导航，不表示当前即可执行 |
+| `is_goal(state, goal)` | 判断当前或预测状态是否达到任务目标 |
+
+前提检查与后继计算都使用同一份规则定义。Python 的 `Deliver(item,cell)` 根据 `matches[item]`
+确定目的地，再将 `Matched(item,destination)` 与 `At(destination,cell)` 绑定进前提；
+这是文档 `Deliver(i,h,z)` 的任务特化，不搜索目的地，也不省略配对检查。
+Navigate 只绑定起点、终点；区域与负载由执行上下文提供，区域候选约束和区域 SR 负责区域执行限制。
+
+共享执行函数根据基础候选组织 CollectItem／DeliverItem 目标；高层程序名保留，基础取件动作统一叫 Pickup。
+真实执行在绑定动作开始时检查一次符号前提，不调用 `result()` 修改盘面。
+Navigate 由多个方向动作实现，Agent 观察到真实位置到达后结束；Pickup／Deliver 各对应一次真实交互，
+只有环境反馈确认成功才推进程序。同格 Navigate 零步结束。
+
+### 空间 MDP 与 SR
 
 `SpatialMDP` 直接承接原有空间 SR 数值计算。参考策略在合法移动方向上均匀随机：
 
@@ -98,10 +161,12 @@ Pickup／Deliver 各对应一次真实交互，只有环境反馈确认成功才
 M=(I-\gamma T)^{-1},\qquad h(z',g)=M(z',g)/M(g,g).
 \]
 
-实际方向选择使用文档的单目标评分，最大值并列均分。内部到达奖励只用于导航读出，
-不会加入环境 reward 或程序 Q 的学习。导航评分在首次到达值上使用相对容差 `1e-12`，避免远目标数值抵消。
+`action_values(position, target, step_cost, item_cost, load, region="all")` 用于查询文档中的单目标 Q 分数。
+在正到达奖励、非负成本下，该分数随 h 严格递增，所以实际方向选择直接比较 h，最大值并列均分。
+`action_probabilities(position, target, region="all")` 无需接收成本或负载；相对容差为 `1e-12`，避免远目标数值抵消。
+内部到达奖励不会加入环境 reward 或程序 Q 的学习。
 
-`expected_steps()` 按实际执行策略解吸收链：
+`expected_steps(target, region="all")` 按实际执行策略解吸收链：
 
 \[
 d_g(g)=0,\qquad d_g(z)=1+\sum_a\pi(a\mid z,g)d_g(z_a).
@@ -114,19 +179,23 @@ c(e)=(c_{\rm step}+c_{\rm item}\ell)\,[d_g(z)+1].
 \]
 
 末尾 1 是交互一步。默认 B=1 比较下一段成本，平手随机，不以地图最短距离替代 SR 策略期望步数。
-全图与区域矩阵和期望成本缓存跨任务复用。
+全图与区域矩阵跨任务复用；期望步数仅按 `(target, region)` 缓存。
+成本和负载在上述工作成本公式中使用，不重复计算相同的导航步数。
 
-## 4. 公共基类与程序扩展
+## 4. 共享执行函数与独立 Agent
 
-BaseAgent 保存 `domain、mdp、action_schema`、待执行展开、反馈和调用日志，不规定独立的自主选择策略。
-子类通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段基础 schema 列表。
+`agents/execution.py` 只定义共享函数，负责基础候选到目标的组织、B=1 期望成本比较、schema 展开、物理动作与反馈处理。
+三个 Agent 分别保存当前 `ground_action`、待执行展开、反馈、调用日志与随机流；Object／Location 另保存各自的程序 Q 与学习上下文。
+各 Agent 通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段基础 schema 列表，保留自身程序约束。
 `refinements` 不抽样，也不把贪心偏好当成合法性约束。
+
+表征统一通过 `agent.representation.problem`、`agent.representation.domain`、`agent.representation.mdp` 访问。
 
 公共入口：
 
 | 方法 | 功能 |
 |---|---|
-| `reset(problem)` | 接收本局任务，清执行上下文，保留已学参数与随机流 |
+| `reset(problem)` | 调用 `representation.set_problem(problem)` 绑定本局任务，清执行上下文，保留空间缓存、已学参数与随机流 |
 | `act(state)` | 返回一个物理动作；同一步尚未反馈时重复调用返回同一动作 |
 | `observe(record)` | 消费一次真实反馈，确认 schema 完成，包含最后交付 |
 | `finish_trial(learn=True)` | 成功终局结算，重复调用不重复学习 |
@@ -182,6 +251,10 @@ env = DeliveryEnv(room_map, step_cost=0.1, item_cost=0.0)
 agent = BasicAgent(room_map, step_cost=0.1, item_cost=0.0, seed=0)
 state = env.reset(problem)
 agent.reset(problem)
+# 显式访问 Agent 的任务、符号规则与空间模型。
+representation = agent.representation
+domain = representation.domain
+mdp = representation.mdp
 while not env.terminated:
     state, reward, done, info = env.step(agent.act(state))
     agent.observe(info["record"])
@@ -218,12 +291,12 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 每个 `figures/{basic,object,location}_agent/` 只保留 `task_trajectory.png` 与 `cognitive_map.png`。
 三列是理论、观察、差异；Object／Location 的两行分别是完整交互投影与文档压缩／区域调用投影。
 
-研究定义见 `docs/note/normative-agent.md`；其中物理执行与符号动作的旧关联方式由本次职责拆分替代，
+研究定义见 `docs/note/normative-agent.md`，其中说明了当前 Python 的谓词、动作绑定及执行上下文对应关系。
 程序选择、SR公式、奖励与学习规则仍按该文档执行。`.pddl` 文件仅保留为形式化参考，不由环境加载。
 
-## 7. 本次重构的结果核对
+## 7. 结果核对
 
-以提交 `967bf62` 的代码与当时保存的数据为基线，使用同一批任务、参数和随机种子重跑：
+下表记录既有职责拆分的历史核对：以提交 `967bf62` 的代码与当时保存的数据为基线，使用同一批任务、参数和随机种子重跑：
 
 | Agent | 执行局数 | 物理动作数 | 与重构前比较 |
 |---|---:|---:|---|
@@ -234,7 +307,8 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 比较包含逐步动作、前后状态、成本、奖励、理论图、经验图和覆盖率。
 旧 `Collect` 对应新 `Pickup`；交付目的地改从任务配对读取；这些表示变化经过明确映射后比较。
 另有 72 组对照覆盖不同随机种子、负载成本、非零初始 Q 和连续学习，执行与更新结果全部一致。
-配送流程的测试位于 `tests/delivery`，覆盖环境、三个 Agent 及认知地图；旧任务分类分析及其测试已清理。
+本次 Representation 重构另用同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果全部一致。
+配送流程的测试位于 `tests/delivery`，覆盖环境、表征、三个 Agent 及认知地图；旧任务分类分析及其测试已清理。
 
 “一致”指重构前后结果一致，不表示每个具体任务的有限采样已覆盖全部理论状态。
 新日志只使用物理动作与独立的 Agent 调用记录；主流程脚本已迁移，旧格式日志需重新采集。

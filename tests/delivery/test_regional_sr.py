@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from cognitivemap.agents import SpatialMDP
-from cognitivemap.agents.model import DIRECTIONS
+from cognitivemap.agents.representation import DIRECTIONS
 from cognitivemap.environment import RoomMap
 
 

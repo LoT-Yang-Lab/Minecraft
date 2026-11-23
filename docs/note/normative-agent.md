@@ -80,7 +80,7 @@ $$
 
 $$
 \begin{aligned}
-\operatorname{Action}\bigl(&\mathsf{Collect}(i,z),\\
+\operatorname{Action}\bigl(&\mathsf{Pickup}(i,z),\\
 &\text{Precond: }\mathrm{Uncollected}(i)
  \land\mathrm{At}(\mathrm{agent},z)\land\mathrm{At}(i,z),\\
 &\text{Effect: }\neg\mathrm{Uncollected}(i)
@@ -98,7 +98,18 @@ $$
 \end{aligned}
 $$
 
-For example, $\mathsf{Collect}(A,\mathrm{c1})$ is a ground action, applicable only when A is uncollected and both A and the agent are at c1.
+For example, $\mathsf{Pickup}(A,\mathrm{c1})$ is a ground action, applicable only when A is uncollected and both A and the agent are at c1.
+
+**当前 Python 实现与上述定义的对应关系。** 基础动作统一命名为 Navigate、Pickup、Deliver；CollectItem、CollectAll 等高层程序名保持不变。环境只接受上下左右、PICKUP、DELIVER 六种物理动作；PDDL 表征属于 Agent，符号后继不直接修改环境。
+
+- **谓词与状态：** 每个事实用元组表示，如 `("At", "agent", "c40")`、`("Matched", "a", "goala")`、`("Carrying", "a")`。`Domain.facts(state)` 从当前观察生成不可变 `frozenset`，加入任务配对与地图的静态 In 事实，包括格子到区域的包含关系。它是状态的符号视图，不另外维护可变状态。L0 不属于任何区域；省略地图独立构造 Domain 时不生成 In 事实。
+- **规则模板：** `ActionSchema(name, parameters, preconditions, add_effects, delete_effects)` 保存含变量的规则；`Domain.schemas` 保存三个模板。`Domain.ground(name, *args)` 代入对象常量后生成 `GroundAction(name, args, preconditions, add_effects, delete_effects)`，前提与效果均已绑定。模板与绑定动作是两个不同概念。
+- **检查与推演：** `is_applicable(state, action)` 检查绑定前提；`result(state, action)` 按上述 Result 公式应用删除／添加效果，再返回独立状态字典供规划与理论图使用。二者读取同一份规则。调用方在动作开始时检查一次前提；result 不重复检查。真实执行由环境反馈确认完成，不调用 result 更新盘面。
+- **候选：** `candidate_interactions(state)` 给出 Pickup／Deliver 的绑定候选，候选可以在远处，仍需先导航；它们不等同于当前可执行的交互。高层 CollectItem／DeliverItem 目标由 Agent 执行层组织。
+- **Deliver 的任务特化：** 本文数学定义与参考 `.pddl` 保留 `Deliver(i,h,z)`。Python 使用 `ground("Deliver", i, z)`，按 `matches[i]` 确定 h，再把 `Matched(i,h)` 与 `At(h,z)` 绑定进前提；最终动作参数记录为 `(i,z)`。这省去确定性重复参数，不省略配对检查，也不进行变量搜索。
+- **Navigate 的上下文：** Python 仅绑定起点与终点；R 和 I 从程序与状态读取。区域候选约束保证目标属于 R，区域 SR 在进入区域后限制方向。它们属于执行上下文，不引入额外谓词或动作参数。负载参与空间成本及环境逐步成本。
+
+例如，`domain.schemas["Pickup"]` 是含变量模板，`domain.ground("Pickup", "a", "c19")` 是具体绑定动作。配对来自本局 Problem，地图来自 RoomMap；Representation 组合二者，环境与表征各自使用同一任务配置。
 
 #### 1.2.4 Initial state and goal
 
@@ -147,12 +158,12 @@ $$
 
 Here $r_*>0$ is the arrival reward, $c_{\rm step}>0$ is the step cost, $c_{\rm item}\ge0$ is the per-item carrying cost, and $\gamma$ is the discount factor.
 
-**Task feedback.** The environment supplies a separate task feedback signal. Each successful Collect or Deliver earns one point. Every physical step incurs a fixed step cost and a cost proportional to the number of carried items:
+**Task feedback.** The environment supplies a separate task feedback signal. Each successful Pickup or Deliver earns one point. Every physical step incurs a fixed step cost and a cost proportional to the number of carried items:
 
 $$
 r_{n,t}
 =
-\mathbf1\{\text{successful Collect or Deliver}\}
+\mathbf1\{\text{successful Pickup or Deliver}\}
 -c_{\rm step}
 -c_{\rm item}\operatorname{load}(s_{n,t}).
 $$
@@ -175,7 +186,7 @@ D_n=\bigl((z_{n,t},a_{n,t},z_{n,t+1};s_{n,t},u_{n,t},s_{n,t+1})\bigr)_{t=0}^{T_n
 \qquad D=(D_1,\ldots,D_N).
 $$
 
-$T_n$ counts physical steps through the final delivery. The annotation $u_t$ retains the action schema name and its bound inputs. Preconditions are checked when that action starts. The same Navigate instance labels all its movements until arrival; Collect and Deliver each label one interaction step.
+$T_n$ counts physical steps through the final delivery. The annotation $u_t$ retains the action schema name and its bound inputs. Preconditions are checked when that action starts. The same Navigate instance labels all its movements until arrival; Pickup and Deliver each label one interaction step.
 
 Execution logs retain full action inputs. Behavioral inference uses only observed fields and annotations derived from them; internal inputs such as $R$ remain part of the candidate model's interpretation.
 
@@ -184,15 +195,15 @@ Execution logs retain full action inputs. Behavioral inference uses only observe
 | Current state: $s_t$ | Applicable interactions | Executed action: $u$ | Successor state: $s_{t'}$ |
 |---|---|---|---|
 | $\mathrm{At}(\mathrm{agent},\mathrm{c0})$<br>$\mathrm{Uncollected}(A)\land\mathrm{At}(A,\mathrm{c1})$ | None | $\mathsf{Navigate}(\mathrm{c0},\mathrm{c1};\mathrm{all},\varnothing)$ | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Uncollected}(A)\land\mathrm{At}(A,\mathrm{c1})$ |
-| $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Uncollected}(A)\land\mathrm{At}(A,\mathrm{c1})$ | $\mathsf{Collect}(A,\mathrm{c1})$ | $\mathsf{Collect}(A,\mathrm{c1})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Carrying}(A)$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Uncollected}(A)\land\mathrm{At}(A,\mathrm{c1})$ | $\mathsf{Pickup}(A,\mathrm{c1})$ | $\mathsf{Pickup}(A,\mathrm{c1})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Carrying}(A)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c1})$<br>$\mathrm{Carrying}(A)$ | None | $\mathsf{Navigate}(\mathrm{c1},\mathrm{c2};\mathrm{all},\{A\})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Carrying}(A)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Carrying}(A)$ | $\mathsf{Deliver}(A,\mathrm{goalA},\mathrm{c2})$ | $\mathsf{Deliver}(A,\mathrm{goalA},\mathrm{c2})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Delivered}(A)\land\mathrm{At}(A,\mathrm{c2})$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c2})$<br>$\mathrm{Uncollected}(B)\land\mathrm{At}(B,\mathrm{c4})$ | None | $\mathsf{Navigate}(\mathrm{c2},\mathrm{c4};\mathrm{all},\varnothing)$ | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Uncollected}(B)\land\mathrm{At}(B,\mathrm{c4})$ |
-| $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Uncollected}(B)\land\mathrm{At}(B,\mathrm{c4})$ | $\mathsf{Collect}(B,\mathrm{c4})$ | $\mathsf{Collect}(B,\mathrm{c4})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Carrying}(B)$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Uncollected}(B)\land\mathrm{At}(B,\mathrm{c4})$ | $\mathsf{Pickup}(B,\mathrm{c4})$ | $\mathsf{Pickup}(B,\mathrm{c4})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Carrying}(B)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c4})$<br>$\mathrm{Carrying}(B)$ | None | $\mathsf{Navigate}(\mathrm{c4},\mathrm{c5};\mathrm{all},\{B\})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Carrying}(B)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Carrying}(B)$ | $\mathsf{Deliver}(B,\mathrm{goalB},\mathrm{c5})$ | $\mathsf{Deliver}(B,\mathrm{goalB},\mathrm{c5})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Delivered}(B)\land\mathrm{At}(B,\mathrm{c5})$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c5})$<br>$\mathrm{Uncollected}(C)\land\mathrm{At}(C,\mathrm{c7})$ | None | $\mathsf{Navigate}(\mathrm{c5},\mathrm{c7};\mathrm{all},\varnothing)$ | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Uncollected}(C)\land\mathrm{At}(C,\mathrm{c7})$ |
-| $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Uncollected}(C)\land\mathrm{At}(C,\mathrm{c7})$ | $\mathsf{Collect}(C,\mathrm{c7})$ | $\mathsf{Collect}(C,\mathrm{c7})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Carrying}(C)$ |
+| $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Uncollected}(C)\land\mathrm{At}(C,\mathrm{c7})$ | $\mathsf{Pickup}(C,\mathrm{c7})$ | $\mathsf{Pickup}(C,\mathrm{c7})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Carrying}(C)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c7})$<br>$\mathrm{Carrying}(C)$ | None | $\mathsf{Navigate}(\mathrm{c7},\mathrm{c8};\mathrm{all},\{C\})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Carrying}(C)$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Carrying}(C)$ | $\mathsf{Deliver}(C,\mathrm{goalC},\mathrm{c8})$ | $\mathsf{Deliver}(C,\mathrm{goalC},\mathrm{c8})$ | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Delivered}(C)\land\mathrm{At}(C,\mathrm{c8})$ |
 | $\mathrm{At}(\mathrm{agent},\mathrm{c8})$<br>$\mathrm{Delivered}(A)$<br>$\mathrm{Delivered}(B)$<br>$\mathrm{Delivered}(C)$ | None | Stop: $G$ holds | — |
@@ -227,7 +238,7 @@ $$
 &\text{Precond: }\mathrm{Uncollected}(i)\land\mathrm{At}(i,z_1)
 \land\mathrm{At}(\mathrm{agent},z_0)\\
 &\qquad\land\bigl(R=\mathrm{all}\lor\mathrm{In}(z_1,R)\bigr),\\
-&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;R,I),\ \mathsf{Collect}(i,z_1)]\bigr).
+&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;R,I),\ \mathsf{Pickup}(i,z_1)]\bigr).
 \end{aligned}
 $$
 
@@ -241,13 +252,13 @@ $$
 \end{aligned}
 $$
 
-Here $z_0$ is the agent's current cell; $z_1$ is the item's cell or its matched destination's cell. The item and target bindings remain fixed during execution. CollectItem returns after Collect establishes $\mathrm{Carrying}(i)$; DeliverItem returns after Deliver establishes $\mathrm{Delivered}(i)$. A Delivered item admits neither program. When these expansions appear inside a larger refinement, they complete an internal step and resume that parent.
+Here $z_0$ is the agent's current cell; $z_1$ is the item's cell or its matched destination's cell. The item and target bindings remain fixed during execution. CollectItem returns after Pickup establishes $\mathrm{Carrying}(i)$; DeliverItem returns after Deliver establishes $\mathrm{Delivered}(i)$. A Delivered item admits neither program. When these expansions appear inside a larger refinement, they complete an internal step and resume that parent.
 
 #### 2.1.2 Object-oriented agent
 
 Object-oriented selects Package or Batch once at trial onset and executes it until the trial goal holds.
 
-**Package.** Collect and deliver one item before proceeding to another. Each repetition binds an uncollected item $i$ and retains that binding through both steps:
+**Package.** Pick up and deliver one item before proceeding to another. Each repetition binds an uncollected item $i$ and retains that binding through both steps:
 
 $$
 \operatorname{Refinement}\bigl(\mathsf{Package},\
@@ -262,7 +273,7 @@ $$
 
 DeliverItem is refined after CollectItem completes, using the updated state and carried-item set. Package returns when $G$ holds.
 
-**Batch.** Collect every item, then deliver every item. CollectAll and DeliverAll are internal stages of this program:
+**Batch.** Pick up every item, then deliver every item. CollectAll and DeliverAll are internal stages of this program:
 
 $$
 \operatorname{Refinement}\bigl(\mathsf{Batch},\
@@ -314,7 +325,7 @@ $$
 
 HasWork is evaluated from the current state facts, independently of the agent's position. It is not a stored fluent and does not appear in action effects. Its truth is recomputed after each interaction.
 
-**WorkInRoom$(L)$.** Collect or deliver an eligible item whose interaction target lies in room $L$, then continue in the same room:
+**WorkInRoom$(L)$.** Pick up or deliver an eligible item whose interaction target lies in room $L$, then continue in the same room:
 
 $$
 \begin{aligned}
@@ -405,11 +416,11 @@ $$
 
 Ties are selected uniformly; all other directions have probability zero. Recompute scores at each cell using the active domain $R_t$ from Section 1.3. The SR predicts the reference policy in that domain; actual movement follows this greedy policy. Shared navigation parameters are $\theta_O=(r_*,\gamma)$, with task costs supplied by the environment.
 
-Navigate returns on arrival, after which the program executes its specified Collect or Deliver. If already at the target, navigation takes no step; interaction still takes one. Passing another interaction cell does not change the bound target.
+Navigate returns on arrival, after which the program executes its specified Pickup or Deliver. If already at the target, navigation takes no step; interaction still takes one. Passing another interaction cell does not change the bound target.
 
 ### 2.3 Cognitive map
 
-**A cognitive graph is the search graph induced by PDDL states, action schemas and the agent's program library.** Each node records a PDDL state $s$ together with the active program and its unfinished refinement, including bound objects and rooms. Each search edge applies a ground Navigate action followed by a ground Collect or Deliver action permitted by that refinement. Their effects determine the next PDDL state through Result and advance the program. Basic expands feasible CollectItem and DeliverItem instances; the other agents expand their selected program.
+**A cognitive graph is the search graph induced by PDDL states, action schemas and the agent's program library.** Each node records a PDDL state $s$ together with the active program and its unfinished refinement, including bound objects and rooms. Each search edge applies a ground Navigate action followed by a ground Pickup or Deliver action permitted by that refinement. Their effects determine the next PDDL state through Result and advance the program. Basic expands feasible CollectItem and DeliverItem instances; the other agents expand their selected program.
 
 Identical ground-action sequences with the same remaining refinement are counted once; different object bindings remain distinct. The graphs below are display projections of this graph.
 
@@ -423,11 +434,11 @@ In the Basic view, each collection/delivery edge expands into navigation and one
 
 **Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The counts apply to the illustrated layout. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
 
-**Action schemas alone.** Without program refinements, applicable ground Navigate, Collect and Deliver actions directly connect task states. Position remains explicit: Navigate changes the agent's cell while preserving item progress; Collect and Deliver change progress only at their required interaction cells. This defines a transition graph without imposing a choice policy or compulsory interaction.
+**Action schemas alone.** Without program refinements, applicable ground Navigate, Pickup and Deliver actions directly connect task states. Position remains explicit: Navigate changes the agent's cell while preserving item progress; Pickup and Deliver change progress only at their required interaction cells. This defines a transition graph without imposing a choice policy or compulsory interaction.
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
+**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Pickup at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
 
 ## 3. Agent computation
 
@@ -484,7 +495,7 @@ Values start at $Q_1(g)=0$ and persist across trials and blocks within a trainin
 
 All agents search the [cognitive map](#23-cognitive-map) using **cost-ordered beam search**.
 
-**Search cost.** For an edge $e$, predict its navigation and final Collect or Deliver in the task model using the policy in Section 2.2, and sum the environment's step and carrying costs. This defines $c(e)$; if maximum-scoring moves tie, use the mean over the policy's tie choices. The target and carried-item set are supplied by the ground Navigate action, with regional switching as in Section 1.3. Rewards do not enter this cost.
+**Search cost.** For an edge $e$, predict its navigation and final Pickup or Deliver in the task model using the policy in Section 2.2, and sum the environment's step and carrying costs. This defines $c(e)$; if maximum-scoring moves tie, use the mean over the policy's tie choices. The target and carried-item set are supplied by the ground Navigate action, with regional switching as in Section 1.3. Rewards do not enter this cost.
 
 **Search algorithm.** Initialize $C(v_0)=0$. Repeatedly remove the frontier node with lowest accumulated cost. If it satisfies the search endpoint, recover its path; otherwise expand its permitted edges and assign
 

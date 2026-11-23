@@ -217,12 +217,12 @@ def test_theoretical_expansion_preserves_problem_environment_and_random_stream(a
     env = DeliveryEnv(MAP)
     env.reset(problem)
     before = deepcopy((problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state))
-    sr = agent.mdp.sr_matrix.copy()
-    first = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
-    second = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
+    sr = agent.representation.mdp.sr_matrix.copy()
+    first = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.representation.mdp)
+    second = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.representation.mdp)
     assert first == second
     assert (problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state) == before
-    np.testing.assert_array_equal(agent.mdp.sr_matrix, sr)
+    np.testing.assert_array_equal(agent.representation.mdp.sr_matrix, sr)
 
 
 @pytest.mark.parametrize("seed,schema", [(0, "Batch"), (2, "Package")])

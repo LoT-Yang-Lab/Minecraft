@@ -19,7 +19,7 @@ import gzip
 
 import numpy as np
 
-from cognitivemap.agents import ActionSchema, BasicAgent, Domain
+from cognitivemap.agents import Domain, Representation
 from cognitivemap.environment import Problem, RoomMap
 
 
@@ -83,23 +83,23 @@ def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0):
             progress = state["progress"][item]
             if progress == 0:
                 program, target_pos = "CollectItem", state["item_positions"][item]
-                interaction = ActionSchema("Pickup", (item, f"c{target_pos}"))
+                interaction = domain.ground("Pickup", item, f"c{target_pos}")
             elif progress == 1:
                 program, target_pos = "DeliverItem", state["target_positions"][destination]
-                interaction = ActionSchema("Deliver", (item, f"c{target_pos}"))
+                interaction = domain.ground("Deliver", item, f"c{target_pos}")
             else:
                 continue
-            navigation = ActionSchema("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
+            navigation = domain.ground("Navigate", f'c{state["player_pos"]}', f"c{target_pos}")
             # 推演在独立盘面上完成整段逻辑操作，不修改环境或原问题。
-            arrived = domain.predict(state, navigation)
-            successor = domain.predict(arrived, interaction)
+            arrived = domain.result(state, navigation)
+            successor = domain.result(arrived, interaction)
             target = _node(successor)
             if target["id"] not in nodes:
                 nodes[target["id"]] = target
                 pending.append(target)
             # expected_steps 解的是实际 SR 导航策略的平均到达时间；并列方向
             # 会均匀选择，因此这里不是任选一条路径，也不是几何最短距离。
-            movement = float(mdp.expected_steps(target_pos, step_cost, item_cost, len(carried))[state["player_pos"]])
+            movement = float(mdp.expected_steps(target_pos)[state["player_pos"]])
             edge = _edge(source, target, program, item)
             edge.update(
                 refinement=[
@@ -175,8 +175,9 @@ def generate_theory(data_dir):
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
-    room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
-    mdp = BasicAgent(room_map, gamma=settings["gamma"], arrival_reward=settings["arrival_reward"]).mdp
+    room_map = RoomMap(shared["layout"])
+    domain = Domain(shared["matches"], room_map)
+    mdp = Representation(room_map, gamma=settings["gamma"], arrival_reward=settings["arrival_reward"]).mdp
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file,
         gzip.open(data_dir / "theoretical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as output,

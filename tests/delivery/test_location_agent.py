@@ -25,7 +25,7 @@ def make_env(initial_state=None, **costs):
 
 def act(agent, env):
     """首次接入任务，此后的动作只依赖盘面观察。"""
-    if agent.problem is None:
+    if agent.representation.problem is None:
         agent.reset(env.problem)
     return agent.act(env.state)
 
@@ -104,8 +104,8 @@ def test_room_commitment_starts_after_first_interaction_and_clears_new_delivery(
     a, b, c = (state["item_positions"][item] for item in "abc")
     goala = state["target_positions"]["goala"]
     predicted = {a: 1, b: 2, c: 3}
-    forecast = Mock(side_effect=lambda target, *args, **kwargs: np.full(90, predicted[target], dtype=float))
-    monkeypatch.setattr(agent.mdp, "expected_steps", forecast)
+    forecast = Mock(side_effect=lambda target, region: np.full(90, predicted[target], dtype=float))
+    monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
     action = act(agent, env)
     assert agent.room is None and agent.decisions[0]["room"] is None
     assert {candidate["room"] for candidate in agent.decisions[0]["candidates"]} == {"L1", "L2"}
@@ -284,10 +284,10 @@ def test_unused_region_values_are_unchanged_and_reset_keeps_learning_and_rng():
     report = agent.finish_trial(learn=True)
     assert report["programs"] == ["R1"]
     np.testing.assert_allclose(agent.q, [1 + 0.5 * (env.total_reward - 1), 2, 3])
-    navigator, rng, q = agent.mdp, agent.rng, agent.q.copy()
+    navigator, rng, q = agent.representation.mdp, agent.rng, agent.q.copy()
     random_state = deepcopy(rng.bit_generator.state)
     agent.reset(env.problem)
-    assert agent.mdp is navigator and agent.rng is rng and agent.rng.bit_generator.state == random_state
+    assert agent.representation.mdp is navigator and agent.rng is rng and agent.rng.bit_generator.state == random_state
     np.testing.assert_array_equal(agent.q, q)
     assert agent.region is agent.room is agent.program is agent.target is agent.interaction is agent.phase is None
     assert agent.learning is None and agent.decisions == agent.selections == agent.region_calls == []
@@ -328,7 +328,7 @@ def test_observe_rejects_duplicate_feedback_and_reset_starts_a_new_trial():
     env.reset(env.problem)
     agent.reset(env.problem)
     assert agent.records == agent.action_schemas == agent.region_calls == []
-    assert agent.action_schema is None
+    assert agent.ground_action is None
     with pytest.raises(ValueError, match="反馈"):
         agent.observe(record)
     assert agent.finish_trial(learn=True) is None

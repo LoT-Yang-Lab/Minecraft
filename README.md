@@ -15,8 +15,8 @@ python script/run_task.py
 | 目录或模块 | 职责 |
 |---|---|
 | [environment](src/cognitivemap/environment/) | `RoomMap` 地图与移动、`Problem` 任务、`DeliveryEnv` 物理执行及轨迹绘图 |
-| [agents/base.py](src/cognitivemap/agents/base.py) | `BaseAgent` 共同执行器 |
-| [agents/model.py](src/cognitivemap/agents/model.py) | `ActionSchema`、`Domain`、`SpatialMDP` 内部表征 |
+| [agents/representation.py](src/cognitivemap/agents/representation.py) | `Representation`：组合 PDDL 符号表征 `Domain` 与空间 `SpatialMDP`；`ActionSchema` 定义规则模板，`GroundAction` 表示绑定动作 |
+| [agents/execution.py](src/cognitivemap/agents/execution.py) | 共享执行函数：目标组织、B=1 选择、展开、物理动作与反馈 |
 | [agents/basic.py](src/cognitivemap/agents/basic.py) | `BasicAgent`：每次交互后选择取送工作 |
 | [agents/object.py](src/cognitivemap/agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
 | [agents/location.py](src/cognitivemap/agents/location.py) | `LocationAgent`：区域／房间程序 |
@@ -41,13 +41,29 @@ state = env.reset(problem)
 # state包含player_pos、item_positions、target_positions、progress。
 agent = BasicAgent(room_map, gamma=0.9, arrival_reward=1.0, seed=0)
 agent.reset(problem)
+# 三个独立 Agent 都显式持有自己的 Representation。
+# 任务、符号模型与空间模型统一从 representation 读取。
+representation = agent.representation
+initial_state = representation.problem.initial_state
+domain = representation.domain
+mdp = representation.mdp
 while not env.terminated:
     state, reward, terminated, info = env.step(agent.act(state))
     agent.observe(info["record"])
 agent.finish_trial(learn=False)
 ```
 
-Problem不持有地图；地图归属只保存在RoomMap，配对保存在Problem。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。PDDL组合类与运行时事实集合已移除，两份`.pddl`文件保留为形式化参考。
+Problem不持有地图；地图归属只保存在RoomMap，配对保存在Problem。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。两份`.pddl`文件保留为形式化参考，环境不加载它们。
+
+`BasicAgent`、`ObjectAgent`、`LocationAgent` 是三个独立类，均显式持有 `self.representation`。
+`Representation(room_map, gamma, arrival_reward)` 组合 PDDL 符号表征与 MDP：初始化时任务和 Domain 未绑定，
+`agent.reset(problem)` 通过 `representation.set_problem(problem)` 绑定初态、目标、配对并创建 Domain，复用已有 MDP／SR 缓存。
+Domain 只给出基础 Pickup／Deliver 候选；共享执行函数把候选组织成 CollectItem／DeliverItem 目标，
+负责 B=1 比较、展开和执行反馈；各 Agent 决定独有的程序约束与学习。Representation 不保存执行日志、随机流或 Q。
+
+Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态。`facts(state)` 从观察生成不可变事实集合；
+`schemas` 保存三个规则模板，`ground()` 绑定为具体动作，`is_applicable()` 检查前提，`result()` 计算理论后继。
+符号状态由当前观察派生，真实盘面始终由环境执行物理动作推进。详见[表征与谓词说明](src/cognitivemap/README.md#显式谓词规则模板与绑定动作)。
 
 默认地图十个3×3房间、十五对一步门传送；每步成本0.1、成功交互得1分。Basic在每次交互后比较下一段“导航＋交互”的期望成本，采用默认B=1局部选择，并用单目标SR逐步导航。Basic没有Q或学习更新。入口输出实际程序、事件、动作、步数与收益，并保存环境轨迹和`agent_trace.json`决策记录。完整中文说明见[模块文档](src/cognitivemap/README.md)。
 
@@ -159,4 +175,4 @@ Location额外覆盖诊断归入`script/bak/`。
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest
 ```
 
-`tests/delivery/`验证配送环境、三个Agent及认知地图。`docs/note/`保留研究定义与参考材料。
+`tests/delivery/`验证配送环境、表征、三个Agent及认知地图。本次 Representation 重构另以同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务；执行与更新结果均与基线一致。`docs/note/`保留研究定义与参考材料。

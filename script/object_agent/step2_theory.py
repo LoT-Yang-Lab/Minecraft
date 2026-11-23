@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agents import Domain, ObjectAgent
+from cognitivemap.agents import Domain, Representation
 from cognitivemap.environment import Problem, RoomMap
 from script.basic_agent.step2_theory import build_theoretical_graph as build_basic_graph
 
@@ -186,18 +186,17 @@ def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0, 
 def generate_theory(data_dir):
     """逐任务写入两种程序的理论图，使用步骤3保存的同一套地图与数值参数。
 
-    ObjectAgent 在这里仅提供与执行端一致的 SR 导航器；不会调用 act、学习或采样。
+    Representation 在这里提供与执行端一致的 SR 导航器；不会调用 act、学习或采样。
     理论输出每行对应一题，顺序与 tasks.jsonl 相同，供步骤5逐题核对。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
-    room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
-    agent = ObjectAgent(
+    room_map = RoomMap(shared["layout"])
+    domain = Domain(shared["matches"], room_map)
+    representation = Representation(
         room_map,
         gamma=settings["gamma"],
         arrival_reward=settings["arrival_reward"],
-        alpha=settings["alpha"],
-        beta=settings["beta"],
     )
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file,
@@ -208,7 +207,7 @@ def generate_theory(data_dir):
             graph = build_theoretical_graph(
                 Problem(**payload),
                 domain,
-                agent.mdp,
+                representation.mdp,
                 settings["step_cost"],
                 settings["item_cost"],
                 q=settings["initial_q"],

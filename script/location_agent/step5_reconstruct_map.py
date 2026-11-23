@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agents import ActionSchema, Domain, SpatialMDP
+from cognitivemap.agents import Domain, SpatialMDP
 from cognitivemap.environment import Problem, RoomMap
 from script.basic_agent.step5_reconstruct_map import completed_event, compare_graphs as compare_basic_graphs
 from script.location_agent.step2_theory import _after_interaction, _edge, _node, _work
@@ -47,7 +47,7 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
     full 的边结束于成功取送；compressed 的边对应实际完成的区域调用。
     每局独立恢复上下文，调用前的接近移动计入所属区域；未结束片段只记录为不完整。
     """
-    domain = Domain(problem.matches) if domain is None else domain
+    domain = Domain(problem.matches, room_map) if domain is None else domain
     root = _node(problem.initial_state)
     graphs = {
         level: {
@@ -140,7 +140,7 @@ def compare_graphs(theory, empirical):
 
 def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_cost=0.0, domain=None):
     """分别核对环境物理反馈与 Agent 调用承诺；检查只评价日志，不补经验边。"""
-    domain = Domain(problem.matches) if domain is None else domain
+    domain = Domain(problem.matches, room_map) if domain is None else domain
     issues, movement_steps, consistent_moves = [], 0, 0
     for trial in trials:
         steps = trial["steps"]
@@ -212,9 +212,7 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
                     if region not in room_map.region_cells or target not in room_map.region_cells[region]:
                         issue("target_outside_region", index)
                     else:
-                        probabilities = navigator.action_probabilities(
-                            state["player_pos"], target, step_cost, item_cost, load, region=region
-                        )
+                        probabilities = navigator.action_probabilities(state["player_pos"], target, region=region)
                         if probabilities[DIRECTIONS.index(kind)] > 0:
                             consistent_moves += 1
                         else:
@@ -229,13 +227,15 @@ def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_co
                     issue("region_call_boundary", index)
             elif kind in ("PICKUP", "DELIVER"):
                 name = "Pickup" if kind == "PICKUP" else "Deliver"
-                action_schema = ActionSchema(name, (item, f'c{state["player_pos"]}'))
-                if item not in domain.matches or not domain.applicable(state, action_schema):
+                action_args = (item, f'c{state["player_pos"]}')
+                # 先确认日志中的物品存在，再将规则模板绑定为具体动作；非法日志仍记为审计问题。
+                ground_action = domain.ground(name, *action_args) if item in domain.matches else None
+                if ground_action is None or not domain.is_applicable(state, ground_action):
                     issue("illegal_interaction", index)
                 else:
-                    next_state = domain.predict(state, action_schema)
+                    next_state = domain.result(state, ground_action)
                     expected_reward += 1.0
-                if schema is None or schema["name"] != name or tuple(schema["args"]) != action_schema.args:
+                if schema is None or schema["name"] != name or tuple(schema["args"]) != action_args:
                     issue("interaction_schema", index)
                 target_room = room_map.cell_rooms[state["player_pos"]]
                 if room_map.room_regions.get(target_room) != region:
@@ -423,7 +423,7 @@ def rebuild_analysis(data_dir):
         # 第4步按任务连续写入，groupby 读到同一道题的所有重复局；理论文件保持同一任务顺序。
         for task_index, (task_id, group) in enumerate(groupby(map(json.loads, logs), key=lambda row: row["task_id"])):
             trials, problem = list(group), tasks[task_id]
-            domain = Domain(problem.matches)
+            domain = Domain(problem.matches, room_map)
             empirical = reconstruct_graph(problem, trials, room_map, domain)
             empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
             # 到这里经验图已经凭物理反馈和实际调用区间构建完毕；理论从此处起只用于后验比较。

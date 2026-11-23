@@ -25,7 +25,7 @@ def make_env(initial_state=None, **costs):
 
 def run_trial(agent, env):
     """外部调用方执行真实动作，同时检查局内价值和已经选择的程序保持不变。"""
-    if agent.problem is None:
+    if agent.representation.problem is None:
         agent.reset(env.problem)
     frozen = agent.q.copy()
     for _ in range(500):
@@ -114,8 +114,8 @@ def test_package_chooses_next_collect_cost_and_keeps_item_until_delivery(monkeyp
     agent.reset(env.problem)
     # A 取件最近但配送极远。B=1 只能比较下一条取件边，不能偷看完整 AB 路线。
     predicted = {19: 1, 43: 2, 79: 3, 4: 1000, 64: 0, 61: 0}
-    forecast = Mock(side_effect=lambda target, *args: np.full(90, predicted[target], dtype=float))
-    monkeypatch.setattr(agent.mdp, "expected_steps", forecast)
+    forecast = Mock(side_effect=lambda target, region: np.full(90, predicted[target], dtype=float))
+    monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
     finish_first_interaction(agent, env)
     first = agent.decisions[0]
     assert agent.schema == "Package"
@@ -161,7 +161,9 @@ def test_bound_navigation_target_is_not_changed_when_passing_another_item(monkey
     initial["item_positions"].update(a=19, b=25)
     env, agent = make_env(initial), ObjectAgent(MAP, seed=0)
     agent.reset(env.problem)
-    monkeypatch.setattr(agent.mdp, "expected_steps", lambda target, *args: np.full(90, 1 if target == 19 else 100))
+    monkeypatch.setattr(
+        agent.representation.mdp, "expected_steps", lambda target, region: np.full(90, 1 if target == 19 else 100)
+    )
     for _ in range(100):
         action = agent.act(env.state)
         assert agent.target == 19 and agent.item == "a" and len(agent.decisions) == 1
@@ -254,17 +256,17 @@ def test_reset_retains_q_spatial_model_and_rng_but_clears_execution_and_logs():
     agent.q[:] = [0.5, -0.7]
     _, _, _, info = env.step(agent.act(env.state))
     agent.observe(info["record"])
-    mdp, matrix, rng = agent.mdp, agent.mdp.sr_matrix, agent.rng
+    mdp, matrix, rng = agent.representation.mdp, agent.representation.mdp.sr_matrix, agent.rng
     random_state, q = deepcopy(rng.bit_generator.state), agent.q.copy()
     assert agent.schema is not None and agent.selection is not None and agent.decisions and agent.records
     agent.reset(env.problem)
     np.testing.assert_array_equal(agent.q, q)
-    assert agent.mdp is mdp and agent.mdp.sr_matrix is matrix and agent.rng is rng
+    assert agent.representation.mdp is mdp and agent.representation.mdp.sr_matrix is matrix and agent.rng is rng
     assert agent.rng.bit_generator.state == random_state
     assert agent.schema is agent.stage is agent.item is agent.target is agent.interaction is agent.phase is None
     assert agent.selection is None and agent.learning is None
     assert agent.decisions == agent.records == agent.action_schemas == []
-    assert agent.action_schema is None and agent.last_interaction is None
+    assert agent.ground_action is None and agent.last_interaction is None
 
 
 def test_seed_reproduces_schema_targets_and_actual_actions():

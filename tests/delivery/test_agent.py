@@ -45,7 +45,7 @@ def make_env(initial_state=None, **costs):
 
 def run_agent(agent, env):
     """调用方独占物理执行；act 可以绑定操作，但不能更新盘面或累计反馈。"""
-    if agent.problem is None:
+    if agent.representation.problem is None:
         agent.reset(env.problem)
     for _ in range(500):
         if env.terminated:
@@ -100,6 +100,19 @@ def test_sr_action_values_include_arrival_and_discounted_pre_action_carrying_cos
     assert np.isneginf(corridor[[0, 1, 2]]).all()
 
 
+@pytest.mark.parametrize(
+    "arrival_reward,step_cost,item_cost,load",
+    [(0.01, 0, 0, 0), (2, 0.2, 0.3, 2), (5, 10, 1, 6)],
+)
+def test_navigation_policy_agrees_with_cost_scaled_action_values(arrival_reward, step_cost, item_cost, load):
+    """到达奖励和移动/负载成本改变价值大小，不能改变当前 SR 导航的方向偏好。"""
+    mdp = SpatialMDP(TinyMap(), arrival_reward=arrival_reward)
+    for position in (0, 4):
+        values = mdp.action_values(position, 3, step_cost=step_cost, item_cost=item_cost, load=load)
+        best = values == values.max()
+        np.testing.assert_array_equal(mdp.action_probabilities(position, 3), best / best.sum())
+
+
 def test_argmax_policy_is_uniform_for_symmetric_moves_and_stops_at_target():
     room_map = RoomMap({"size": [3, 3], "rooms": {"L0": [1, 1]}, "regions": {}, "doors": []})
     mdp = SpatialMDP(room_map)
@@ -145,7 +158,7 @@ def test_expected_steps_follow_sr_greedy_policy_instead_of_map_shortest_paths():
 @pytest.mark.parametrize("target", [4, 19, 43])
 def test_expected_steps_satisfy_absorbing_equation_for_actual_uniform_argmax_policy(target):
     mdp = SpatialMDP(MAP)
-    expected = mdp.expected_steps(target, step_cost=0.2, item_cost=0.3, load=2)
+    expected = mdp.expected_steps(target)
     assert expected.shape == (90,) and np.isfinite(expected).all()
     assert expected[target] == 0
     for position in range(90):
@@ -173,12 +186,12 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     agent.reset(env.problem)
     estimates = {4: 8.0, 43: 2.0}
 
-    def expected_steps(target, step_cost=0.1, item_cost=0, load=0):
-        assert (step_cost, item_cost, load) == (0.2, 0.3, 1)
+    def expected_steps(target, region):
+        assert region == "all"
         return np.full(90, estimates[target])
 
     forecast = Mock(side_effect=expected_steps)
-    monkeypatch.setattr(agent.mdp, "expected_steps", forecast)
+    monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
     action = agent.act(env.state)
     assert action.kind in MAP.actions(env.player_pos)
     decision = agent.decisions[0]
@@ -237,10 +250,10 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     env.state["player_pos"] = target
     agent = BasicAgent(MAP, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
-    applicable = Mock(wraps=agent.domain.applicable)
+    applicable = Mock(wraps=agent.representation.domain.is_applicable)
     predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
-    monkeypatch.setattr(agent.domain, "applicable", applicable)
-    monkeypatch.setattr(agent.domain, "predict", predict)
+    monkeypatch.setattr(agent.representation.domain, "is_applicable", applicable)
+    monkeypatch.setattr(agent.representation.domain, "result", predict)
     action = agent.act(env.state)
     assert action == Action("PICKUP" if progress == 0 else "DELIVER", "a") and not env.history
     assert agent.target == target and agent.phase == "interact"
@@ -260,7 +273,7 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     agent.observe(info["record"])
     predict.assert_not_called()
     assert applicable.call_count == 2 and len(env.history) == len(agent.records) == 1
-    assert agent.action_schemas[1]["end_step"] == 1 and agent.action_schema is None
+    assert agent.action_schemas[1]["end_step"] == 1 and agent.ground_action is None
     assert sum(value == 1 for value in env.history[0].state["progress"].values()) == progress
     assert env.history[0].cost == pytest.approx(0.2 + 0.3 * progress)
     assert env.state["progress"]["a"] == progress + 1
@@ -277,7 +290,9 @@ def test_basic_keeps_bound_target_when_passing_another_collectable_item(monkeypa
     env, agent = make_env(initial), BasicAgent(MAP, seed=0)
     agent.reset(env.problem)
     monkeypatch.setattr(
-        agent.mdp, "expected_steps", lambda target, *args, **kwargs: np.full(90, 1 if target == 19 else 100)
+        agent.representation.mdp,
+        "expected_steps",
+        lambda target, region: np.full(90, 1 if target == 19 else 100),
     )
     while not env.history or env.history[-1].action.kind not in ("PICKUP", "DELIVER"):
         action = agent.act(env.state)
@@ -296,10 +311,10 @@ def test_basic_keeps_bound_target_when_passing_another_collectable_item(monkeypa
 def test_complete_basic_trial_checks_schemas_and_confirms_them_from_real_feedback(monkeypatch):
     env, agent = make_env(item_cost=0.2), BasicAgent(MAP, seed=0, item_cost=0.2)
     agent.reset(env.problem)
-    applicable = Mock(wraps=agent.domain.applicable)
+    applicable = Mock(wraps=agent.representation.domain.is_applicable)
     predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
-    monkeypatch.setattr(agent.domain, "applicable", applicable)
-    monkeypatch.setattr(agent.domain, "predict", predict)
+    monkeypatch.setattr(agent.representation.domain, "is_applicable", applicable)
+    monkeypatch.setattr(agent.representation.domain, "result", predict)
     run_agent(agent, env)
     assert env.progress == (2, 2, 2) and len(agent.decisions) == 6
     predict.assert_not_called()
@@ -354,13 +369,13 @@ def test_reset_clears_binding_and_log_but_keeps_spatial_representation_and_rando
     agent.reset(env.problem)
     _, _, _, info = env.step(agent.act(env.state))
     agent.observe(info["record"])
-    mdp, sr, rng = agent.mdp, agent.mdp.sr_matrix, agent.rng
+    mdp, sr, rng = agent.representation.mdp, agent.representation.mdp.sr_matrix, agent.rng
     random_state = deepcopy(rng.bit_generator.state)
     assert agent.records and agent.decisions and agent.target is not None and agent.interaction is not None
     agent.reset(env.problem)
     assert agent.program is agent.target is agent.interaction is agent.phase is None
     assert agent.decisions == agent.records == agent.action_schemas == []
-    assert agent.action_schema is None and agent.last_interaction is None
-    assert agent.mdp is mdp and agent.mdp.sr_matrix is sr and agent.rng is rng
+    assert agent.ground_action is None and agent.last_interaction is None
+    assert agent.representation.mdp is mdp and agent.representation.mdp.sr_matrix is sr and agent.rng is rng
     assert agent.rng.bit_generator.state == random_state
     assert not any(hasattr(agent, name) for name in ("Q", "q", "q_values"))

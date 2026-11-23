@@ -3,15 +3,17 @@
 每个脚本只负责一个阶段，可以在编辑器中直接运行，默认路径相对于项目根目录确定。
 固定参数单例与批量分析分开；批量步骤不会隐式调用前后阶段。
 
-实现位于 [`agents/basic.py`](../../src/cognitivemap/agents/basic.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+独立 Agent 实现位于 [`agents/basic.py`](../../src/cognitivemap/agents/basic.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import BasicAgent`；环境与任务从 `cognitivemap.environment` 导入。
+Basic 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
+`reset(problem)` 绑定本局任务并保留空间缓存，执行日志与随机流由 Basic 自己管理。
 
 ## 一、固定参数运行示例
 
 运行 `step1_example.py`，读取 `data/maps/rooms_pddl_001/` 的默认地图和问题，
 使用固定 SR 参数执行一局任务，打印程序、交互、动作、成本与最终进度。
 
-- 记录保存到 `data/delivery_run/`：任务配置、真实动作轨迹、Agent 决策和 ActionSchema 调用。
+- 记录保存到 `data/delivery_run/`：任务配置、真实动作轨迹、Agent 决策和绑定动作调用。
 - 任务与轨迹图保存到 `figures/basic_agent/task_trajectory.png`。
 - 参数及输入输出目录可以通过 `--help` 查看并修改。
 
@@ -56,21 +58,24 @@ python script/basic_agent/step6_plot.py
 第2、4步只读取第3步落盘的参数，避免理论和真实执行采用不同设置。
 
 Basic 每次选择 SR 期望成本最小的合法取送程序，并列均匀选择；完成一次交互后再选择。
+基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver；
+共享执行函数将其组织成 CollectItem／DeliverItem 目标并负责 B=1 选择、展开与执行反馈，Basic 不学习程序 Q。
 理论图展开全部合法取送顺序，不仅保留贪心策略支持的边。标准三物品问题的共同进度图
 包含27个节点、54条边、90条完整合法事件顺序。
 
 环境只接收六种真实 `Action`：`UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP(item)`、
 `DELIVER(item)`。任务的初态、目标和配对来自 `Problem`；环境通过 `reset(problem)`
 开始一局。Agent 单独接收任务，读取 `state` 输出动作，再通过 `observe(record)`
-接收实际反馈。`Navigate`、`Pickup`、`Deliver` 是 Agent 内部的 `ActionSchema`，
-调用区间与决策保存在独立日志中；环境不执行这些规划描述。
+接收实际反馈。`ActionSchema` 表示 Navigate／Pickup／Deliver 规则模板，
+`domain.ground()` 生成带具体对象的 `GroundAction`；绑定动作调用区间与决策保存在独立日志中。
+`domain.facts(state)` 从观察生成显式谓词，环境不执行这些规划描述。
 
 ## 四、从日志恢复和比较
 
 第5步先以任务初态与真实物理步骤重建经验图，再读取理论图作比较。
 重建仅使用真实动作及前后 `progress` 差分识别成功的 Pickup / Deliver，
-不从 Agent 的 ActionSchema、候选、SR 或理论图补边。逐步日志只含动作、
-前后状态、成本、奖励和终止标志；理论展开使用 `Domain.predict`，不会修改环境。
+不从 Agent 的绑定动作、候选、SR 或理论图补边。逐步日志只含动作、
+前后状态、成本、奖励和终止标志；理论展开使用 `Domain.result`，不会修改环境。
 
 结果同时保存两种尺度：每题独立的完整位置状态图，以及跨任务汇总的共同进度图。
 共同进度覆盖率不是每题完整状态图覆盖率；策略支持覆盖率也不同于全部合法边覆盖率。

@@ -125,12 +125,12 @@ def test_theoretical_expansion_does_not_change_problem_environment_sr_or_random_
     env = DeliveryEnv(MAP)
     env.reset(problem)
     initial = deepcopy((problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state))
-    sr = agent.mdp.sr_matrix.copy()
-    first = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
-    second = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
+    sr = agent.representation.mdp.sr_matrix.copy()
+    first = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.representation.mdp)
+    second = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.representation.mdp)
     assert first == second
     assert (problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state) == initial
-    np.testing.assert_array_equal(agent.mdp.sr_matrix, sr)
+    np.testing.assert_array_equal(agent.representation.mdp.sr_matrix, sr)
 
 
 def test_log_only_reconstruction_preserves_six_bound_programs_and_all_physical_feedback(analysis, problem):

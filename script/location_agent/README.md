@@ -2,8 +2,10 @@
 
 本目录仅保留六个按职责编号的脚本。默认使用固定地图、固定参数和专用循环任务；生成的数据不混入其他 Agent 分析。
 
-实现位于 [`agents/location.py`](../../src/cognitivemap/agents/location.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+独立 Agent 实现位于 [`agents/location.py`](../../src/cognitivemap/agents/location.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import LocationAgent`；环境与任务从 `cognitivemap.environment` 导入。
+Location 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
+`reset(problem)` 绑定本局任务并保留空间缓存，区域／房间承诺、调用日志、随机流和 Q 由 Location 自己管理。
 
 ## 脚本职责
 
@@ -94,8 +96,15 @@ python script/location_agent/step6_plot.py --data-dir /tmp/location-analysis/dat
 交给 `agent.observe(...)`。最后调用 `agent.finish_trial(learn=False)` 关闭末次区域调用。
 Agent 的成本参数应与环境一致。
 
-`ActionSchema` 是 Agent 的内部预测与执行单位：`Navigate(cSource,cTarget)`、
-`Pickup(item,cTarget)`、`Deliver(item,cTarget)`。实际调用单独保存在 `action_schemas`，
+基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver。
+共享执行函数组织 CollectItem／DeliverItem 目标并处理 B=1 比较、展开、物理动作和反馈；
+Location 自己决定区域／房间程序约束及其学习，Representation 只提供符号规则与空间模型。
+
+`ActionSchema` 是规则模板；`domain.ground()` 生成 Agent 内部使用的 `GroundAction`：
+`Navigate(cSource,cTarget)`、`Pickup(item,cTarget)`、`Deliver(item,cTarget)`。
+`domain.facts(state)` 从观察派生显式谓词，不保存另一份可变状态。
+区域与负载由执行上下文提供，不加入 Navigate 的位置参数；区域限制由候选与区域 SR 共同落实。
+实际调用单独保存在 `action_schemas`，
 每条包含 `name`、`args`、`start_step`、`end_step`、`region`，步骤区间为半开区间；
 同格导航可占零个物理步。环境 `steps` 只包含 `index`、`state`、`action`、`next_state`、
 `cost`、`reward`、`terminated`，其中 `action` 保存为 `{"kind": ..., "item": ...}`。

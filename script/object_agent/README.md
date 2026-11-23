@@ -2,8 +2,10 @@
 
 本目录只包含六个有编号的脚本。固定参数例子可以单独运行；批量分析第一次按 **3 → 2 → 4 → 5 → 6** 运行。编号对应分析环节，任务生成必须先于理论枚举。
 
-实现位于 [`agents/object.py`](../../src/cognitivemap/agents/object.py)，共享执行器位于 [`agents/base.py`](../../src/cognitivemap/agents/base.py)，内部模型位于 [`agents/model.py`](../../src/cognitivemap/agents/model.py)。
+独立 Agent 实现位于 [`agents/object.py`](../../src/cognitivemap/agents/object.py)，共享执行函数位于 [`agents/execution.py`](../../src/cognitivemap/agents/execution.py)，PDDL＋MDP 表征位于 [`agents/representation.py`](../../src/cognitivemap/agents/representation.py)。
 使用 `from cognitivemap.agents import ObjectAgent`；环境与任务从 `cognitivemap.environment` 导入。
+Object 显式持有 `self.representation`，通过它访问 `problem`、`domain` 与 `mdp`；
+`reset(problem)` 绑定本局任务并保留空间缓存，程序承诺、日志、随机流和 Q 由 Object 自己管理。
 
 ## 一、脚本与输入输出
 
@@ -16,7 +18,7 @@
 | `step5_reconstruct_map.py` | 从真实序列重建，再与理论图比较 | 配置、任务、日志、理论图 | `empirical_graphs.jsonl.gz`、`comparisons.json`、`summary.json`、`display_projections.json` |
 | `step6_plot.py` | 只读取保存结果画图，不运行 Agent | 显示投影、配置、任务、日志 | `cognitive_map.png`、`task_trajectory.png` |
 
-步骤2与4互相独立：理论图使用 `Domain.predict` 展开，真实执行不读取理论图。步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
+步骤2与4互相独立：理论图使用 `Domain.result` 展开，真实执行不读取理论图。步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
 
 ## 二、运行方式
 
@@ -52,11 +54,14 @@ python script/object_agent/step6_plot.py
 步骤3保存所有批量执行参数；步骤2、4读取该配置，避免各步骤参数不一致。每局重置执行上下文与环境，Q始终冻结。单题例子的 `--learn` 可以展示一次终局更新，不影响批量分析设定。
 
 Package 取一件后必须送完该件，再选下一件；Batch 先取完再送。程序内部仍根据当前受约束候选的 SR 期望成本贪心选择，并列均分，不提前优化整局顺序。
+基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver；
+共享执行函数将其组织成 CollectItem／DeliverItem 目标并负责 B=1 比较、展开与执行反馈，Object 自己施加 Package／Batch 约束并完成程序学习。
 
 环境只执行 `UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP(item)`、`DELIVER(item)` 六种真实动作。
 环境和 Agent 分别通过 `reset(problem)` 接收任务，随后按 `act(state)`、`step(action)`、
 `observe(record)` 执行，终局调用 `finish_trial(learn=False)`。每步只记录真实状态与反馈；
-Agent 内部的 `Navigate`、`Pickup`、`Deliver` ActionSchema 调用及候选决策分别保存为
+`ActionSchema` 表示 Navigate／Pickup／Deliver 规则模板，`domain.ground()` 将它们绑定为 `GroundAction`。
+`domain.facts(state)` 从观察生成显式谓词；绑定动作调用及候选决策分别保存为
 `action_schemas` 与 `decisions`，环境无需这些规划字段。
 
 ## 四、两张图的范围

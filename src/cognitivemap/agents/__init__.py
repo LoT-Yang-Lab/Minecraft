@@ -1,9 +1,17 @@
-"""三类 Agent 与共用的内部表征；接收观察并输出物理动作。"""
+"""三个独立 Agent 及其共同的 PDDL 与空间表征。"""
 
-from .model import ActionSchema, Domain, SpatialMDP
-from .base import BaseAgent
+from .representation import ActionSchema, GroundAction, Domain, SpatialMDP, Representation
 from .basic import BasicAgent
 from .object import ObjectAgent
 from .location import LocationAgent
 
-__all__ = ["ActionSchema", "Domain", "SpatialMDP", "BaseAgent", "BasicAgent", "ObjectAgent", "LocationAgent"]
+__all__ = [
+    "ActionSchema",
+    "GroundAction",
+    "Domain",
+    "SpatialMDP",
+    "Representation",
+    "BasicAgent",
+    "ObjectAgent",
+    "LocationAgent",
+]
