@@ -18,9 +18,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from copy import deepcopy
 import gzip
 
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.task import Operation
-from cognitivemap.delivery.visualization import plot_delivery
+from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.delivery.environment.visualization import plot_delivery
 
 from collections import defaultdict
 
@@ -190,7 +189,7 @@ def plot_comparison(summary):
         legend_ax.axis("off")
         legend_ax.legend(
             handles=[
-                Line2D([], [], color=COLLECT, label="Collect"),
+                Line2D([], [], color=COLLECT, label="Pickup"),
                 Line2D([], [], color=DELIVER, label="Deliver"),
                 Line2D([], [], color="#D8DEE5", label="Matched"),
                 Line2D([], [], color=MISSING, linewidth=1.4, linestyle="--", label="Missing"),
@@ -212,7 +211,7 @@ def plot_reference_trajectory(data_dir, figure_dir):
 
     data_dir须包含配置、任务和步骤4日志。创建环境仅用于复用已有绘图
     接口：后面直接恢复StepRecord、最终盘面与总收益，不调用Agent、
-    env.start或env.step，因而不会受新一次随机选择影响而画出另一条路径。
+    env.step，因而不会受新一次随机选择影响而画出另一条路径。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     with gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file:
@@ -225,19 +224,13 @@ def plot_reference_trajectory(data_dir, figure_dir):
     settings = shared["configuration"]
     env = DeliveryEnv(
         RoomMap(shared["layout"]),
-        Domain(shared["matches"]),
-        problem,
         step_cost=settings["step_cost"],
         item_cost=settings["item_cost"],
     )
+    env.reset(problem)
     for payload in trial["steps"]:
-        # JSON中枚举和操作被写成名称/字典，这里只恢复绘图所需的Python类型。
-        # execution_inputs是核对用扩展信息，不属于StepRecord构造参数。
         record = payload.copy()
-        record.pop("execution_inputs")
-        record["action"] = Action[record["action"]]
-        operation = record["operation"]
-        record["operation"] = Operation(operation["name"], tuple(operation["args"]))
+        record["action"] = Action(**record["action"])
         env.history.append(StepRecord(**record))
     # 所有物理历史仍来自原日志；用末条next_state设置绘图时显示的最终状态。
     env.state = deepcopy(env.history[-1].next_state)

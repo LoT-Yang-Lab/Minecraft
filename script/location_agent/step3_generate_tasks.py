@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Domain, Problem, RoomMap
+from cognitivemap.delivery.environment import Problem, RoomMap
 
 
 def generate_tasks(room_map, count=100, seed=20261119):
@@ -65,7 +65,7 @@ def prepare_tasks(args):
     """
     layout_bytes = args.layout.read_bytes()
     layout = json.loads(layout_bytes)
-    room_map, domain = RoomMap(layout), Domain()
+    room_map = RoomMap(layout)
     tasks = generate_tasks(room_map, count=args.tasks, seed=args.task_seed)
     # 先确定最终写出的字节，再计算哈希，避免“逻辑相同但序列化不同”造成来源难核对。
     task_bytes = "".join(
@@ -95,7 +95,7 @@ def prepare_tasks(args):
         "task_selection": "仅排除完全重复布局；不按理论覆盖、策略支持或真实结果筛选",
         "full_graph": "位置/进度/区域/房间承诺/最近返回区域；完整合法细化，不以贪心删边",
         "regional_graph": "一次WorkInRegion含接近和全部房间工作；区域无当前工作时返回",
-        "empirical_source": "只读取真实steps中的状态、操作和环境region，不读取Agent候选或调用日志",
+        "empirical_source": "取送事件只读取真实steps的动作与进度变化；区域身份和边界读取实际region_calls，不读取Agent候选补边",
         "projection": "同一批循环任务的理论与经验图分别聚合到进度＋区域；主图使用全部任务",
         "trajectory_scope": "首任务的首条真实trial，仅作为单次执行示例",
     }
@@ -104,7 +104,7 @@ def prepare_tasks(args):
     (args.data_dir / "tasks.jsonl").write_bytes(task_bytes)
     (args.data_dir / "configuration.json").write_text(
         json.dumps(
-            {"configuration": configuration, "layout": layout, "matches": domain.matches},
+            {"configuration": configuration, "layout": layout, "matches": tasks[0].matches},
             ensure_ascii=False,
             indent=2,
         )

@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, Operation, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.visualization import plot_delivery
+from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.delivery.environment.visualization import plot_delivery
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
@@ -192,7 +192,7 @@ def plot_comparison(displays):
 def plot_reference_trajectory(data_dir, figure_dir):
     """从首题首局的逐步日志恢复绘图所需环境，保存 task_trajectory.png。
 
-    原始 JSON 中动作/操作是字符串和字典，先恢复枚举与 StepRecord 再交给
+    原始 JSON 中动作是 kind/item 字典，先恢复 Action 与 StepRecord 再交给
     plot_delivery。这里不调用 env.step 或 agent.act，因此图和原日志完全同源。
     这张单局示例图的范围不同于汇总全部任务的认知图。
     """
@@ -205,19 +205,13 @@ def plot_reference_trajectory(data_dir, figure_dir):
     settings = shared["configuration"]
     env = DeliveryEnv(
         RoomMap(shared["layout"]),
-        Domain(shared["matches"]),
-        problem,
         step_cost=settings["step_cost"],
         item_cost=settings["item_cost"],
     )
-    # execution_inputs 是采集时附加的诊断信息，不属于 StepRecord 构造字段。
-    # 去掉它不会改变状态、动作、reward 或轨迹，只是恢复原来的记录类型。
+    env.reset(problem)
     for payload in trial["steps"]:
         record = payload.copy()
-        record.pop("execution_inputs")
-        record["action"] = Action[record["action"]]
-        operation = record["operation"]
-        record["operation"] = Operation(operation["name"], tuple(operation["args"]))
+        record["action"] = Action(**record["action"])
         env.history.append(StepRecord(**record))
     # 采用最后一条日志的真实终态及本局真实成本；不是再次模拟得到的新终态。
     env.state = deepcopy(env.history[-1].next_state)

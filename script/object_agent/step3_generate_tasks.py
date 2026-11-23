@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Domain, RoomMap
+from cognitivemap.delivery.environment import RoomMap
 from script.basic_agent.step3_generate_tasks import generate_tasks
 
 
@@ -59,7 +59,7 @@ def prepare_tasks(args):
     (args.data_dir / "tasks.jsonl").write_bytes(task_bytes)
     (args.data_dir / "configuration.json").write_text(
         json.dumps(
-            {"configuration": configuration, "layout": layout, "matches": Domain().matches},
+            {"configuration": configuration, "layout": layout, "matches": tasks[0].matches},
             ensure_ascii=False,
             indent=2,
         )

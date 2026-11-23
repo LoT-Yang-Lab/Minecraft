@@ -23,8 +23,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Problem
+from cognitivemap.delivery.environment import Problem
 from script.basic_agent.step5_reconstruct_map import (
+    completed_event,
     compare_graphs as compare_basic_graphs,
     reconstruct_graph as reconstruct_basic_graph,
 )
@@ -44,28 +45,24 @@ def reconstruct_graph(problem, trials):
     trial_count = 0
     for trial in trials:
         trial_count += 1
-        # 只抽取确已成功完成的 Collect/Deliver；导航步不算事件，失败交互也不算。
-        events = [
-            (record["operation"]["name"], record["operation"]["args"][0])
-            for record in trial["steps"]
-            if record["operation"]["name"] in ("Collect", "Deliver") and record["operation_completed"]
-        ]
+        # 只抽取确已成功完成的 Pickup/Deliver；导航步不算事件，失败交互也不算。
+        events = [event for record in trial["steps"] if (event := completed_event(record)) is not None]
         # 必须每件物品恰好取一次、送一次，才允许把整局归入某种完整程序。
         # 不能只因一个局部片段是 AB 或 AA，就推断整局为 Package 或 Batch。
         complete = len(events) == 2 * size and all(
-            events.count((name, item)) == 1 for item in item_ids for name in ("Collect", "Deliver")
+            events.count((name, item)) == 1 for item in item_ids for name in ("Pickup", "Deliver")
         )
         # Package 是三对相同物品的“取后立即送”；配对之间的顺序不限。
         # Batch 是前三个全取、后三个全送；各阶段内部的物品顺序不限。
         schema = None
         if complete and all(
-            events[index][0] == "Collect" and events[index + 1] == ("Deliver", events[index][1])
+            events[index][0] == "Pickup" and events[index + 1] == ("Deliver", events[index][1])
             for index in range(0, len(events), 2)
         ):
             schema = "Package"
         elif (
             complete
-            and all(name == "Collect" for name, _ in events[:size])
+            and all(name == "Pickup" for name, _ in events[:size])
             and all(name == "Deliver" for name, _ in events[size:])
         ):
             schema = "Batch"
@@ -73,7 +70,7 @@ def reconstruct_graph(problem, trials):
             unclassified.append(
                 {
                     "trial_id": trial.get("trial_id", f"trial_{trial_count}"),
-                    "events": [{"operation": name, "item": item} for name, item in events],
+                    "events": [{"action_schema": name, "item": item} for name, item in events],
                 }
             )
         else:
@@ -96,7 +93,7 @@ def reconstruct_graph(problem, trials):
                 "metadata": {"level": "macro_program_boundary", "source": "physical_execution_log"},
             }
         # 添加程序上下文，使完整图中相同状态的 Package 与 Batch 身份仍然分开。
-        graph["metadata"]["schema_source"] = "inferred_from_completed_collect_deliver_sequence"
+        graph["metadata"]["schema_source"] = "inferred_from_completed_pickup_deliver_sequence"
         graphs[schema] = _with_schema(graph, schema)
     return {
         "task_id": problem.name,
@@ -168,8 +165,8 @@ def build_display_projection(summary, compressed=True):
             progress = {item: 0 for item in "abc"}
             path = ["000"]
             for event in row["sequence"]:
-                operation, item = event[:-1].split("(")
-                progress[item] = {"Collect": 1, "Deliver": 2}[operation]
+                action_schema, item = event[:-1].split("(")
+                progress[item] = {"Pickup": 1, "Deliver": 2}[action_schema]
                 path.append("".join(str(progress[item]) for item in "abc"))
             # 每条真实路径独立隐藏中间节点，再把相邻保留节点记为一段显示边。
             # 因而“压缩边”表示实际连续片段，不是修改 Agent 的操作粒度或学习单位。
@@ -316,9 +313,9 @@ def rebuild_analysis(data_dir):
                 if inferred is not None:
                     schema_counts[inferred] += 1
                     sequence = tuple(
-                        f"{step['operation']['name']}({step['operation']['args'][0]})"
+                        f"{event[0]}({event[1]})"
                         for step in trial["steps"]
-                        if step["operation"]["name"] in ("Collect", "Deliver") and step["operation_completed"]
+                        if (event := completed_event(step)) is not None
                     )
                     aggregates[inferred]["sequences"][sequence] += 1
                 for schema in SCHEMAS:

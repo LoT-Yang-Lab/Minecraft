@@ -15,12 +15,11 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch, Rectangle
 
-from .map import Action
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-    from .environment import DeliveryEnv
+    from .env import DeliveryEnv
 
 
 def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
@@ -33,8 +32,13 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
     """
     room_map = env.map
     initial = env.problem.initial_state
-    moves = [record for record in env.history if record.action != Action.INTERACT]
-    events = [record for record in env.history if record.action == Action.INTERACT]
+    moves = [record for record in env.history if record.action.kind in ("UP", "DOWN", "LEFT", "RIGHT")]
+    events = [
+        record
+        for record in env.history
+        if record.action.kind in ("PICKUP", "DELIVER")
+        and record.state["progress"][record.action.item] + 1 == record.next_state["progress"][record.action.item]
+    ]
     pickup, dropoff, path, ink = "#0072B2", "#E69F00", "#4d4d4d", "#262626"
 
     def xy(position):
@@ -129,7 +133,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
         # 重复经过同一条真实边时轻微弯曲，箭头端点仍落在原始格子中心。
         visits = Counter()
         for record in moves:
-            source, target = record.position, record.next_position
+            source, target = record.state["player_pos"], record.next_state["player_pos"]
             edge = tuple(sorted((source, target)))
             occurrence = visits[edge]
             visits[edge] += 1
@@ -158,20 +162,20 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
             draw_initial_symbols(ax)
 
         # 空日志也能显示初始任务：此时终点与起点相同，时间线显示No events。
-        final_position = env.history[-1].next_position if env.history else initial["player_pos"]
+        final_position = env.history[-1].next_state["player_pos"] if env.history else initial["player_pos"]
         final_x, final_y = xy(final_position)
         axes[1].scatter(final_x, final_y, s=116, marker="o", facecolors="none", edgecolors=ink, linewidth=0.8, zorder=8)
         interaction_visits = Counter()
         for number, record in enumerate(events, start=1):
-            # 编号来自实际INTERACT出现顺序，与底部时间线一一对应，而非规划时的预期顺序。
-            occurrence = interaction_visits[record.position]
-            interaction_visits[record.position] += 1
+            # 编号来自实际取送动作出现顺序，与底部时间线一一对应，而非规划时的预期顺序。
+            occurrence = interaction_visits[record.state["player_pos"]]
+            interaction_visits[record.state["player_pos"]] += 1
             # 固定放在格子右下方，避开房间上方标签；重复交互再向下错开。
             offset = (16, -8 - 15 * occurrence)
-            color = pickup if record.operation.name == "Collect" else dropoff
+            color = pickup if record.action.kind == "PICKUP" else dropoff
             axes[1].annotate(
                 str(number),
-                xy(record.position),
+                xy(record.state["player_pos"]),
                 xytext=offset,
                 textcoords="offset points",
                 color=ink,
@@ -233,7 +237,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
             timeline.plot([0, len(events) - 1], [0.72, 0.72], color="#d9dde0", linewidth=0.65, zorder=0)
         for number, record in enumerate(events, start=1):
             x = number - 1
-            color = pickup if record.operation.name == "Collect" else dropoff
+            color = pickup if record.action.kind == "PICKUP" else dropoff
             timeline.text(
                 x,
                 0.72,
@@ -245,9 +249,9 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "") -> Figure:
                 va="center",
                 bbox={"boxstyle": "circle,pad=0.25", "facecolor": "white", "edgecolor": color, "linewidth": 0.8},
             )
-            verb = "Pick-up" if record.operation.name == "Collect" else "Drop-off"
+            verb = "Pick-up" if record.action.kind == "PICKUP" else "Drop-off"
             timeline.text(
-                x, 0.29, f"{verb} {record.operation.args[0].upper()}", color=ink, fontsize=8, ha="center", va="center"
+                x, 0.29, f"{verb} {record.action.item.upper()}", color=ink, fontsize=8, ha="center", va="center"
             )
             timeline.text(x, -0.01, f"t = {record.index + 1}", color="#666666", fontsize=7, ha="center", va="center")
         if not events:

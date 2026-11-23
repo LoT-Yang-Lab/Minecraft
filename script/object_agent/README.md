@@ -2,6 +2,9 @@
 
 本目录只包含六个有编号的脚本。固定参数例子可以单独运行；批量分析第一次按 **3 → 2 → 4 → 5 → 6** 运行。编号对应分析环节，任务生成必须先于理论枚举。
 
+实现位于 [`agents/object/agent.py`](../../src/cognitivemap/delivery/agents/object/agent.py)，共享执行器与模型位于 [`agents/base`](../../src/cognitivemap/delivery/agents/base/)。
+使用 `from cognitivemap.delivery.agents import ObjectAgent`；环境与任务从 `cognitivemap.delivery.environment` 导入。
+
 ## 一、脚本与输入输出
 
 | 脚本 | 功能 | 输入 | 输出 |
@@ -13,7 +16,7 @@
 | `step5_reconstruct_map.py` | 从真实序列重建，再与理论图比较 | 配置、任务、日志、理论图 | `empirical_graphs.jsonl.gz`、`comparisons.json`、`summary.json`、`display_projections.json` |
 | `step6_plot.py` | 只读取保存结果画图，不运行 Agent | 显示投影、配置、任务、日志 | `cognitive_map.png`、`task_trajectory.png` |
 
-步骤2与4互相独立：理论图不来自本次观察，真实执行也不读取理论图。步骤5只根据物理日志的取送事件推断程序，内部选择标签只用于另行核对。
+步骤2与4互相独立：理论图使用 `Domain.predict` 展开，真实执行不读取理论图。步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
 
 ## 二、运行方式
 
@@ -49,6 +52,12 @@ python script/object_agent/step6_plot.py
 步骤3保存所有批量执行参数；步骤2、4读取该配置，避免各步骤参数不一致。每局重置执行上下文与环境，Q始终冻结。单题例子的 `--learn` 可以展示一次终局更新，不影响批量分析设定。
 
 Package 取一件后必须送完该件，再选下一件；Batch 先取完再送。程序内部仍根据当前受约束候选的 SR 期望成本贪心选择，并列均分，不提前优化整局顺序。
+
+环境只执行 `UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP(item)`、`DELIVER(item)` 六种真实动作。
+环境和 Agent 分别通过 `reset(problem)` 接收任务，随后按 `act(state)`、`step(action)`、
+`observe(record)` 执行，终局调用 `finish_trial(learn=False)`。每步只记录真实状态与反馈；
+Agent 内部的 `Navigate`、`Pickup`、`Deliver` ActionSchema 调用及候选决策分别保存为
+`action_schemas` 与 `decisions`，环境无需这些规划字段。
 
 ## 四、两张图的范围
 

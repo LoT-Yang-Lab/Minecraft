@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from cognitivemap.delivery import Domain, Problem, RoomMap
+from cognitivemap.delivery.environment import Problem, RoomMap
 
 
 def generate_tasks(room_map, count, seed):
@@ -59,7 +59,7 @@ def prepare_tasks(args):
     后续已有理论图与日志需按新配置重新生成，不能与旧结果混用。
     """
     layout = json.loads(args.layout.read_text(encoding="utf-8"))
-    room_map, domain = RoomMap(layout), Domain()
+    room_map = RoomMap(layout)
     tasks = generate_tasks(room_map, args.tasks, args.task_seed)
     configuration = {
         "tasks": args.tasks,
@@ -79,7 +79,9 @@ def prepare_tasks(args):
     args.data_dir.mkdir(parents=True, exist_ok=True)
     (args.data_dir / "configuration.json").write_text(
         json.dumps(
-            {"configuration": configuration, "layout": layout, "matches": domain.matches}, ensure_ascii=False, indent=2
+            {"configuration": configuration, "layout": layout, "matches": tasks[0].matches},
+            ensure_ascii=False,
+            indent=2,
         )
         + "\n",
         encoding="utf-8",

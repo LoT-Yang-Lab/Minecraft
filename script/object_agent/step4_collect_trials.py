@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import DeliveryEnv, Domain, ObjectAgent, Problem, RoomMap
+from cognitivemap.delivery.agents import ObjectAgent
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
 
 
 def collect_trials(data_dir):
@@ -31,11 +32,13 @@ def collect_trials(data_dir):
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
-    room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
+    room_map = RoomMap(shared["layout"])
     agent = ObjectAgent(
         room_map,
         gamma=settings["gamma"],
         arrival_reward=settings["arrival_reward"],
+        step_cost=settings["step_cost"],
+        item_cost=settings["item_cost"],
         alpha=settings["alpha"],
         beta=settings["beta"],
     )
@@ -46,36 +49,22 @@ def collect_trials(data_dir):
     ):
         for task_index, payload in enumerate(map(json.loads, task_file)):
             problem = Problem(**payload)
-            env = DeliveryEnv(
-                room_map, domain, problem, step_cost=settings["step_cost"], item_cost=settings["item_cost"]
-            )
+            env = DeliveryEnv(room_map, step_cost=settings["step_cost"], item_cost=settings["item_cost"])
             for repeat in range(settings["repeats"]):
                 # 为“基础种子、任务序号、重复序号”确定独立随机流，保证同配置可复现。
                 # 随机性用于开局 softmax 和并列候选；不会按先前覆盖情况重抽种子。
                 seed = int(np.random.SeedSequence([settings["agent_seed"], task_index, repeat]).generate_state(1)[0])
                 agent.rng = np.random.default_rng(seed)
-                agent.reset()
-                env.reset()
+                agent.reset(problem)
+                env.reset(problem)
                 while not env.terminated:
                     # act 提供一个物理动作，step 执行并保存真实前后状态、成本和 reward。
-                    env.step(agent.act(env))
-                settlement = agent.finish_trial(env, learn=False)
+                    _, _, _, info = env.step(agent.act(env.state))
+                    agent.observe(info["record"])
+                settlement = agent.finish_trial(learn=False)
                 assert np.array_equal(agent.q, settings["initial_q"])
-                # 原始状态和动作足以重建经验转移；附加执行域/负载只供独立核对。
-                # action 枚举转为名称后才写 JSON，步骤6读回时会恢复为枚举对象。
-                steps = []
-                for record in env.history:
-                    step = asdict(record)
-                    step["action"] = record.action.name
-                    step["execution_inputs"] = {
-                        "navigation_domain": record.region,
-                        "active_domain": record.movement_region,
-                        "carried_items": sorted(
-                            item for item, progress in record.state["progress"].items() if progress == 1
-                        ),
-                    }
-                    steps.append(step)
-                # 每行是一局完整的自包含记录；同一题的重复局连续写入，供步骤5分组读取。
+                # 每条记录仅保留实际状态、动作与反馈；Agent 的规划另存。
+                steps = [asdict(record) for record in env.history]
                 trial = {
                     "trial_id": f"{problem.name}_repeat_{repeat + 1:02d}",
                     "task_id": problem.name,
@@ -90,6 +79,8 @@ def collect_trials(data_dir):
                     "selection": agent.selection,
                     "settlement": settlement,
                     "steps": steps,
+                    "action_schemas": agent.action_schemas,
+                    "decisions": agent.decisions,
                 }
                 output.write(json.dumps(trial, ensure_ascii=False, separators=(",", ":")) + "\n")
             if (task_index + 1) % 100 == 0 or task_index + 1 == settings["tasks"]:

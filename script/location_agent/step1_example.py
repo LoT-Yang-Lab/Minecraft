@@ -20,8 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, LocationAgent, Problem, RoomMap
-from cognitivemap.delivery.visualization import plot_delivery
+from cognitivemap.delivery.agents import LocationAgent
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.delivery.environment.visualization import plot_delivery
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 
@@ -33,12 +34,12 @@ def run_task(env, agent, learn=False):
     区域/房间的内部选择记录只用来解释行为，不代替环境的实际执行记录。
     reset 清空上一局的执行上下文；是否更新已有 Q 由最终的 learn 参数控制。
     """
-    agent.reset()
+    agent.reset(env.problem)
     while not env.terminated:
         # 一次 act 可能新选区域、新选取送目标，也可能只是继续朝已有目标移动。
         # 比较记录长度，只在发生新选择时打印，避免每个移动步重复输出相同决策。
         previous_selections, previous_decisions = len(agent.selections), len(agent.decisions)
-        action = agent.act(env)
+        action = agent.act(env.state)
         if len(agent.selections) != previous_selections:
             selection = agent.selections[-1]
             probabilities = "，".join(
@@ -61,16 +62,20 @@ def run_task(env, agent, learn=False):
         # 环境每次只推进一个物理步。即使 Navigate 尚未完成，本步成本也立即计入 reward。
         _, reward, _, info = env.step(action)
         record = info["record"]
-        before_room, after_room = env.map.cell_rooms[record.position], env.map.cell_rooms[record.next_position]
-        completed = f"；完成{record.operation.name}" if record.operation_completed else ""
+        agent.observe(record)
+        position, next_position = record.state["player_pos"], record.next_state["player_pos"]
+        before_room, after_room = env.map.cell_rooms[position], env.map.cell_rooms[next_position]
+        completed = (
+            f"；完成{action.kind}({action.item})" if record.state["progress"] != record.next_state["progress"] else ""
+        )
         print(
-            f"t={record.index + 1:02d}  {before_room}:c{record.position} "
-            f"--{action.name}--> {after_room}:c{record.next_position}  "
-            f"进度={''.join(map(str, env.progress))}，移动域={record.movement_region}，"
+            f"t={record.index + 1:02d}  {before_room}:c{position} "
+            f"--{action.kind}--> {after_room}:c{next_position}  "
+            f"进度={''.join(map(str, env.progress))}，当前区域={agent.region}，"
             f"reward={reward:+.3f}{completed}"
         )
     # 最终step后显式结算，关闭最后一次区域调用并保留其完整步骤区间。
-    return agent.finish_trial(env, learn=learn)
+    return agent.finish_trial(learn=learn)
 
 
 def main():
@@ -90,15 +95,14 @@ def main():
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/location_agent")
     args = parser.parse_args()
 
-    # RoomMap 是固定空间；Problem 提供本题物品位置和目标；Domain 提供合法操作规则。
+    # RoomMap 是固定空间；Problem 提供本题配对、物品位置和目标。
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
     env = DeliveryEnv(
         room_map,
-        Domain(),
-        Problem.from_file(args.problem),
         step_cost=args.step_cost,
         item_cost=args.item_cost,
     )
+    env.reset(Problem.from_file(args.problem))
     agent = LocationAgent(
         room_map,
         gamma=args.gamma,
@@ -106,6 +110,8 @@ def main():
         alpha=args.alpha,
         beta=args.beta,
         seed=args.seed,
+        step_cost=args.step_cost,
+        item_cost=args.item_cost,
     )
     # 同时保存默认值和实际使用值，后续看图或复查日志时无需猜测当时的运行参数。
     parameters = {
@@ -133,6 +139,7 @@ def main():
                 "selections": agent.selections,
                 "decisions": agent.decisions,
                 "region_calls": agent.region_calls,
+                "action_schemas": agent.action_schemas,
                 "learning": learning,
                 "q_after": agent.q.tolist(),
             },
@@ -149,7 +156,11 @@ def main():
     plt.close(figure)
 
     # 最后分别概括“取送事件顺序”和“区域调用顺序”，两者不是同一种时间尺度。
-    events = [record.operation for record in env.history if record.action == Action.INTERACT]
+    events = [
+        f"{record.action.kind}({record.action.item})"
+        for record in env.history
+        if record.state["progress"] != record.next_state["progress"]
+    ]
     print("\n实际取送序列：", " → ".join(str(event) for event in events))
     print("区域调用顺序：", " → ".join(call["region"] for call in agent.region_calls))
     print(f"进度：{env.progress}；完成：{env.terminated}；物理步数：{len(env.history)}")

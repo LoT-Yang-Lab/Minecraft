@@ -1,9 +1,9 @@
-"""核对房间地图的房内移动、配对门、区域动作域与实际最短距离。"""
+"""核对房间地图的房内移动、配对门、静态区域归属与实际最短距离。"""
 
 import numpy as np
 import pytest
 
-from cognitivemap.delivery.map import Action, RoomMap
+from cognitivemap.delivery.environment import RoomMap
 
 
 @pytest.fixture(scope="module")
@@ -40,12 +40,13 @@ def layout():
 
 @pytest.fixture(scope="module")
 def room_map(layout):
+    """从固定布局建立可复用地图。"""
     return RoomMap(layout)
 
 
 def test_all_ninety_cells_belong_to_rooms_and_regions_have_twenty_seven_cells(layout, room_map):
+    """所有格子、房间及静态区域归属均由布局准确重建。"""
     assert room_map.layout is layout
-    assert [int(action) for action in Action] == [0, 1, 2, 3, 4]
     assert len(room_map.cells) == len(room_map.cell_rooms) == 90
     assert set(room_map.room_cells) == {f"L{number}" for number in range(10)}
     expected_coordinates = set()
@@ -71,37 +72,39 @@ def test_all_ninety_cells_belong_to_rooms_and_regions_have_twenty_seven_cells(la
 
 
 def test_within_room_actions_move_one_cell_and_adjacent_rooms_do_not_connect(layout, room_map):
-    offsets = {Action.UP: (-1, 0), Action.DOWN: (1, 0), Action.LEFT: (0, -1), Action.RIGHT: (0, 1)}
+    """房内四邻接移动正常，展示上贴邻的不同房间不能直接跨越。"""
+    offsets = {"UP": (-1, 0), "DOWN": (1, 0), "LEFT": (0, -1), "RIGHT": (0, 1)}
     for room, (row, col) in layout["rooms"].items():
         position = room_map.cell_ids[row, col]
-        assert room_map.actions(position) == (Action.UP, Action.DOWN, Action.LEFT, Action.RIGHT)
+        assert room_map.actions(position) == ("UP", "DOWN", "LEFT", "RIGHT")
         for action, (dr, dc) in offsets.items():
             assert room_map.move(position, action) == room_map.cell_ids[row + dr, col + dc]
         for position in room_map.room_cells[room]:
-            assert Action.INTERACT not in room_map.actions(position)
+            assert "PICKUP" not in room_map.actions(position)
             assert room_map.neighbors[position] == tuple(
                 room_map.move(position, action) for action in room_map.actions(position)
             )
             with pytest.raises(ValueError):
-                room_map.move(position, Action.INTERACT)
+                room_map.move(position, "PICKUP")
 
     # 两个展示坐标确实相邻，缺少声明门的边界仍不可跨越。
     first, second = room_map.cell_ids[2, 3], room_map.cell_ids[2, 4]
     assert room_map.cell_rooms[first] == "L0"
     assert room_map.cell_rooms[second] == "L1"
-    assert Action.RIGHT not in room_map.actions(first)
-    assert Action.LEFT not in room_map.actions(second)
+    assert "RIGHT" not in room_map.actions(first)
+    assert "LEFT" not in room_map.actions(second)
     with pytest.raises(ValueError):
-        room_map.move(first, Action.RIGHT)
+        room_map.move(first, "RIGHT")
     with pytest.raises(ValueError):
-        room_map.move(second, Action.LEFT)
+        room_map.move(second, "LEFT")
 
 
 def test_paired_doors_transfer_in_both_directions_in_one_step(layout, room_map):
+    """每对门的两个方向都只消耗一个物理步。"""
     for door in layout["doors"]:
         position = room_map.cell_ids[tuple(door["from"])]
         landing = room_map.cell_ids[tuple(door["to"])]
-        forward, reverse = Action[door["action"]], Action[door["reverse_action"]]
+        forward, reverse = door["action"], door["reverse_action"]
         assert room_map.cell_rooms[position] != room_map.cell_rooms[landing]
         assert np.abs(room_map.cells[position] - room_map.cells[landing]).sum() > 1
         assert room_map.move(position, forward) == landing
@@ -110,6 +113,7 @@ def test_paired_doors_transfer_in_both_directions_in_one_step(layout, room_map):
 
 
 def test_distances_follow_doors_instead_of_display_coordinates(room_map):
+    """最短距离只沿真实房内边和门边累计。"""
     assert room_map.distances.shape == (90, 90)
     assert (room_map.distances >= 0).all()
     np.testing.assert_array_equal(np.diag(room_map.distances), np.zeros(90))
@@ -125,52 +129,38 @@ def test_distances_follow_doors_instead_of_display_coordinates(room_map):
         room_map.distances[l0, l1] = 99
 
 
-@pytest.mark.parametrize("region", ["R1", "R2", "R3"])
-def test_regional_actions_filter_landings_without_changing_physical_moves(room_map, region):
-    positions = set(room_map.region_cells[region])
-    for position in positions:
-        unrestricted = room_map.actions(position)
-        expected = tuple(action for action in unrestricted if room_map.move(position, action) in positions)
-        assert room_map.actions(position, region) == expected
-        for action in unrestricted:
-            landing = room_map.move(position, action)
-            if landing in positions:
-                assert room_map.move(position, action, region) == landing
-            else:
-                with pytest.raises(ValueError):
-                    room_map.move(position, action, region)
-        assert room_map.actions(position) == unrestricted
-    outside = room_map.cell_ids[2, 2]
-    with pytest.raises(ValueError, match="不在区域"):
-        room_map.actions(outside, region)
-    with pytest.raises(ValueError, match="不在区域"):
-        room_map.move(outside, Action.DOWN, region)
-
-
-def test_region_filters_door_landing_even_when_leaving_a_room(room_map):
+def test_region_metadata_never_blocks_cross_region_doors(room_map):
+    """跨区域以及返回中央房间的门始终可用。"""
     internal_door = room_map.cell_ids[2, 6]
-    assert room_map.move(internal_door, Action.RIGHT, "R1") == room_map.cell_ids[2, 10]
+    assert room_map.move(internal_door, "RIGHT") == room_map.cell_ids[2, 10]
     cross_region_door = room_map.cell_ids[3, 17]
-    assert room_map.move(cross_region_door, Action.DOWN) == room_map.cell_ids[7, 2]
-    assert Action.DOWN not in room_map.actions(cross_region_door, "R1")
+    landing = room_map.cell_ids[7, 2]
+    assert cross_region_door in room_map.region_cells["R1"]
+    assert landing in room_map.region_cells["R2"]
+    assert "DOWN" in room_map.actions(cross_region_door)
+    assert room_map.move(cross_region_door, "DOWN") == landing
     return_to_l0 = room_map.cell_ids[1, 5]
-    assert room_map.move(return_to_l0, Action.UP) == room_map.cell_ids[3, 2]
-    assert Action.UP not in room_map.actions(return_to_l0, "R1")
-    # 区域调用只是本次查询的动作过滤，下一次全图查询仍可走原门。
-    assert room_map.move(cross_region_door, Action.DOWN, "all") == room_map.cell_ids[7, 2]
+    assert "UP" in room_map.actions(return_to_l0)
+    assert room_map.move(return_to_l0, "UP") == room_map.cell_ids[3, 2]
 
 
-def test_invalid_position_or_region_raises_value_error(room_map):
+def test_actions_always_follow_up_down_left_right_order(room_map):
+    """包括新增门方向的边界格也使用稳定方向顺序。"""
+    order = ("UP", "DOWN", "LEFT", "RIGHT")
+    for position in range(len(room_map.cells)):
+        actions = room_map.actions(position)
+        assert isinstance(actions, tuple)
+        assert actions == tuple(kind for kind in order if kind in actions)
+
+
+def test_invalid_position_or_blocked_direction_raises_value_error(room_map):
+    """无效格子与不可执行方向不会生成伪造落点。"""
     for position in (-1, len(room_map.cells)):
         with pytest.raises(ValueError, match="未知网格位置"):
             room_map.actions(position)
         with pytest.raises(ValueError):
-            room_map.move(position, Action.UP)
+            room_map.move(position, "UP")
     position = room_map.cell_ids[2, 5]
-    with pytest.raises(ValueError, match="未知区域"):
-        room_map.actions(position, region="R4")
-    with pytest.raises(ValueError, match="未知区域"):
-        room_map.move(position, Action.UP, region="R4")
-    for action in (-1, 5, "UP"):
+    for action in ("PICKUP", "DELIVER", "WAIT", "up"):
         with pytest.raises(ValueError):
             room_map.move(position, action)

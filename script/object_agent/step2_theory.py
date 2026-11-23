@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Domain, ObjectAgent, Problem, RoomMap
+from cognitivemap.delivery.agents import Domain, ObjectAgent
+from cognitivemap.delivery.environment import Problem, RoomMap
 from script.basic_agent.step2_theory import build_theoretical_graph as build_basic_graph
 
 SCHEMAS = ("Package", "Batch")
@@ -78,12 +79,12 @@ def _with_schema(graph, schema):
     return graph
 
 
-def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost=0.0, q=None, beta=1.0):
+def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0, q=None, beta=1.0):
     """展开所有受 Package/Batch 规则允许的边，再计算 B=1 的实际策略支持。
 
     两个顶层 Q 固定；softmax 概率只影响开局选择与可达性。程序内部重新
     在受约束候选中比较 SR 导航加交互的期望成本，不沿用 Basic 的概率。
-    每条边仍是一段 Navigate 加一次 Collect 或 Deliver，不将 AB 对合并。
+    每条边仍是一段 Navigate 加一次 Pickup 或 Deliver，不将 AB 对合并。
     """
     # 两项 Q 只描述跨任务共享的程序偏好；减去最大值不改 softmax，只避免指数溢出。
     q = np.zeros(2, dtype=np.float64) if q is None else np.asarray(q, dtype=np.float64)
@@ -91,7 +92,7 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
     probabilities /= probabilities.sum()
     # Basic 的完整合法取送图提供共同的状态转移与 SR 成本，再叠加程序约束。
     # 复用的是确定性的建图方法，不是 Basic 的执行数据或其候选选择概率。
-    base = build_basic_graph(problem, domain, navigator, step_cost, item_cost)
+    base = build_basic_graph(problem, domain, mdp, step_cost, item_cost)
     base_nodes = {node["id"]: node for node in base["nodes"]}
     outgoing = {key: [] for key in base_nodes}
     for edge in base["edges"]:
@@ -207,7 +208,7 @@ def generate_theory(data_dir):
             graph = build_theoretical_graph(
                 Problem(**payload),
                 domain,
-                agent.navigator,
+                agent.mdp,
                 settings["step_cost"],
                 settings["item_cost"],
                 q=settings["initial_q"],

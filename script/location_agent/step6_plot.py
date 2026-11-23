@@ -29,8 +29,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from script.basic_agent.step6_plot import STYLE
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, Operation, Problem, RoomMap, StepRecord
-from cognitivemap.delivery.visualization import plot_delivery
+from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.delivery.environment.visualization import plot_delivery
 
 # 与文档参考图一致：R1绿色、R2蓝色、R3橙色，节点保持白底。
 REGION_COLORS = {"R1": "#009E73", "R2": "#0072B2", "R3": "#E69F00"}
@@ -227,7 +227,7 @@ def plot_comparison(displays):
 def plot_reference_trajectory(data_dir, figure_dir):
     """把首题首局日志装回用于绘图的环境对象，保存 task_trajectory.png。
 
-    JSON 中枚举和操作已被转为字符串/字典，这里还原为 StepRecord 所需类型。
+    JSON 中物理动作保存为 kind/item 字典，这里还原为 StepRecord 所需类型。
     直接载入 history 和末状态，既不调用 env.step 重演，也不调用 Agent 重新决策。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
@@ -235,18 +235,14 @@ def plot_reference_trajectory(data_dir, figure_dir):
     trial, settings = reference["trial"], shared["configuration"]
     env = DeliveryEnv(
         RoomMap(shared["layout"]),
-        Domain(shared["matches"]),
-        Problem(**reference["problem"]),
         step_cost=settings["step_cost"],
         item_cost=settings["item_cost"],
     )
+    problem = Problem(**{**reference["problem"], "matches": reference["problem"].get("matches", shared["matches"])})
+    env.reset(problem)
     for payload in trial["steps"]:
-        # execution_inputs 是采集时额外保存的解释信息，不属于 StepRecord 构造字段。
         record = payload.copy()
-        record.pop("execution_inputs")
-        record["action"] = Action[record["action"]]
-        operation = record["operation"]
-        record["operation"] = Operation(operation["name"], tuple(operation["args"]))
+        record["action"] = Action(**record["action"])
         env.history.append(StepRecord(**record))
     # 末状态和总反馈也来自同一条真实日志，与已装入的轨迹保持一致。
     env.state = deepcopy(env.history[-1].next_state)

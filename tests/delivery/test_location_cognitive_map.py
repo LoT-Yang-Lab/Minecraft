@@ -1,4 +1,4 @@
-"""位置导向理论图和只依赖物理日志的重建，使用独立事件枚举作交叉检查。"""
+"""位置导向理论图和物理反馈与实际调用区间的重建，使用独立事件枚举作交叉检查。"""
 
 from copy import deepcopy
 from dataclasses import asdict
@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.delivery import DeliveryEnv, Domain, LocationAgent, Problem, RoomMap, SRNavigator
+from cognitivemap.delivery.agents import Domain, LocationAgent, SpatialMDP
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
 from script.location_agent.step2_theory import build_theoretical_graph
 from script.location_agent.step5_reconstruct_map import (
     audit_execution,
@@ -24,11 +25,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
 INITIAL = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MATCHES = Problem(INITIAL).matches
 
 
 @pytest.fixture(scope="module")
 def navigator():
-    return SRNavigator(MAP)
+    return SpatialMDP(MAP)
 
 
 @pytest.fixture
@@ -54,7 +56,7 @@ def independent_boundaries(problem):
         (kind, item): (
             initial["item_positions"][item]
             if kind == "CollectItem"
-            else initial["target_positions"][Domain().matches[item]]
+            else initial["target_positions"][problem.matches[item]]
         )
         for kind in ("CollectItem", "DeliverItem")
         for item in "abc"
@@ -120,21 +122,28 @@ def independent_boundaries(problem):
 
 
 def execute(problem, seed=0):
-    env = DeliveryEnv(MAP, Domain(), problem, item_cost=0.03)
-    agent = LocationAgent(MAP, seed=seed)
+    env = DeliveryEnv(MAP, item_cost=0.03)
+    env.reset(problem)
+    agent = LocationAgent(MAP, seed=seed, item_cost=0.03)
+    agent.reset(problem)
     while not env.terminated:
-        env.step(agent.act(env))
-    agent.finish_trial(env, learn=False)
-    steps = []
-    for record in env.history:
-        payload = asdict(record)
-        payload["action"] = record.action.name
-        steps.append(payload)
-    return env, agent, {"trial_id": "observed", "steps": steps}
+        _, _, _, info = env.step(agent.act(env.state))
+        agent.observe(info["record"])
+    agent.finish_trial(learn=False)
+    return (
+        env,
+        agent,
+        {
+            "trial_id": "observed",
+            "steps": [asdict(record) for record in env.history],
+            "region_calls": deepcopy(agent.region_calls),
+            "action_schemas": deepcopy(agent.action_schemas),
+        },
+    )
 
 
 def test_all_legal_refinements_match_independent_event_enumeration(navigator, problem):
-    theory = build_theoretical_graph(problem, Domain(), navigator)
+    theory = build_theoretical_graph(problem, Domain(MATCHES), navigator)
     expected_nodes, expected_edges, expected_calls, paths = independent_boundaries(problem)
     full = theory["graphs"]["full"]
     nodes = {node["id"]: node for node in full["nodes"]}
@@ -162,7 +171,7 @@ def test_q_changes_region_probabilities_without_removing_non_greedy_edges(naviga
     initial["item_positions"]["a"] = MAP.room_cells["L1"][4]
     initial["item_positions"]["b"] = MAP.room_cells["L2"][0]
     problem = Problem(initial, name="non-greedy-legal-refinements")
-    theory = build_theoretical_graph(problem, Domain(), navigator, q=[2, 0, -1], beta=2)
+    theory = build_theoretical_graph(problem, Domain(MATCHES), navigator, q=[2, 0, -1], beta=2)
     graph = theory["graphs"]["full"]
     nodes = {node["id"]: node for node in graph["nodes"]}
     outgoing = {}
@@ -203,7 +212,7 @@ def test_region_can_reopen_after_collecting_in_another_region(navigator):
         "goalb": MAP.room_cells["L1"][0],
         "goalc": MAP.room_cells["L7"][0],
     }
-    theory = build_theoretical_graph(Problem(initial), Domain(), navigator)
+    theory = build_theoretical_graph(Problem(initial), Domain(MATCHES), navigator)
     graph = theory["graphs"]["compressed"]
     outgoing = {}
     for edge in graph["edges"]:
@@ -214,13 +223,13 @@ def test_region_can_reopen_after_collecting_in_another_region(navigator):
     assert any(sequence[:3] == ("R1", "R2", "R1") for _, sequence in paths)
 
 
-def test_true_logs_recover_context_and_all_feedback_without_agent_labels(navigator, problem):
+def test_true_logs_recover_context_and_all_feedback_without_candidate_labels(navigator, problem):
     env, agent, trial = execute(problem)
-    trial.update(region_calls=[{"region": "wrong"}], decisions=[{"room": "wrong"}], selections=["wrong"])
+    trial.update(decisions=[{"room": "wrong"}], selections=["wrong"])
     saved = deepcopy(trial)
     empirical = reconstruct_graph(problem, [trial, deepcopy(trial)], MAP)
     assert trial == saved and empirical["incomplete_trials"] == []
-    theory = build_theoretical_graph(problem, Domain(), navigator, item_cost=0.03)
+    theory = build_theoretical_graph(problem, Domain(MATCHES), navigator, item_cost=0.03)
     comparison = compare_graphs(theory, empirical)
     for level in ("full", "compressed"):
         graph, result = empirical["graphs"][level], comparison["by_level"][level]
@@ -235,9 +244,28 @@ def test_true_logs_recover_context_and_all_feedback_without_agent_labels(navigat
     assert audit["issues"] == [] and audit["navigation_policy_consistency"] == 1
 
 
+def test_missing_actual_region_calls_do_not_invent_regional_edges(problem):
+    _, _, trial = execute(problem)
+    trial.pop("region_calls")
+    empirical = reconstruct_graph(problem, [trial], MAP)
+    assert empirical["incomplete_trials"] == [trial["trial_id"]]
+    assert all(graph["edges"] == [] for graph in empirical["graphs"].values())
+
+
+def test_interaction_without_progress_change_does_not_create_an_empirical_edge(problem):
+    _, _, trial = execute(problem)
+    stop = next(index + 1 for index, step in enumerate(trial["steps"]) if step["action"]["kind"] == "PICKUP")
+    trial["steps"] = trial["steps"][:stop]
+    trial["steps"][-1]["next_state"] = deepcopy(trial["steps"][-1]["state"])
+    trial["region_calls"] = [{**trial["region_calls"][0], "end_step": stop}]
+    empirical = reconstruct_graph(problem, [trial], MAP)
+    assert empirical["incomplete_trials"] == [trial["trial_id"]]
+    assert all(graph["edges"] == [] for graph in empirical["graphs"].values())
+
+
 def test_global_partial_goal_closes_call_and_stops_expansion(navigator):
     problem = Problem(INITIAL, goal={"a": 1}, name="partial-goal")
-    theory = build_theoretical_graph(problem, Domain(), navigator)
+    theory = build_theoretical_graph(problem, Domain(MATCHES), navigator)
     nodes = {node["id"]: node for node in theory["graphs"]["full"]["nodes"]}
     for edge in theory["graphs"]["full"]["edges"]:
         assert nodes[edge["source"]]["state"]["progress"]["a"] != 1
@@ -252,10 +280,11 @@ def test_global_partial_goal_closes_call_and_stops_expansion(navigator):
 def test_audit_detects_wrong_action_domain_and_region_switch(navigator, problem):
     _, _, trial = execute(problem)
     corrupted = deepcopy(trial)
-    corrupted["steps"][1]["movement_region"] = "wrong"
-    corrupted["steps"][1]["region"] = next(
-        region for region in MAP.region_cells if region != corrupted["steps"][0]["region"]
-    )
+    corrupted["action_schemas"][0]["region"] = "wrong"
+    first_call = corrupted["region_calls"][0]
+    remainder = {**first_call, "start_step": 1}
+    first_call["end_step"] = 1
+    corrupted["region_calls"].insert(1, remainder)
     issues = audit_execution(problem, [corrupted], MAP, navigator, item_cost=0.03)["issues"]
     assert {row["kind"] for row in issues} >= {"movement_domain", "region_commitment"}
 
@@ -266,7 +295,7 @@ def test_document_cyclic_layout_has_17_nodes_and_27_colored_regional_edges(navig
     initial["target_positions"] = dict(
         zip(("goala", "goalb", "goalc"), (MAP.room_cells[room][4] for room in ("L4", "L7", "L1")))
     )
-    graph = build_theoretical_graph(Problem(initial), Domain(), navigator)["graphs"]["compressed"]
+    graph = build_theoretical_graph(Problem(initial), Domain(MATCHES), navigator)["graphs"]["compressed"]
     projected_nodes = {node["progress"] for node in graph["nodes"]}
     projected_edges = {(edge["progress_before"], edge["progress_after"], edge["region"]) for edge in graph["edges"]}
     assert len(projected_nodes) == 17 and len(projected_edges) == 27
@@ -276,7 +305,7 @@ def test_document_cyclic_layout_has_17_nodes_and_27_colored_regional_edges(navig
 def test_family_display_always_uses_all_saved_tasks_despite_reference(navigator, problem):
     _, _, trial = execute(problem)
     empirical = reconstruct_graph(problem, [trial, deepcopy(trial)], MAP)
-    theory = build_theoretical_graph(problem, Domain(), navigator, item_cost=0.03)
+    theory = build_theoretical_graph(problem, Domain(MATCHES), navigator, item_cost=0.03)
     reference = build_task_projection(theory, empirical)
     aggregate = deepcopy(reference)
     aggregate["compressed"]["theoretical_edges"].append({"source": "000", "target": "222", "region": "R3"})

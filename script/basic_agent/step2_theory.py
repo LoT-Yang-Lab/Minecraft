@@ -19,8 +19,8 @@ import gzip
 
 import numpy as np
 
-from cognitivemap.delivery import BasicAgent, Domain, Problem, RoomMap
-from cognitivemap.delivery.task import Operation
+from cognitivemap.delivery.agents import ActionSchema, BasicAgent, Domain
+from cognitivemap.delivery.environment import Problem, RoomMap
 
 
 def _node(state):
@@ -56,14 +56,14 @@ def _edge(source, target, program, item):
     }
 
 
-def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost=0.0):
+def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0):
     """从初态展开所有合法宏程序，保留完整盘面并另算进度投影。
 
-    一个宏程序含 Navigate 和一次 Collect/Deliver；其内部执行上下文在
+    一个宏程序含 Navigate 和一次 Pickup/Deliver；其内部执行上下文在
     边界处均为空，区域固定为 all。SR 只用于边成本与 Basic 策略概率，
     不剪除任何合法边，因此理论图不依赖某一次实际执行。
 
-    problem/domain 提供初态、目标和固定配对；navigator 提供当前 SR
+    problem/domain 提供初态、目标和固定配对；mdp 提供当前 SR
     策略到目标的期望移动步数。返回图包含完整节点、合法宏边、进度投影
     规模、合法完整路径数，以及由初态沿 Basic 贪心选择可达的支持标记。
     """
@@ -78,30 +78,28 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
             continue
         candidates = []
         carried = sorted(item for item, progress in state["progress"].items() if progress == 1)
-        # 每件未取物品允许Collect，每件携带物品允许Deliver；已送达不再候选。
+        # 每件未取物品允许Pickup，每件携带物品允许Deliver；已送达不再候选。
         for item, destination in sorted(domain.matches.items()):
             progress = state["progress"][item]
             if progress == 0:
                 program, target_pos = "CollectItem", state["item_positions"][item]
-                interaction = Operation("Collect", (item, f"c{target_pos}"))
+                interaction = ActionSchema("Pickup", (item, f"c{target_pos}"))
             elif progress == 1:
                 program, target_pos = "DeliverItem", state["target_positions"][destination]
-                interaction = Operation("Deliver", (item, destination, f"c{target_pos}"))
+                interaction = ActionSchema("Deliver", (item, f"c{target_pos}"))
             else:
                 continue
-            navigation = Operation("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
+            navigation = ActionSchema("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
             # 推演在独立盘面上完成整段逻辑操作，不修改环境或原问题。
-            arrived = domain.apply(state, navigation)
-            successor = domain.apply(arrived, interaction)
+            arrived = domain.predict(state, navigation)
+            successor = domain.predict(arrived, interaction)
             target = _node(successor)
             if target["id"] not in nodes:
                 nodes[target["id"]] = target
                 pending.append(target)
             # expected_steps 解的是实际 SR 导航策略的平均到达时间；并列方向
             # 会均匀选择，因此这里不是任选一条路径，也不是几何最短距离。
-            movement = float(
-                navigator.expected_steps(target_pos, step_cost, item_cost, len(carried))[state["player_pos"]]
-            )
+            movement = float(mdp.expected_steps(target_pos, step_cost, item_cost, len(carried))[state["player_pos"]])
             edge = _edge(source, target, program, item)
             edge.update(
                 refinement=[
@@ -178,7 +176,7 @@ def generate_theory(data_dir):
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
     room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
-    navigator = BasicAgent(room_map, gamma=settings["gamma"], arrival_reward=settings["arrival_reward"]).navigator
+    mdp = BasicAgent(room_map, gamma=settings["gamma"], arrival_reward=settings["arrival_reward"]).mdp
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file,
         gzip.open(data_dir / "theoretical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as output,
@@ -186,7 +184,7 @@ def generate_theory(data_dir):
         count = 0
         for payload in map(json.loads, task_file):
             theory = build_theoretical_graph(
-                Problem(**payload), domain, navigator, settings["step_cost"], settings["item_cost"]
+                Problem(**payload), domain, mdp, settings["step_cost"], settings["item_cost"]
             )
             # 三物品、各先取后送的逻辑投影应有27节点、54边、90条完整顺序。
             # 这是当前任务定义的校验，不代表完整状态图只有这些节点或边。

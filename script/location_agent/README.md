@@ -2,6 +2,9 @@
 
 本目录仅保留六个按职责编号的脚本。默认使用固定地图、固定参数和专用循环任务；生成的数据不混入其他 Agent 分析。
 
+实现位于 [`agents/location/agent.py`](../../src/cognitivemap/delivery/agents/location/agent.py)，共享执行器与模型位于 [`agents/base`](../../src/cognitivemap/delivery/agents/base/)。
+使用 `from cognitivemap.delivery.agents import LocationAgent`；环境与任务从 `cognitivemap.delivery.environment` 导入。
+
 ## 脚本职责
 
 | 脚本 | 输入与功能 | 保存内容 |
@@ -10,7 +13,7 @@
 | `step2_theory.py` | 读取已保存的任务与参数，枚举全部合法细化 | 完整理论图与区域调用压缩图 |
 | `step3_generate_tasks.py` | 随机生成独立循环任务，保存全部后续参数 | `configuration.json`、`tasks.jsonl` |
 | `step4_collect_trials.py` | 读取任务，固定 Q、关闭学习，实际执行 Agent | `trials.jsonl.gz`，包含每个物理步 |
-| `step5_reconstruct_map.py` | 仅用物理日志恢复经验图，再与同题理论比较 | 经验图、比较、覆盖曲线与绘图数据 |
+| `step5_reconstruct_map.py` | 用物理反馈与实际调用区间恢复经验图，再与同题理论比较 | 经验图、比较、覆盖曲线与绘图数据 |
 | `step6_plot.py` | 仅读取第五步保存的结果 | 认知地图与代表任务轨迹两张图 |
 
 第 1 步是独立演示。理论生成需要任务，因此批量分析首次执行的顺序是 **3 → 2 → 4 → 5 → 6**。各脚本只负责自身阶段，不隐式调用其他阶段。
@@ -56,7 +59,7 @@ python script/location_agent/step6_plot.py --data-dir /tmp/location-analysis/dat
 - 仅排除完全重复布局，不按理论覆盖、收益或采样结果筛选任务。
 - Q 初值为 `[0, 0, 0]`，`alpha=0.1`、`beta=1`、导航折扣 `0.9`、到达奖励 `1`、每步成本 `0.1`、负载成本 `0`；分析关闭学习。
 
-理论图保留合法但当前贪心策略不会选择的边，并单独标注当前策略支持。真实执行只读取任务和参数，不读取理论图。经验图只从真实 `steps` 恢复；区域调用与内部选择日志仅用于审计，不用于补经验边。
+理论图保留合法但当前贪心策略不会选择的边，并单独标注当前策略支持。真实执行只读取任务和参数，不读取理论图。取送事件由真实 `steps` 的物理动作与前后进度变化恢复；实际 `region_calls` 提供区域身份及 `[start_step, end_step)` 调用区间，进入区域前的接近移动也计入本次调用。候选和选择记录只用于诊断，不能补出未发生的经验边。
 
 ## 结果范围
 
@@ -71,11 +74,28 @@ python script/location_agent/step6_plot.py --data-dir /tmp/location-analysis/dat
 | 文件 | 内容 |
 |---|---|
 | `theoretical_graphs.jsonl.gz` | 每道任务的完整理论图与压缩图 |
-| `trials.jsonl.gz` | 实际执行、状态、操作、成本与收益 |
-| `empirical_graphs.jsonl.gz` | 每道任务从物理日志恢复的经验图 |
+| `trials.jsonl.gz` | 物理动作、前后状态、成本与收益，以及独立的实际 schema/区域调用记录 |
+| `empirical_graphs.jsonl.gz` | 每道任务由物理反馈与实际区域调用区间恢复的经验图 |
 | `summary.json`、`comparisons.json` | 汇总及同任务完整态比较 |
 | `coverage.json`、`projection_differences.json` | 固定理论全集分母的覆盖进程、缺失与额外集合 |
 | `display_projections.json`、`aggregate_projections.json` | 共同投影与绘图数据；经验边包含来源 trial |
 | `reference_trial.json` | 代表轨迹的具体任务与原始执行 |
 
 原覆盖诊断工具已归档到 `script/bak/location_coverage/diagnose_coverage.py`，不属于常规六步流程。
+
+## 环境与 Agent 的边界
+
+`DeliveryEnv(room_map, step_cost, item_cost)` 只处理 `Action(kind, item=None)`：
+`UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP` 和 `DELIVER`。任务通过 `reset(problem)` 传入，
+物品与目的地的配对属于 `Problem.matches`；环境不保存导航目标、区域约束或程序阶段。
+
+每局分别调用 `env.reset(problem)` 与 `agent.reset(problem)`。循环中由
+`agent.act(env.state)` 产生物理动作，执行 `env.step(action)` 后，把返回的 `info["record"]`
+交给 `agent.observe(...)`。最后调用 `agent.finish_trial(learn=False)` 关闭末次区域调用。
+Agent 的成本参数应与环境一致。
+
+`ActionSchema` 是 Agent 的内部预测与执行单位：`Navigate(cSource,cTarget)`、
+`Pickup(item,cTarget)`、`Deliver(item,cTarget)`。实际调用单独保存在 `action_schemas`，
+每条包含 `name`、`args`、`start_step`、`end_step`、`region`，步骤区间为半开区间；
+同格导航可占零个物理步。环境 `steps` 只包含 `index`、`state`、`action`、`next_state`、
+`cost`、`reward`、`terminated`，其中 `action` 保存为 `{"kind": ..., "item": ...}`。

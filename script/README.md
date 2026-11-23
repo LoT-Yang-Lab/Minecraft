@@ -9,7 +9,7 @@ python script/run_task.py
 ```
 
 脚本直接读取默认地图和任务，按手写的取送顺序及方向键执行。
-通过`env.start(Operation(...))`启动逻辑操作，通过`env.step(Action...)`执行物理动作；
+通过`env.step(Action(...))`直接执行上下左右、PICKUP、DELIVER六种物理动作；
 逐步打印位置、物品进度、reward和完成状态，日志保存到`data/task_example/`。
 没有Agent、SR或学习；`PLAN`中的按键仅对应这份固定任务。
 
@@ -20,6 +20,10 @@ python script/run_task.py
 - [basic_agent](basic_agent/README.md)：每次交互后重新选择取送目标。
 - [object_agent](object_agent/README.md)：整局选择 Package 或 Batch。
 - [location_agent](location_agent/README.md)：按区域、房间完成当前工作。
+
+环境实现集中在 [`delivery/environment`](../src/cognitivemap/delivery/environment/)，
+Agent 实现集中在 [`delivery/agents`](../src/cognitivemap/delivery/agents/) 的 `base`、`basic`、`object`、`location` 子目录。
+脚本从 `cognitivemap.delivery.environment` 导入环境与任务，从 `cognitivemap.delivery.agents` 导入 Agent 及内部模型；完整职责见[模块说明](../src/cognitivemap/delivery/README.md)。
 
 ## 六个步骤
 

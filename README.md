@@ -6,18 +6,19 @@
 python script/run_task.py
 ```
 
-脚本手写取送顺序和方向键，逐步显示状态、奖励和任务完成情况；中文注释解释`start`与`step`的关系。
+脚本手写取送顺序和方向键，直接执行六种物理动作，逐步显示状态、奖励和任务完成情况。
 
 ## 独立的配送任务、环境与Agent
 
-实现位于 [`cognitivemap.delivery`](src/cognitivemap/delivery/README.md)，直接按四部分组织：
+实现位于 [`cognitivemap.delivery`](src/cognitivemap/delivery/README.md)，按环境与Agent表征分工组织：
 
-| 部分 | 职责 |
+| 目录 | 职责 |
 |---|---|
-| RoomMap | 地图、格子归属、门传送与移动 |
-| Problem | 本局初态与逻辑目标 |
-| Domain | 配对及导航、收集、交付规则 |
-| DeliveryEnv | 当前完整盘面、逐步奖励与执行记录 |
+| [environment](src/cognitivemap/delivery/environment/) | `RoomMap` 地图与移动、`Problem` 任务、`DeliveryEnv` 物理执行及轨迹绘图 |
+| [agents/base](src/cognitivemap/delivery/agents/base/) | `BaseAgent` 共同执行器；`ActionSchema`、`Domain`、`SpatialMDP` 内部表征 |
+| [agents/basic](src/cognitivemap/delivery/agents/basic/) | `BasicAgent`：每次交互后选择取送工作 |
+| [agents/object](src/cognitivemap/delivery/agents/object/) | `ObjectAgent`：Package／Batch 程序 |
+| [agents/location](src/cognitivemap/delivery/agents/location/) | `LocationAgent`：区域／房间程序 |
 
 ```bash
 /home/zzh/anaconda3/envs/CogMap/bin/python script/basic_agent/step1_example.py
@@ -28,20 +29,24 @@ python script/run_task.py
 ```python
 import json
 from pathlib import Path
-from cognitivemap.delivery import BasicAgent, DeliveryEnv, Domain, Problem, RoomMap
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.delivery.agents import BasicAgent
 
 folder = Path("data/maps/rooms_pddl_001")
 room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
 problem = Problem.from_file(folder / "problem.json")
-env = DeliveryEnv(room_map, Domain(), problem)
-state = env.reset()
+env = DeliveryEnv(room_map)
+state = env.reset(problem)
 # state包含player_pos、item_positions、target_positions、progress。
 agent = BasicAgent(room_map, gamma=0.9, arrival_reward=1.0, seed=0)
+agent.reset(problem)
 while not env.terminated:
-    state, reward, terminated, info = env.step(agent.act(env))
+    state, reward, terminated, info = env.step(agent.act(state))
+    agent.observe(info["record"])
+agent.finish_trial(learn=False)
 ```
 
-Problem不持有地图；地图归属只保存在RoomMap，配对保存在Domain。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。PDDL组合类与运行时事实集合已移除，两份`.pddl`文件保留为形式化参考。
+Problem不持有地图；地图归属只保存在RoomMap，配对保存在Problem。环境state明确包含当前玩家、物品、目标点位置和进度；取件后物品的地图位置设为`None`，由进度1表示在背包中。PDDL组合类与运行时事实集合已移除，两份`.pddl`文件保留为形式化参考。
 
 默认地图十个3×3房间、十五对一步门传送；每步成本0.1、成功交互得1分。Basic在每次交互后比较下一段“导航＋交互”的期望成本，采用默认B=1局部选择，并用单目标SR逐步导航。Basic没有Q或学习更新。入口输出实际程序、事件、动作、步数与收益，并保存环境轨迹和`agent_trace.json`决策记录。完整中文说明见[模块文档](src/cognitivemap/delivery/README.md)。
 
@@ -50,7 +55,7 @@ Problem不持有地图；地图归属只保存在RoomMap，配对保存在Domain
 ### Object-oriented Agent
 
 `ObjectAgent`开局按两个共享Q的softmax选择Package或Batch，保持到整局结束；Package逐件取送，Batch先全部取件再全部配送。
-内部使用相同的单目标SR和B=1期望成本选择。成功结束后可用`finish_trial(env, learn=True)`对所选程序做一次真实整局回报更新；重置保留Q。
+内部使用相同的单目标SR和B=1期望成本选择。成功结束后可用`finish_trial(learn=True)`对所选程序做一次真实整局回报更新；重置保留Q。
 
 ```bash
 /home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py
@@ -59,7 +64,7 @@ Problem不持有地图；地图归属只保存在RoomMap，配对保存在Domain
 ```
 
 固定参数演示默认Q从0开始且不学习，seed=0选择Batch，36步、收益2.4；seed=2选择Package，24步、收益3.6。
-`--learn`仅在终局更新一次。日志保存在`data/object_delivery_run/`，任务轨迹图保存在`figures/object_agent/task_trajectory.png`；完整参数和接口见[模块说明](src/cognitivemap/delivery/README.md#7-object-oriented-agent)。
+`--learn`仅在终局更新一次。日志保存在`data/object_delivery_run/`，任务轨迹图保存在`figures/object_agent/task_trajectory.png`；完整参数和接口见[模块说明](src/cognitivemap/delivery/README.md#objectagent)。
 
 ### Location-oriented Agent
 
@@ -73,7 +78,7 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 ```
 
 默认复用同一示例任务，三个Q从0开始且不学习。数据保存在`data/location_delivery_run/`，
-任务轨迹图保存在`figures/location_agent/task_trajectory.png`；完整定义见[模块说明](src/cognitivemap/delivery/README.md#8-location-oriented-agent)。
+任务轨迹图保存在`figures/location_agent/task_trajectory.png`；完整定义见[模块说明](src/cognitivemap/delivery/README.md#locationagent)。
 
 ## 三个Agent的认知地图分析
 

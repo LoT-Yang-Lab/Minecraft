@@ -4,13 +4,12 @@ from argparse import Namespace
 from collections import Counter, defaultdict
 import gzip
 import hashlib
-from itertools import groupby
 import json
 from pathlib import Path
 
 import pytest
 
-from cognitivemap.delivery import RoomMap
+from cognitivemap.delivery.environment import RoomMap
 from script.location_agent.step2_theory import generate_theory
 from script.location_agent.step3_generate_tasks import generate_tasks, prepare_tasks
 from script.location_agent.step4_collect_trials import collect_trials
@@ -125,14 +124,18 @@ def test_pipeline_records_true_independent_trials_without_learning(small_analysi
         assert trial["total_reward"] == pytest.approx(sum(step["reward"] for step in steps))
         assert settlement["return"] == pytest.approx(trial["total_reward"])
         assert sum(settlement["returns"].values()) == pytest.approx(trial["total_reward"])
-        assert sum(step["operation"]["name"] in ("Collect", "Deliver") for step in steps) == 6
+        assert sum(step["action"]["kind"] in ("PICKUP", "DELIVER") for step in steps) == 6
         assert trial["total_reward"] == pytest.approx(6 - trial["total_cost"])
         for before, after in zip(steps, steps[1:]):
             assert before["next_state"] == after["state"]
         for step in steps:
             load = sum(value == 1 for value in step["state"]["progress"].values())
             assert step["cost"] == pytest.approx(args.step_cost + args.item_cost * load)
-            assert step["region"] in ("R1", "R2", "R3")
+            assert set(step) == {"index", "state", "action", "next_state", "cost", "reward", "terminated"}
+            assert set(step["action"]) == {"kind", "item"}
+        assert all(call["region"] in ("R1", "R2", "R3") for call in trial["region_calls"])
+        assert sum(call["end_step"] - call["start_step"] for call in trial["region_calls"]) == len(steps)
+        assert {schema["name"] for schema in trial["action_schemas"]} == {"Navigate", "Pickup", "Deliver"}
         for selection in trial["selections"]:
             assert selection["q"] == [0.0, 0.0, 0.0]
 
@@ -182,18 +185,20 @@ def test_aggregate_scope_missing_sets_and_edge_sources_match_physical_logs(small
     def progress(state):
         return "".join(str(state["progress"][item]) for item in "abc")
 
-    # 直接从物理步提取事件边与连续区域段，不读取理论边或Agent决策记录。
+    # 从物理反馈提取事件，从实际调用区间提取区域段；不读取理论边或候选记录。
     evidence = {level: defaultdict(Counter) for level in LEVELS}
     for trial in trials:
         identity = trial["task_id"], trial["trial_id"]
-        event_edges = [
-            (progress(step["state"]), progress(step["next_state"]), step["region"])
-            for step in trial["steps"]
-            if step["operation"]["name"] in ("Collect", "Deliver") and step["operation_completed"]
-        ]
-        regional_edges = []
-        for region, group in groupby(trial["steps"], key=lambda step: step["region"]):
-            segment = list(group)
+        event_edges, regional_edges = [], []
+        for call in trial["region_calls"]:
+            region = call["region"]
+            segment = trial["steps"][call["start_step"] : call["end_step"]]
+            event_edges.extend(
+                (progress(step["state"]), progress(step["next_state"]), region)
+                for step in segment
+                if step["action"]["kind"] in ("PICKUP", "DELIVER")
+                and step["state"]["progress"] != step["next_state"]["progress"]
+            )
             regional_edges.append((progress(segment[0]["state"]), progress(segment[-1]["next_state"]), region))
         for level, keys in (("full", event_edges), ("compressed", regional_edges)):
             for key, count in Counter(keys).items():

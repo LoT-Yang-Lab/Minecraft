@@ -19,20 +19,27 @@ import gzip
 
 import numpy as np
 
-from cognitivemap.delivery import BasicAgent, DeliveryEnv, Domain, Problem, RoomMap
+from cognitivemap.delivery.agents import BasicAgent
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
 
 
 def collect_trials(data_dir):
     """执行 data_dir 中的全部任务，写出逐步日志并返回实际执行局数。
 
     地图、规则和导航缓存跨局复用；每次重复均重置环境、Agent执行上下文
-    和随机数发生器。每局日志包含原始前后状态、操作完成标记、动作、成本
+    和随机数发生器。每局日志包含原始前后状态、动作、成本
     与奖励，步骤5可直接依据这些外部记录重建宏边，而不必读取Agent决策。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
-    room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
-    agent = BasicAgent(room_map, gamma=settings["gamma"], arrival_reward=settings["arrival_reward"])
+    room_map = RoomMap(shared["layout"])
+    agent = BasicAgent(
+        room_map,
+        gamma=settings["gamma"],
+        arrival_reward=settings["arrival_reward"],
+        step_cost=settings["step_cost"],
+        item_cost=settings["item_cost"],
+    )
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file,
         gzip.open(data_dir / "trials.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as output,
@@ -40,34 +47,21 @@ def collect_trials(data_dir):
         count = 0
         for task_index, payload in enumerate(map(json.loads, task_file)):
             problem = Problem(**payload)
-            env = DeliveryEnv(
-                room_map, domain, problem, step_cost=settings["step_cost"], item_cost=settings["item_cost"]
-            )
+            env = DeliveryEnv(room_map, step_cost=settings["step_cost"], item_cost=settings["item_cost"])
             for repeat in range(settings["repeats"]):
                 # 总种子、任务序号、重复序号共同决定本局随机流：每局可复现，
                 # 同一任务的多次执行可在成本并列或导航方向并列时走不同分支。
                 seed = int(np.random.SeedSequence([settings["agent_seed"], task_index, repeat]).generate_state(1)[0])
                 agent.rng = np.random.default_rng(seed)
-                agent.reset()
-                env.reset()
+                agent.reset(problem)
+                env.reset(problem)
                 while not env.terminated:
                     # act负责选目标/方向；只有step推进物理盘面和真实reward。
-                    env.step(agent.act(env))
-                steps = []
-                for record in env.history:
-                    # dataclass转字典后将动作枚举写成名称，便于直接阅读JSON。
-                    step = asdict(record)
-                    step["action"] = record.action.name
-                    step["execution_inputs"] = {
-                        "navigation_domain": record.region,
-                        "active_domain": record.movement_region,
-                        "carried_items": sorted(
-                            item for item, progress in record.state["progress"].items() if progress == 1
-                        ),
-                    }
-                    steps.append(step)
-                # execution_inputs明确本步导航域和交互前负载，保留核对成本
-                # 所需的上下文；它们是执行记录，不是额外的理论路径或标签。
+                    _, _, _, info = env.step(agent.act(env.state))
+                    agent.observe(info["record"])
+                agent.finish_trial(learn=False)
+                # 每条记录仅保留实际状态、动作与反馈；Agent 的规划另存。
+                steps = [asdict(record) for record in env.history]
                 trial = {
                     "trial_id": f"{problem.name}_repeat_{repeat + 1:02d}",
                     "task_id": problem.name,
@@ -78,6 +72,8 @@ def collect_trials(data_dir):
                     "total_cost": env.total_cost,
                     "total_reward": env.total_reward,
                     "steps": steps,
+                    "action_schemas": agent.action_schemas,
+                    "decisions": agent.decisions,
                 }
                 output.write(json.dumps(trial, ensure_ascii=False, separators=(",", ":")) + "\n")
                 count += 1

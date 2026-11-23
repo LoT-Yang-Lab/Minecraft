@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Domain, Operation, Problem, RoomMap, SRNavigator
+from cognitivemap.delivery.agents import ActionSchema, Domain, SpatialMDP
+from cognitivemap.delivery.environment import Problem, RoomMap
 
 
 def _work(state, room_map, matches):
@@ -244,15 +245,15 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
                 if candidate["region"] != region or context["room"] not in (None, candidate["room"]):
                     continue
                 target_pos, item = candidate["target_pos"], candidate["item"]
-                navigation = Operation("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
+                navigation = ActionSchema("Navigate", (f'c{state["player_pos"]}', f"c{target_pos}"))
                 interaction = (
-                    Operation("Collect", (item, f"c{target_pos}"))
+                    ActionSchema("Pickup", (item, f"c{target_pos}"))
                     if candidate["program"] == "CollectItem"
-                    else Operation("Deliver", (item, domain.matches[item], f"c{target_pos}"))
+                    else ActionSchema("Deliver", (item, f"c{target_pos}"))
                 )
                 # 理论边从当前边界直接描述“完成导航＋成功交互”的逻辑结果。
                 # 物理移动并未实际发生；其期望步数由下方导航策略单独计算。
-                successor = domain.apply(domain.apply(state, navigation), interaction)
+                successor = domain.predict(domain.predict(state, navigation), interaction)
                 target = _after_interaction(
                     successor, region, candidate["room"], room_map, domain.matches, problem.goal
                 )
@@ -304,21 +305,21 @@ def build_theoretical_graph(problem, domain, navigator, step_cost=0.1, item_cost
 def generate_theory(data_dir):
     """逐题读取第3步的固定输入，流式写出理论图，不读取真实执行结果。
 
-    同一 SRNavigator 复用固定地图的导航计算；每题图仍保留自己的完整状态身份。
+    同一 SpatialMDP 复用固定地图的导航计算；每题图仍保留自己的完整状态身份。
     第5步会按相同任务顺序读取这些理论图，在经验图独立重建之后才进行比较。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
-    domain = Domain(shared["matches"])
-    navigator = SRNavigator(RoomMap(shared["layout"]), settings["gamma"], settings["arrival_reward"])
+    navigator = SpatialMDP(RoomMap(shared["layout"]), settings["gamma"], settings["arrival_reward"])
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as tasks,
         gzip.open(data_dir / "theoretical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as theories,
     ):
         for row in map(json.loads, tasks):
+            problem = Problem(**{**row, "matches": row.get("matches", shared["matches"])})
             theory = build_theoretical_graph(
-                Problem(**row),
-                domain,
+                problem,
+                Domain(problem.matches),
                 navigator,
                 settings["step_cost"],
                 settings["item_cost"],

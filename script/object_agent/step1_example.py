@@ -21,8 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, ObjectAgent, Problem, RoomMap
-from cognitivemap.delivery.visualization import plot_delivery
+from cognitivemap.delivery.agents import ObjectAgent
+from cognitivemap.delivery.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.delivery.environment.visualization import plot_delivery
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
 
@@ -34,11 +35,11 @@ def run_task(env, agent, learn=False):
     物品进度并返回真实 reward。这里显示候选的期望成本与环境实际成本，
     便于区分“规划时的估计”和“执行后的反馈”。learn 不影响局内的执行规则。
     """
-    agent.reset()
+    agent.reset(env.problem)
     while not env.terminated:
         # decisions 仅在选择新的取送目标时增长；沿途每走一格不重复输出候选。
         previous_decisions = len(agent.decisions)
-        action = agent.act(env)
+        action = agent.act(env.state)
         if len(agent.decisions) != previous_decisions:
             decision = agent.decisions[-1]
             if previous_decisions == 0:
@@ -59,18 +60,20 @@ def run_task(env, agent, learn=False):
         # 一次 step 对应一个真实方向键或一次交互；record 同时保留前后状态。
         _, reward, _, info = env.step(action)
         record = info["record"]
-        before_room = env.map.cell_rooms[record.position]
-        after_room = env.map.cell_rooms[record.next_position]
+        agent.observe(record)
+        position, next_position = record.state["player_pos"], record.next_state["player_pos"]
+        before_room = env.map.cell_rooms[position]
+        after_room = env.map.cell_rooms[next_position]
         progress = "".join(map(str, env.progress))
-        completed = f"；完成{record.operation.name}" if record.operation_completed else ""
+        completed = f"；完成{action.kind}({action.item})" if action.kind in ("PICKUP", "DELIVER") else ""
         print(
-            f"t={record.index + 1:02d}  {before_room}:c{record.position} "
-            f"--{action.name}--> {after_room}:c{record.next_position}  "
+            f"t={record.index + 1:02d}  {before_room}:c{position} "
+            f"--{action.kind}--> {after_room}:c{next_position}  "
             f"进度={progress}，reward={reward:+.3f}{completed}"
         )
     # 最终 step 之后显式结算，避免依赖一次不存在的后续 act 调用。
     # 开启学习时仅更新本局所选 Q：Q←Q+alpha*(整局真实收益-Q)；另一项不变。
-    return agent.finish_trial(env, learn=learn)
+    return agent.finish_trial(learn=learn)
 
 
 def main():
@@ -90,19 +93,20 @@ def main():
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
     args = parser.parse_args()
 
-    # 地图给出固定格子拓扑，Problem 给出本局初始位置和目标；Domain 给出取送规则。
+    # 地图给出物理拓扑，Problem 给出初态、配对与目标；Domain 是 Agent 内部的符号表征。
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
     env = DeliveryEnv(
         room_map,
-        Domain(),
-        Problem.from_file(args.problem),
         step_cost=args.step_cost,
         item_cost=args.item_cost,
     )
+    env.reset(Problem.from_file(args.problem))
     agent = ObjectAgent(
         room_map,
         gamma=args.gamma,
         arrival_reward=args.arrival_reward,
+        step_cost=args.step_cost,
+        item_cost=args.item_cost,
         alpha=args.alpha,
         beta=args.beta,
         seed=args.seed,
@@ -134,6 +138,7 @@ def main():
                 "parameters": parameters,
                 "selection": agent.selection,
                 "decisions": agent.decisions,
+                "action_schemas": agent.action_schemas,
                 "learning": learning,
                 "q_after": agent.q.tolist(),
             },
@@ -150,7 +155,7 @@ def main():
     plt.close(figure)
 
     # 方向键记录用于物理步数；交互记录单独抽出后才是取送事件顺序。
-    events = [record.operation for record in env.history if record.action == Action.INTERACT]
+    events = [record.action for record in env.history if record.action.kind in ("PICKUP", "DELIVER")]
     print("\n实际取送序列：", " → ".join(str(event) for event in events))
     print(f"进度：{env.progress}；完成：{env.terminated}；物理步数：{len(env.history)}")
     print(f"总成本：{env.total_cost:.3f}；真实收益：{env.total_reward:.3f}")

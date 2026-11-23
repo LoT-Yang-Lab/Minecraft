@@ -19,8 +19,23 @@ from collections import Counter
 import gzip
 from itertools import groupby
 
-from cognitivemap.delivery import Problem
+from cognitivemap.delivery.environment import Problem
 from script.basic_agent.step2_theory import _edge, _node
+
+
+def completed_event(record):
+    """只依据实际动作与进度差分识别一次成功取送，不读取规划标签。"""
+    action = record["action"]
+    expected = {"PICKUP": (0, 1, "Pickup"), "DELIVER": (1, 2, "Deliver")}
+    if action["kind"] not in expected:
+        return None
+    before, after = record["state"]["progress"], record["next_state"]["progress"]
+    item = action["item"]
+    start, end, name = expected[action["kind"]]
+    changed = {key for key in before if before[key] != after[key]}
+    if changed == {item} and before[item] == start and after[item] == end:
+        return name, item
+    return None
 
 
 def reconstruct_graph(problem, trials):
@@ -42,17 +57,17 @@ def reconstruct_graph(problem, trials):
         segment = []
         for record in trial["steps"]:
             # 一段segment包括目标绑定后的所有移动，以及末尾的成功交互。
-            # Navigate完成只表示到达；Collect/Deliver完成才结束一条宏边。
+            # Navigate完成只表示到达；Pickup/Deliver完成才结束一条宏边。
             segment.append(record)
-            operation = record["operation"]
-            if operation["name"] not in ("Collect", "Deliver") or not record["operation_completed"]:
+            event = completed_event(record)
+            if event is None:
                 continue
             source = _node(segment[0]["state"])
             target = _node(record["next_state"])
             nodes.setdefault(source["id"], source)
             nodes.setdefault(target["id"], target)
-            program = "CollectItem" if operation["name"] == "Collect" else "DeliverItem"
-            item = operation["args"][0]
+            name, item = event
+            program = "CollectItem" if name == "Pickup" else "DeliverItem"
             edge = _edge(source, target, program, item)
             if edge["id"] not in edges:
                 # 同一宏边多次走到只增计数，不生成重复边；内部导航轨迹可不同。
@@ -66,7 +81,7 @@ def reconstruct_graph(problem, trials):
                 edges[edge["id"]] = edge
             edge = edges[edge["id"]]
             edge["count"] += 1
-            edge["total_movement_steps"] += sum(r["operation"]["name"] == "Navigate" for r in segment)
+            edge["total_movement_steps"] += sum(r["action"]["kind"] in ("UP", "DOWN", "LEFT", "RIGHT") for r in segment)
             edge["total_steps"] += len(segment)
             edge["total_cost"] += sum(r["cost"] for r in segment)
             edge["total_reward"] += sum(r["reward"] for r in segment)
@@ -250,9 +265,7 @@ def rebuild_analysis(data_dir):
                         aggregate[field] += edge[field]
                 # 序列仅取成功取送事件，导航步不作为新事件；同序列跨局计频数。
                 sequence = tuple(
-                    f"{step['operation']['name']}({step['operation']['args'][0]})"
-                    for step in trial["steps"]
-                    if step["operation"]["name"] in ("Collect", "Deliver") and step["operation_completed"]
+                    f"{event[0]}({event[1]})" for step in trial["steps"] if (event := completed_event(step)) is not None
                 )
                 program_sequences[sequence] += 1
                 totals.update(

@@ -18,19 +18,19 @@ def event_orders(schema):
     """直接按程序语法枚举，不依赖生产代码的理论图。"""
     for collect in permutations(ITEMS):
         if schema == "Package":
-            yield tuple((operation, item) for item in collect for operation in ("Collect", "Deliver"))
+            yield tuple((action_schema, item) for item in collect for action_schema in ("Pickup", "Deliver"))
         else:
             for deliver in permutations(ITEMS):
-                yield tuple(("Collect", item) for item in collect) + tuple(("Deliver", item) for item in deliver)
+                yield tuple(("Pickup", item) for item in collect) + tuple(("Deliver", item) for item in deliver)
 
 
 def raw_edges(events):
     """只模拟原始单次交互投影，压缩后的预期结果在测试中独立指定。"""
     progress = [0, 0, 0]
-    for operation, item in events:
+    for action_schema, item in events:
         source = "".join(map(str, progress))
-        progress[ITEMS.index(item)] = 1 if operation == "Collect" else 2
-        yield source, "".join(map(str, progress)), f"{operation}Item", item
+        progress[ITEMS.index(item)] = 1 if action_schema == "Pickup" else 2
+        yield source, "".join(map(str, progress)), "CollectItem" if action_schema == "Pickup" else "DeliverItem", item
 
 
 def synthetic_summary(observations=None):
@@ -43,7 +43,9 @@ def synthetic_summary(observations=None):
         sequences = []
         for events, count in observations.get(schema, []):
             actual.update({edge: count for edge in raw_edges(events)})
-            sequences.append({"sequence": [f"{operation}({item})" for operation, item in events], "count": count})
+            sequences.append(
+                {"sequence": [f"{action_schema}({item})" for action_schema, item in events], "count": count}
+            )
         outgoing = Counter()
         for (source, _, _, _), count in actual.items():
             outgoing[source] += count
@@ -139,7 +141,7 @@ def test_theory_does_not_depend_on_observations_and_empty_sequences_leave_empty_
 
 
 def test_empirical_compression_does_not_join_half_edges_without_a_supporting_sequence():
-    events = tuple(("Collect", item) for item in ("c", "b", "a")) + tuple(("Deliver", item) for item in ("a", "b", "c"))
+    events = tuple(("Pickup", item) for item in ("c", "b", "a")) + tuple(("Deliver", item) for item in ("a", "b", "c"))
     summary = synthetic_summary({"Batch": [(events, 2)]})
     projection = summary["by_schema"]["Batch"]["projection"]
     projection["observed_nodes"] = ["000", "100", "110"]
@@ -161,12 +163,8 @@ def test_empirical_compression_does_not_join_half_edges_without_a_supporting_seq
 
 def test_batch_orders_merge_counts_and_frequencies_use_all_schemas_at_each_source():
     package = list(event_orders("Package"))
-    batch_a = tuple(("Collect", item) for item in ("a", "b", "c")) + tuple(
-        ("Deliver", item) for item in ("a", "b", "c")
-    )
-    batch_b = tuple(("Collect", item) for item in ("b", "a", "c")) + tuple(
-        ("Deliver", item) for item in ("b", "c", "a")
-    )
+    batch_a = tuple(("Pickup", item) for item in ("a", "b", "c")) + tuple(("Deliver", item) for item in ("a", "b", "c"))
+    batch_b = tuple(("Pickup", item) for item in ("b", "a", "c")) + tuple(("Deliver", item) for item in ("b", "c", "a"))
     summary = synthetic_summary({"Package": [(package[0], 2), (package[2], 3)], "Batch": [(batch_a, 5), (batch_b, 7)]})
     display = object_maps.build_display_projection(summary)
     observed = {edge_key(edge): edge for edge in display["observed_edges"]}

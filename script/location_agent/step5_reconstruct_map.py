@@ -2,7 +2,7 @@
 
 输入为第3步任务/配置、第2步理论图和第4步 trials.jsonl.gz；输出为经验图、
 逐题比较、固定分母覆盖曲线、共同进度投影和一条示例轨迹的数据。
-重建只读 steps 中实际发生的状态、操作和区域归属，不读理论图补经验边。
+交互读取 steps 的物理动作与进度变化，区域归属和边界读取实际 region_calls；不读理论图补经验边。
 先逐题保留位置与执行上下文进行比较，再在显示层聚合进度；两种覆盖范围不能混用。
 """
 
@@ -21,21 +21,33 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.delivery import Action, Domain, Operation, Problem, RoomMap, SRNavigator
-from script.basic_agent.step5_reconstruct_map import compare_graphs as compare_basic_graphs
+from cognitivemap.delivery.agents import ActionSchema, Domain, SpatialMDP
+from cognitivemap.delivery.environment import Problem, RoomMap
+from script.basic_agent.step5_reconstruct_map import completed_event, compare_graphs as compare_basic_graphs
 from script.location_agent.step2_theory import _after_interaction, _edge, _node, _work
 
 LEVELS = ("full", "compressed")
 
 
-def reconstruct_graph(problem, trials, room_map, domain=None):
-    """从同一道题的真实 steps 恢复两级经验图，不读取 Agent 决策记录。
+DIRECTIONS = ("UP", "DOWN", "LEFT", "RIGHT")
 
-    full 的一条边结束于一次成功取件/送件；compressed 的一条边结束于一次区域返回。
-    source/target 包含完整状态与承诺上下文。每局都从本题根节点独立开始，绝不跨局
-    拼接区域内部片段；尚未结束的片段只列入 incomplete_trials，不冒充完整调用。
+
+def _interaction(step):
+    """仅在物理取送动作与对应物品的进度增量一致时返回实际事件。"""
+    event = completed_event(step)
+    if event is None:
+        return None
+    name, item = event
+    return ("CollectItem" if name == "Pickup" else "DeliverItem"), item
+
+
+def reconstruct_graph(problem, trials, room_map, domain=None):
+    """从物理反馈和实际区域调用区间恢复两级经验图，不读取候选或理论边。
+
+    full 的边结束于成功取送；compressed 的边对应实际完成的区域调用。
+    每局独立恢复上下文，调用前的接近移动计入所属区域；未结束片段只记录为不完整。
     """
-    domain = Domain() if domain is None else domain
+    domain = Domain(problem.matches) if domain is None else domain
     root = _node(problem.initial_state)
     graphs = {
         level: {
@@ -45,14 +57,14 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
             "edges": {},
             "trial_count": 0,
             "program_count": 0,
-            "metadata": {"source": "physical_execution_log", "level": level},
+            "metadata": {"source": "physical_execution_log_and_region_calls", "level": level},
         }
-        for level in ("full", "compressed")
+        for level in LEVELS
     }
     incomplete = []
 
     def record_edge(level, source, target, region, program, item, segment):
-        """把实际连续步骤累计到对应边，保留出现次数与真实步数/成本/奖励。"""
+        """累计实际连续步骤的次数、移动步数、成本与反馈。"""
         graph = graphs[level]
         graph["nodes"].setdefault(source["id"], source)
         graph["nodes"].setdefault(target["id"], target)
@@ -62,7 +74,7 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
             graph["edges"][edge["id"]] = edge
         aggregate = graph["edges"][edge["id"]]
         aggregate["count"] += 1
-        aggregate["total_movement_steps"] += sum(step["operation"]["name"] == "Navigate" for step in segment)
+        aggregate["total_movement_steps"] += sum(step["action"]["kind"] in DIRECTIONS for step in segment)
         aggregate["total_steps"] += len(segment)
         aggregate["total_cost"] += sum(step["cost"] for step in segment)
         aggregate["total_reward"] += sum(step["reward"] for step in segment)
@@ -71,30 +83,39 @@ def reconstruct_graph(problem, trials, room_map, domain=None):
     for trial in trials:
         for graph in graphs.values():
             graph["trial_count"] += 1
-        # segment 对应当前一次交互，call_segment 对应整次区域调用；二者开始点不同。
-        # 在每局内部重新初始化，防止上一局尾部与下一局开头形成并不存在的边。
-        source, call_source, segment, call_segment = root, root, [], []
-        for step in trial["steps"]:
-            segment.append(step)
-            call_segment.append(step)
-            operation = step["operation"]
-            # Navigate 的每个移动步都留在当前片段；只有成功交互才创建交互层边界。
-            if operation["name"] not in ("Collect", "Deliver") or not step["operation_completed"]:
-                continue
-            # 环境记录的 region 表示本次调用归属；不能用玩家当前所在区域替代，
-            # 因为接近目标区域之前的全图移动也属于这一次区域调用。
-            region = segment[0]["region"]
-            room = source["context"]["room"] or room_map.cell_rooms[step["next_state"]["player_pos"]]
-            target = _after_interaction(step["next_state"], region, room, room_map, domain.matches, problem.goal)
-            program = "CollectItem" if operation["name"] == "Collect" else "DeliverItem"
-            record_edge("full", source, target, region, program, operation["args"][0], segment)
-            source, segment = target, []
-            if target["context"]["region"] is None:
-                # 用成功交互后的真实状态重新判断区域是否已无工作，才结束区域级边。
-                record_edge("compressed", call_source, target, region, "WorkInRegion", None, call_segment)
-                call_source, call_segment = target, []
-        if segment or call_segment:
-            # 未完成片段只留证据，不把它截断成一个已成功完成的取送事件或区域调用。
+        source, cursor, unfinished = root, 0, False
+        steps = trial["steps"]
+        for call in trial.get("region_calls", []):
+            start, end, region = call["start_step"], call["end_step"], call["region"]
+            stop = len(steps) if end is None else end
+            if start != cursor or not start < stop <= len(steps):
+                unfinished = True
+                break
+            call_source, segment = source, []
+            for index in range(start, stop):
+                step = steps[index]
+                segment.append(step)
+                event = _interaction(step)
+                if event is None:
+                    continue
+                # 房间承诺从首次成功交互建立，区域调用身份和结束时间来自实际 Agent 日志。
+                room = source["context"]["room"] or room_map.cell_rooms[step["next_state"]["player_pos"]]
+                if end is not None and index + 1 == end:
+                    target = _node(step["next_state"], previous_region=region)
+                else:
+                    work = _work(step["next_state"], room_map, domain.matches)
+                    if not any(candidate["room"] == room for candidate in work):
+                        room = None
+                    target = _node(step["next_state"], region=region, room=room)
+                program, item = event
+                record_edge("full", source, target, region, program, item, segment)
+                source, segment = target, []
+            if end is not None and not segment and source["context"]["region"] is None:
+                record_edge("compressed", call_source, source, region, "WorkInRegion", None, steps[start:stop])
+            else:
+                unfinished = True
+            cursor = stop
+        if unfinished or cursor != len(steps):
             incomplete.append(trial.get("trial_id", problem.name))
     for graph in graphs.values():
         graph["nodes"] = list(graph["nodes"].values())
@@ -118,91 +139,124 @@ def compare_graphs(theory, empirical):
 
 
 def audit_execution(problem, trials, room_map, navigator, step_cost=0.1, item_cost=0.0, domain=None):
-    """后验核对实际执行是否遵守规则，返回问题清单与导航策略一致率。
-
-    逐步重算合法动作、状态效果、区域/房间承诺、负载成本和反馈，并核对实际动作
-    是否在 SR 策略的正概率支持内。这些检查只评价已有日志，不参与重建、补边或改写日志。
-    """
-    domain = Domain() if domain is None else domain
+    """分别核对环境物理反馈与 Agent 调用承诺；检查只评价日志，不补经验边。"""
+    domain = Domain(problem.matches) if domain is None else domain
     issues, movement_steps, consistent_moves = [], 0, 0
     for trial in trials:
-        expected_state, context = deepcopy(problem.initial_state), _node(problem.initial_state)["context"]
-        active_region = None
-        for index, record in enumerate(trial["steps"]):
+        steps = trial["steps"]
+        expected_state = deepcopy(problem.initial_state)
+        context = _node(expected_state)["context"]
+        calls, schemas = {}, {}
 
-            def issue(kind):
-                """记录问题发生的具体局和物理步，便于回到原始日志核查。"""
-                issues.append({"trial_id": trial.get("trial_id", problem.name), "step": index, "kind": kind})
+        def issue(kind, index):
+            """记录问题所在的局和物理步。"""
+            issues.append({"trial_id": trial.get("trial_id", problem.name), "step": index, "kind": kind})
 
-            state, operation, region = record["state"], record["operation"], record["region"]
+        for entries, lookup, label in (
+            (trial.get("region_calls", []), calls, "region_call"),
+            (trial.get("action_schemas", []), schemas, "action_schema"),
+        ):
+            for entry in entries:
+                start, end = entry["start_step"], entry["end_step"]
+                if end is None or not 0 <= start <= end <= len(steps):
+                    issue(f"{label}_interval", start)
+                    continue
+                for index in range(start, end):
+                    if index in lookup:
+                        issue(f"{label}_overlap", index)
+                    lookup[index] = entry
+                # 同格 Navigate 可以零步结束；其起终点仍需对应当时真实位置。
+                if label == "action_schema" and start == end and entry["name"] == "Navigate":
+                    state = steps[start]["state"] if start < len(steps) else steps[-1]["next_state"]
+                    if tuple(entry["args"]) != (f'c{state["player_pos"]}',) * 2:
+                        issue("navigation_completion", start)
+
+        previous_call = None
+        for index, record in enumerate(steps):
+            state, action = record["state"], record["action"]
+            kind, item = action["kind"], action["item"]
             if state != expected_state:
-                issue("state_continuity")
-            if active_region is None:
-                # 只在区域调用开始时检查顶层可选区域；调用内部不允许跳到别的区域。
+                issue("state_continuity", index)
+            if record["index"] != index:
+                issue("step_index", index)
+            call, schema = calls.get(index), schemas.get(index)
+            region = call["region"] if call else None
+            if call is None:
+                issue("missing_region_call", index)
+            elif call is not previous_call:
+                if context["region"] is not None:
+                    issue("region_commitment", index)
                 available = {work["region"] for work in _work(state, room_map, domain.matches)}
                 available.discard(context["previous_region"])
                 if region not in available:
-                    issue("unavailable_region")
-                active_region = region
-            elif region != active_region:
-                issue("region_commitment")
-            # 尚未进入所选区域时可在全图移动；进入之后只能使用该区域的导航域。
-            movement_region = active_region if state["player_pos"] in room_map.region_cells[active_region] else "all"
-            if record["movement_region"] != movement_region:
-                issue("movement_domain")
+                    issue("unavailable_region", index)
+                context["region"] = region
+            if schema is None:
+                issue("missing_action_schema", index)
+            elif schema["region"] != region:
+                issue("movement_domain", index)
             load = sum(value == 1 for value in state["progress"].values())
             expected_cost = step_cost + item_cost * load
-            if not np.isclose(record["cost"], expected_cost) or record["load"] != load:
-                issue("step_cost")
-            if operation["name"] == "Navigate":
-                # 由实际方向键推导下一格，再核对目标、完成标记和 SR 支持，不只相信日志标记。
+            if not np.isclose(record["cost"], expected_cost):
+                issue("step_cost", index)
+            next_state = deepcopy(state)
+            expected_reward = -expected_cost
+            if kind in DIRECTIONS:
                 movement_steps += 1
-                action = Action[record["action"]]
-                target = int(operation["args"][1][1:])
-                permitted = room_map.actions(state["player_pos"], movement_region)
-                if action not in permitted:
-                    issue("illegal_navigation")
-                    next_state = record["next_state"]
+                if item is not None or kind not in room_map.actions(state["player_pos"]):
+                    issue("illegal_navigation", index)
                 else:
-                    next_state = deepcopy(state)
-                    next_state["player_pos"] = room_map.move(state["player_pos"], action, movement_region)
-                    probabilities = navigator.action_probabilities(
-                        state["player_pos"], target, step_cost, item_cost, load, region=active_region
-                    )
-                    if probabilities[action] > 0:
-                        consistent_moves += 1
+                    next_state["player_pos"] = room_map.move(state["player_pos"], kind)
+                if schema is not None and schema["name"] == "Navigate":
+                    target = int(schema["args"][1][1:])
+                    if region not in room_map.region_cells or target not in room_map.region_cells[region]:
+                        issue("target_outside_region", index)
                     else:
-                        issue("non_sr_action")
-                if target not in room_map.region_cells[active_region]:
-                    issue("target_outside_region")
-                if record["operation_completed"] != (next_state["player_pos"] == target):
-                    issue("navigation_completion")
-                expected_reward = -expected_cost
-            else:
-                # 交互由 Domain 重算逻辑效果，再依据新状态决定房间/区域是否应返回。
-                op = Operation(operation["name"], tuple(operation["args"]))
-                if record["action"] != "INTERACT" or not domain.applicable(state, op):
-                    issue("illegal_interaction")
-                    next_state = record["next_state"]
+                        probabilities = navigator.action_probabilities(
+                            state["player_pos"], target, step_cost, item_cost, load, region=region
+                        )
+                        if probabilities[DIRECTIONS.index(kind)] > 0:
+                            consistent_moves += 1
+                        else:
+                            issue("non_sr_action", index)
+                    if schema["end_step"] == index + 1 and next_state["player_pos"] != target:
+                        issue("navigation_completion", index)
+                    if schema["start_step"] == index and schema["args"][0] != f'c{state["player_pos"]}':
+                        issue("navigation_source", index)
                 else:
-                    next_state = domain.apply(state, op)
+                    issue("navigation_schema", index)
+                if call is not None and call["end_step"] == index + 1:
+                    issue("region_call_boundary", index)
+            elif kind in ("PICKUP", "DELIVER"):
+                name = "Pickup" if kind == "PICKUP" else "Deliver"
+                action_schema = ActionSchema(name, (item, f'c{state["player_pos"]}'))
+                if item not in domain.matches or not domain.applicable(state, action_schema):
+                    issue("illegal_interaction", index)
+                else:
+                    next_state = domain.predict(state, action_schema)
+                    expected_reward += 1.0
+                if schema is None or schema["name"] != name or tuple(schema["args"]) != action_schema.args:
+                    issue("interaction_schema", index)
                 target_room = room_map.cell_rooms[state["player_pos"]]
-                if room_map.room_regions[target_room] != active_region:
-                    issue("interaction_region")
+                if room_map.room_regions.get(target_room) != region:
+                    issue("interaction_region", index)
                 if context["room"] not in (None, target_room):
-                    issue("room_commitment")
+                    issue("room_commitment", index)
                 node = _after_interaction(
-                    next_state, active_region, context["room"] or target_room, room_map, domain.matches, problem.goal
+                    next_state, region, context["room"] or target_room, room_map, domain.matches, problem.goal
                 )
                 context = node["context"]
-                if context["region"] is None:
-                    active_region = None
-                expected_reward = 1.0 - expected_cost
+                if call is not None and (call["end_step"] == index + 1) != (context["region"] is None):
+                    issue("region_call_boundary", index)
+            else:
+                issue("unknown_action", index)
             if next_state != record["next_state"]:
-                issue("state_effect")
+                issue("state_effect", index)
             if not np.isclose(record["reward"], expected_reward):
-                issue("step_reward")
-            expected_state = record["next_state"]
+                issue("step_reward", index)
+            if record["terminated"] != domain.is_goal(record["next_state"], problem.goal):
+                issue("termination", index)
+            expected_state, previous_call = record["next_state"], call
     return {
         "issues": issues,
         "movement_steps": movement_steps,
@@ -300,11 +354,14 @@ def rebuild_analysis(data_dir):
     覆盖曲线最后统一使用全部任务理论投影的固定分母，避免随已见任务变化而误读。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
-    room_map, domain = RoomMap(shared["layout"]), Domain(shared["matches"])
+    room_map = RoomMap(shared["layout"])
     settings = shared["configuration"]
-    navigator = SRNavigator(room_map, settings["gamma"], settings["arrival_reward"])
+    navigator = SpatialMDP(room_map, settings["gamma"], settings["arrival_reward"])
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
-        tasks = {row["name"]: Problem(**row) for row in map(json.loads, task_file)}
+        tasks = {
+            row["name"]: Problem(**{**row, "matches": row.get("matches", shared["matches"])})
+            for row in map(json.loads, task_file)
+        }
     # 首任务只供轨迹示例；认知地图始终聚合本文件中的全部任务。
     reference_task = {
         "task_id": next(iter(tasks)),
@@ -366,9 +423,10 @@ def rebuild_analysis(data_dir):
         # 第4步按任务连续写入，groupby 读到同一道题的所有重复局；理论文件保持同一任务顺序。
         for task_index, (task_id, group) in enumerate(groupby(map(json.loads, logs), key=lambda row: row["task_id"])):
             trials, problem = list(group), tasks[task_id]
+            domain = Domain(problem.matches)
             empirical = reconstruct_graph(problem, trials, room_map, domain)
             empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
-            # 到这里经验图已经仅凭实际 steps 构建完毕；理论从此处起只用于后验比较。
+            # 到这里经验图已经凭物理反馈和实际调用区间构建完毕；理论从此处起只用于后验比较。
             theory = json.loads(next(theories))
             assert theory["task_id"] == task_id
             if task_id == reference_task["task_id"]:
@@ -427,15 +485,15 @@ def rebuild_analysis(data_dir):
                 observed = reconstruct_graph(problem, [trial], room_map, domain)
                 event_sequences[
                     tuple(
-                        f"{step['operation']['name']}({step['operation']['args'][0]})"
+                        f"{step['action']['kind']}({step['action']['item']})"
                         for step in trial["steps"]
-                        if step["operation"]["name"] in ("Collect", "Deliver") and step["operation_completed"]
+                        if _interaction(step) is not None
                     )
                 ] += 1
                 call_edges = observed["graphs"]["compressed"]["edges"]
                 inferred_regions = tuple(edge["region"] for edge in call_edges)
                 region_sequences[inferred_regions] += 1
-                # 内部调用日志仅在这里对照，检查推断是否一致；不参与上面的边生成。
+                # 调用边仍须有真实成功交互结束；对照检查是否存在丢失或未完成的调用。
                 recorded_regions = tuple(call["region"] for call in trial.get("region_calls", []))
                 totals.update(
                     trials=1,

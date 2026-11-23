@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cognitivemap.delivery import Action, DeliveryEnv, Domain, ObjectAgent, Operation, Problem, RoomMap, SRNavigator
+from cognitivemap.delivery.agents import Domain, ObjectAgent, SpatialMDP
+from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
 
 from script.object_agent.step2_theory import build_theoretical_graph
 from script.object_agent.step5_reconstruct_map import compare_graphs, reconstruct_graph
@@ -32,8 +33,8 @@ def analysis():
 
 
 @pytest.fixture(scope="module")
-def navigator():
-    return SRNavigator(MAP)
+def mdp():
+    return SpatialMDP(MAP)
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def expected_boundaries(problem, schema):
                 position = initial["item_positions"][item]
                 progress[index] = 1
             else:
-                position = initial["target_positions"][Domain().matches[item]]
+                position = initial["target_positions"][problem.matches[item]]
                 progress[index] = 2
             target = position, tuple(progress)
             nodes.add(target)
@@ -80,34 +81,31 @@ def expected_boundaries(problem, schema):
 
 
 def execute(problem, *, seed=0, order=None, item_cost=0.0):
-    """产生纯逐步物理日志，不把 Agent 的选择记录交给经验图。"""
-    env = DeliveryEnv(MAP, Domain(), problem, item_cost=item_cost)
-    agent = ObjectAgent(MAP, seed=seed)
+    """产生仅含真实动作与状态反馈的逐步日志，不提供 Agent 内部规划。"""
+    env = DeliveryEnv(MAP, item_cost=item_cost)
+    env.reset(problem)
+    agent = ObjectAgent(MAP, seed=seed, item_cost=item_cost)
+    agent.reset(problem)
     if order is None:
         while not env.terminated:
-            env.step(agent.act(env))
+            _, _, _, info = env.step(agent.act(env.state))
+            agent.observe(info["record"])
+        agent.finish_trial(learn=False)
     else:
-        for program, item in order:
-            collect = program == "CollectItem"
-            entity = item if collect else env.domain.matches[item]
-            positions = env.state["item_positions"] if collect else env.state["target_positions"]
+        for name, item in order:
+            pickup = name == "CollectItem"
+            entity = item if pickup else problem.matches[item]
+            positions = env.state["item_positions"] if pickup else env.state["target_positions"]
             target = positions[entity]
-            env.start(Operation("Navigate", (f"c{env.player_pos}", f"c{target}")))
-            while not env.operation_completed:
-                action = min(
+            while env.player_pos != target:
+                direction = min(
                     MAP.actions(env.player_pos),
                     key=lambda candidate: MAP.distances[MAP.move(env.player_pos, candidate), target],
                 )
-                env.step(action)
-            args = (item, f"c{target}") if collect else (item, entity, f"c{target}")
-            env.start(Operation("Collect" if collect else "Deliver", args))
-            env.step(Action.INTERACT)
-    records = []
-    for record in env.history:
-        payload = asdict(record)
-        payload["action"] = record.action.name
-        records.append(payload)
-    return env, agent, {"task_id": problem.name, "steps": records}
+                env.step(Action(direction))
+            env.step(Action("PICKUP" if pickup else "DELIVER", item))
+    trial = {"task_id": problem.name, "steps": [asdict(record) for record in env.history]}
+    return env, agent, trial
 
 
 @pytest.mark.parametrize(
@@ -115,9 +113,9 @@ def execute(problem, *, seed=0, order=None, item_cost=0.0):
     [("Package", 25, 27, 20, 24, 6), ("Batch", 25, 36, 15, 24, 36)],
 )
 def test_theory_matches_independently_enumerated_schema_orders(
-    analysis, navigator, problem, schema, full_nodes, full_edges, progress_nodes, progress_edges, paths
+    analysis, mdp, problem, schema, full_nodes, full_edges, progress_nodes, progress_edges, paths
 ):
-    theory = analysis.build_theoretical_graph(problem, Domain(), navigator)
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)
     graph = theory["graphs"][schema]
     expected_nodes, expected_edges = expected_boundaries(problem, schema)
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -138,8 +136,8 @@ def test_theory_matches_independently_enumerated_schema_orders(
     assert theory["path_count"] == 42
 
 
-def test_schema_context_keeps_binding_stage_and_node_identities_separate(analysis, navigator, problem):
-    theory = analysis.build_theoretical_graph(problem, Domain(), navigator)
+def test_schema_context_keeps_binding_stage_and_node_identities_separate(analysis, mdp, problem):
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)
     node_ids, edge_ids = [], []
     for schema, graph in theory["graphs"].items():
         nodes = {node["id"]: node for node in graph["nodes"]}
@@ -169,8 +167,8 @@ def test_schema_context_keeps_binding_stage_and_node_identities_separate(analysi
     assert node_ids[0].isdisjoint(node_ids[1]) and edge_ids[0].isdisjoint(edge_ids[1])
 
 
-def test_schema_filters_recompute_minimum_cost_probabilities_and_reachable_support(analysis, navigator, problem):
-    theory = analysis.build_theoretical_graph(problem, Domain(), navigator, item_cost=0.03)
+def test_schema_filters_recompute_minimum_cost_probabilities_and_reachable_support(analysis, mdp, problem):
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, item_cost=0.03)
     for graph in theory["graphs"].values():
         outgoing = {}
         for edge in graph["edges"]:
@@ -194,22 +192,22 @@ def test_schema_filters_recompute_minimum_cost_probabilities_and_reachable_suppo
         assert len(support) < len(graph["edges"])
 
 
-def test_frozen_shared_q_softmax_changes_schema_choice_without_pruning_graph(analysis, navigator, problem):
+def test_frozen_shared_q_softmax_changes_schema_choice_without_pruning_graph(analysis, mdp, problem):
     q = np.array([2.0, -1.0])
-    theory = analysis.build_theoretical_graph(problem, Domain(), navigator, q=q, beta=2)
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, q=q, beta=2)
     expected = np.exp([0, -6])
     expected /= expected.sum()
     assert theory["schema_probabilities"] == pytest.approx(expected)
     assert theory["q"] == [2.0, -1.0]
     q[0] = 99
     assert theory["q"] == [2.0, -1.0]
-    uniform = analysis.build_theoretical_graph(problem, Domain(), navigator, q=q, beta=0)
+    uniform = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, q=q, beta=0)
     assert uniform["schema_probabilities"] == [0.5, 0.5]
     for schema in ("Package", "Batch"):
         for field in ("root", "nodes", "edges", "path_count"):
             assert theory["graphs"][schema][field] == uniform["graphs"][schema][field]
 
-    only_package = analysis.build_theoretical_graph(problem, Domain(), navigator, q=[0, -1000])
+    only_package = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, q=[0, -1000])
     assert only_package["schema_probabilities"] == [1.0, 0.0]
     batch = only_package["graphs"]["Batch"]
     assert len(batch["edges"]) == 36 and batch["path_count"] == 36
@@ -219,14 +217,15 @@ def test_frozen_shared_q_softmax_changes_schema_choice_without_pruning_graph(ana
 
 def test_theoretical_expansion_preserves_problem_environment_and_random_stream(analysis, problem):
     agent = ObjectAgent(MAP, seed=8)
-    env = DeliveryEnv(MAP, Domain(), problem)
+    env = DeliveryEnv(MAP)
+    env.reset(problem)
     before = deepcopy((problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state))
-    sr = agent.navigator.sr_matrix.copy()
-    first = analysis.build_theoretical_graph(problem, env.domain, agent.navigator)
-    second = analysis.build_theoretical_graph(problem, env.domain, agent.navigator)
+    sr = agent.mdp.sr_matrix.copy()
+    first = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
+    second = analysis.build_theoretical_graph(problem, Domain(problem.matches), agent.mdp)
     assert first == second
     assert (problem.to_dict(), env.state, env.history, agent.rng.bit_generator.state) == before
-    np.testing.assert_array_equal(agent.navigator.sr_matrix, sr)
+    np.testing.assert_array_equal(agent.mdp.sr_matrix, sr)
 
 
 @pytest.mark.parametrize("seed,schema", [(0, "Batch"), (2, "Package")])
@@ -272,7 +271,7 @@ def test_mixed_free_sequence_is_unclassified_and_does_not_invent_schema_edges(an
 
 def test_same_cell_delivery_and_repeated_logs_preserve_all_feedback(analysis):
     initial = deepcopy(INITIAL_STATE)
-    for item, destination in Domain().matches.items():
+    for item, destination in Problem(INITIAL_STATE).matches.items():
         initial["target_positions"][destination] = initial["item_positions"][item]
     problem = Problem(initial, name="zero-navigation-deliveries")
     env, _, trial = execute(problem, seed=2, item_cost=0.03)
@@ -292,8 +291,8 @@ def test_same_cell_delivery_and_repeated_logs_preserve_all_feedback(analysis):
     assert sum(edge["total_reward"] for edge in graph["edges"]) == pytest.approx(2 * env.total_reward)
 
 
-def test_comparison_uses_schema_constraints_for_real_and_legal_non_greedy_paths(analysis, navigator, problem):
-    theory = analysis.build_theoretical_graph(problem, Domain(), navigator)
+def test_comparison_uses_schema_constraints_for_real_and_legal_non_greedy_paths(analysis, mdp, problem):
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)
     _, _, package_trial = execute(problem, seed=2)
     _, _, batch_trial = execute(problem, seed=0)
     empirical = analysis.reconstruct_graph(problem, [package_trial, batch_trial])

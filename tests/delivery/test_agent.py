@@ -8,7 +8,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from cognitivemap.delivery import Action, BasicAgent, DeliveryEnv, Domain, Problem, RoomMap, SRNavigator
+from cognitivemap.delivery.agents import BasicAgent, SpatialMDP
+from cognitivemap.delivery.environment import Action, DeliveryEnv, Problem, RoomMap
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
 MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
@@ -20,13 +21,13 @@ class TinyMap:
 
     cells = tuple(range(7))
     moves = (
-        {Action.DOWN: 4, Action.RIGHT: 1},
-        {Action.RIGHT: 2},
-        {Action.RIGHT: 3},
-        {Action.LEFT: 2},
-        {Action.UP: 0, Action.DOWN: 5, Action.LEFT: 6, Action.RIGHT: 3},
-        {Action.UP: 4},
-        {Action.RIGHT: 4},
+        {"DOWN": 4, "RIGHT": 1},
+        {"RIGHT": 2},
+        {"RIGHT": 3},
+        {"LEFT": 2},
+        {"UP": 0, "DOWN": 5, "LEFT": 6, "RIGHT": 3},
+        {"UP": 4},
+        {"RIGHT": 4},
     )
 
     def actions(self, position):
@@ -37,20 +38,25 @@ class TinyMap:
 
 
 def make_env(initial_state=None, **costs):
-    return DeliveryEnv(MAP, Domain(), Problem(INITIAL_STATE if initial_state is None else initial_state), **costs)
+    env = DeliveryEnv(MAP, **costs)
+    env.reset(Problem(INITIAL_STATE if initial_state is None else initial_state))
+    return env
 
 
 def run_agent(agent, env):
     """调用方独占物理执行；act 可以绑定操作，但不能更新盘面或累计反馈。"""
+    if agent.problem is None:
+        agent.reset(env.problem)
     for _ in range(500):
         if env.terminated:
             return
         state, steps, cost, reward = deepcopy(env.state), len(env.history), env.total_cost, env.total_reward
-        action = agent.act(env)
+        action = agent.act(env.state)
         assert isinstance(action, Action)
         assert env.state == state
         assert (len(env.history), env.total_cost, env.total_reward) == (steps, cost, reward)
-        env.step(action)
+        _, _, _, info = env.step(action)
+        agent.observe(info["record"])
     pytest.fail("Basic 未在 500 个物理步内完成任务")
 
 
@@ -58,15 +64,15 @@ def delivered_state():
     initial = deepcopy(INITIAL_STATE)
     initial["progress"] = dict.fromkeys(initial["progress"], 2)
     initial["item_positions"] = {
-        item: initial["target_positions"][destination] for item, destination in Domain().matches.items()
+        item: initial["target_positions"][destination] for item, destination in Problem(INITIAL_STATE).matches.items()
     }
     return initial
 
 
 def test_reference_transition_is_uniform_over_legal_directions_and_sr_solves_its_equation():
-    navigator = SRNavigator(MAP, gamma=0.8, arrival_reward=2)
-    transition, sr = navigator.transition_matrix, navigator.sr_matrix
-    assert navigator.map is MAP and navigator.gamma == 0.8 and navigator.arrival_reward == 2
+    mdp = SpatialMDP(MAP, gamma=0.8, arrival_reward=2)
+    transition, sr = mdp.transition_matrix, mdp.sr_matrix
+    assert mdp.map is MAP and mdp.gamma == 0.8 and mdp.arrival_reward == 2
     assert transition.shape == sr.shape == (90, 90)
     np.testing.assert_allclose(transition.sum(axis=1), 1, rtol=0, atol=1e-14)
     assert (transition >= 0).all()
@@ -80,73 +86,73 @@ def test_reference_transition_is_uniform_over_legal_directions_and_sr_solves_its
 
 def test_sr_action_values_include_arrival_and_discounted_pre_action_carrying_cost():
     room_map = TinyMap()
-    navigator = SRNavigator(room_map, gamma=0.9, arrival_reward=2)
+    mdp = SpatialMDP(room_map, gamma=0.9, arrival_reward=2)
     target, position = 3, 4
-    values = navigator.action_values(position, target, step_cost=0.2, item_cost=0.3, load=2)
+    values = mdp.action_values(position, target, step_cost=0.2, item_cost=0.3, load=2)
     assert np.shape(values) == (4,)
     for action in room_map.actions(position):
         successor = room_map.move(position, action)
-        first_arrival = navigator.sr_matrix[successor, target] / navigator.sr_matrix[target, target]
+        first_arrival = mdp.sr_matrix[successor, target] / mdp.sr_matrix[target, target]
         expected = 2 * first_arrival - 0.8 * (1 - 0.9 * first_arrival) / 0.1
-        assert values[action] == pytest.approx(expected)
-    assert values[Action.RIGHT] == pytest.approx(2 - 0.8)
-    corridor = navigator.action_values(1, target)
-    assert np.isneginf(corridor[[Action.UP, Action.DOWN, Action.LEFT]]).all()
+        assert values[("UP", "DOWN", "LEFT", "RIGHT").index(action)] == pytest.approx(expected)
+    assert values[3] == pytest.approx(2 - 0.8)
+    corridor = mdp.action_values(1, target)
+    assert np.isneginf(corridor[[0, 1, 2]]).all()
 
 
 def test_argmax_policy_is_uniform_for_symmetric_moves_and_stops_at_target():
     room_map = RoomMap({"size": [3, 3], "rooms": {"L0": [1, 1]}, "regions": {}, "doors": []})
-    navigator = SRNavigator(room_map)
-    values = navigator.action_values(0, 8)
-    assert values[Action.DOWN] == pytest.approx(values[Action.RIGHT], abs=1e-12)
-    np.testing.assert_array_equal(navigator.action_probabilities(0, 8), [0, 0.5, 0, 0.5])
-    np.testing.assert_array_equal(navigator.action_probabilities(8, 8), np.zeros(4))
-    np.testing.assert_array_equal(navigator.action_probabilities(7, 8), [0, 0, 0, 1])
+    mdp = SpatialMDP(room_map)
+    values = mdp.action_values(0, 8)
+    assert values[1] == pytest.approx(values[3], abs=1e-12)
+    np.testing.assert_array_equal(mdp.action_probabilities(0, 8), [0, 0.5, 0, 0.5])
+    np.testing.assert_array_equal(mdp.action_probabilities(8, 8), np.zeros(4))
+    np.testing.assert_array_equal(mdp.action_probabilities(7, 8), [0, 0, 0, 1])
 
 
 @pytest.mark.parametrize("scale", [0.5, 1e-16])
 def test_argmax_ties_use_relative_tolerance_at_first_arrival_scale(monkeypatch, scale):
-    navigator = SRNavigator(TinyMap())
-    sr = navigator.sr_matrix.copy()
+    mdp = SpatialMDP(TinyMap())
+    sr = mdp.sr_matrix.copy()
     target = 2
     sr[target, target] = 1
     # 位置 4 的四个落点为 0、5、6、3；只缩放 h，不改变并列关系。
     sr[[0, 5, 6, 3], target] = scale * np.array([1, 1 - 5e-13, 1 - 1e-8, 0.01])
-    monkeypatch.setattr(navigator, "sr_matrix", sr)
-    np.testing.assert_array_equal(navigator.action_probabilities(4, target), [0.5, 0.5, 0, 0])
+    monkeypatch.setattr(mdp, "sr_matrix", sr)
+    np.testing.assert_array_equal(mdp.action_probabilities(4, target), [0.5, 0.5, 0, 0])
 
 
 def test_small_discount_preserves_distant_first_arrival_differences():
-    navigator = SRNavigator(MAP, gamma=0.1)
+    mdp = SpatialMDP(MAP, gamma=0.1)
     source, target = 27, 0
-    down, right = (MAP.move(source, action) for action in (Action.DOWN, Action.RIGHT))
-    h_down = navigator.sr_matrix[down, target] / navigator.sr_matrix[target, target]
-    h_right = navigator.sr_matrix[right, target] / navigator.sr_matrix[target, target]
+    down, right = (MAP.move(source, action) for action in ("DOWN", "RIGHT"))
+    h_down = mdp.sr_matrix[down, target] / mdp.sr_matrix[target, target]
+    h_right = mdp.sr_matrix[right, target] / mdp.sr_matrix[target, target]
     assert 0 < h_right < h_down < 1e-12
     assert h_down > 100 * h_right
-    np.testing.assert_array_equal(navigator.action_probabilities(source, target), [0, 1, 0, 0])
-    assert navigator.expected_steps(target)[source] == pytest.approx(11, abs=1e-12)
+    np.testing.assert_array_equal(mdp.action_probabilities(source, target), [0, 1, 0, 0])
+    assert mdp.expected_steps(target)[source] == pytest.approx(11, abs=1e-12)
 
 
 def test_expected_steps_follow_sr_greedy_policy_instead_of_map_shortest_paths():
-    navigator = SRNavigator(TinyMap())
+    mdp = SpatialMDP(TinyMap())
     # 0→4→3 是两步捷径；策略偏好 0→1→2→3，因而预测必须是三步。
-    np.testing.assert_array_equal(navigator.action_probabilities(0, 3), [0, 0, 0, 1])
-    expected = navigator.expected_steps(3)
+    np.testing.assert_array_equal(mdp.action_probabilities(0, 3), [0, 0, 0, 1])
+    expected = mdp.expected_steps(3)
     np.testing.assert_allclose(expected, [3, 2, 1, 0, 1, 2, 2], atol=1e-12)
 
 
 @pytest.mark.parametrize("target", [4, 19, 43])
 def test_expected_steps_satisfy_absorbing_equation_for_actual_uniform_argmax_policy(target):
-    navigator = SRNavigator(MAP)
-    expected = navigator.expected_steps(target, step_cost=0.2, item_cost=0.3, load=2)
+    mdp = SpatialMDP(MAP)
+    expected = mdp.expected_steps(target, step_cost=0.2, item_cost=0.3, load=2)
     assert expected.shape == (90,) and np.isfinite(expected).all()
     assert expected[target] == 0
     for position in range(90):
         if position == target:
             continue
         first_arrival = {
-            action: navigator.sr_matrix[MAP.move(position, action), target] / navigator.sr_matrix[target, target]
+            action: mdp.sr_matrix[MAP.move(position, action), target] / mdp.sr_matrix[target, target]
             for action in MAP.actions(position)
         }
         maxima = [
@@ -163,7 +169,8 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     initial["progress"].update(a=1, b=0)
     initial["item_positions"].update(a=None, b=43)
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
-    agent = BasicAgent(MAP, seed=0)
+    agent = BasicAgent(MAP, seed=0, step_cost=0.2, item_cost=0.3)
+    agent.reset(env.problem)
     estimates = {4: 8.0, 43: 2.0}
 
     def expected_steps(target, step_cost=0.1, item_cost=0, load=0):
@@ -171,9 +178,9 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
         return np.full(90, estimates[target])
 
     forecast = Mock(side_effect=expected_steps)
-    monkeypatch.setattr(agent.navigator, "expected_steps", forecast)
-    action = agent.act(env)
-    assert action in MAP.actions(env.player_pos)
+    monkeypatch.setattr(agent.mdp, "expected_steps", forecast)
+    action = agent.act(env.state)
+    assert action.kind in MAP.actions(env.player_pos)
     decision = agent.decisions[0]
     assert decision["step"] == 0 and decision["player_pos"] == 40
     assert decision["progress"] == {"a": 1, "b": 0, "c": 2} and decision["load"] == 1
@@ -183,7 +190,7 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     assert candidates["b"] == {"program": "CollectItem", "item": "b", "target": 43, "cost": 1.5}
     assert decision["selected"] == candidates["b"]
     assert agent.program == "CollectItem" and agent.target == 43 and agent.phase == "navigate"
-    assert agent.interaction.name == "Collect" and agent.interaction.args == ("b", "c43")
+    assert agent.interaction.name == "Pickup" and agent.interaction.args == ("b", "c43")
     assert forecast.call_count == 2 and not env.history
 
 
@@ -191,8 +198,9 @@ def test_tiny_action_costs_preserve_strict_candidate_cost_order():
     initial = delivered_state()
     initial["progress"].update(a=1, b=0)
     initial["item_positions"].update(a=None, b=43)
-    env, agent = make_env(initial, step_cost=1e-15), BasicAgent(MAP, seed=1)
-    agent.act(env)
+    env, agent = make_env(initial, step_cost=1e-15), BasicAgent(MAP, seed=1, step_cost=1e-15)
+    agent.reset(env.problem)
+    agent.act(env.state)
     decision = agent.decisions[0]
     costs = {candidate["item"]: candidate["cost"] for candidate in decision["candidates"]}
     assert 0 < costs["b"] < costs["a"] < 1e-12
@@ -207,7 +215,9 @@ def test_colocated_items_remain_separate_tied_candidates():
     selected = set()
     for seed in range(8):
         agent = BasicAgent(MAP, seed=seed)
-        agent.act(make_env(initial))
+        env = make_env(initial)
+        agent.reset(env.problem)
+        agent.act(env.state)
         candidates = agent.decisions[0]["candidates"]
         assert len(candidates) == 2
         assert {candidate["item"] for candidate in candidates} == {"a", "b"}
@@ -218,32 +228,46 @@ def test_colocated_items_remain_separate_tied_candidates():
 
 
 @pytest.mark.parametrize("progress", [0, 1])
-def test_zero_length_navigation_still_requires_one_interaction_at_pre_action_load(monkeypatch, progress):
+def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(monkeypatch, progress):
     initial = delivered_state()
     initial["progress"]["a"] = progress
     initial["item_positions"]["a"] = 19 if progress == 0 else None
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
     target = 19 if progress == 0 else 4
     env.state["player_pos"] = target
-    agent = BasicAgent(MAP)
-    applicable, apply = Mock(wraps=env.domain.applicable), Mock(wraps=env.domain.apply)
-    monkeypatch.setattr(env.domain, "applicable", applicable)
-    monkeypatch.setattr(env.domain, "apply", apply)
-    action = agent.act(env)
-    assert action == Action.INTERACT and not env.history
+    agent = BasicAgent(MAP, step_cost=0.2, item_cost=0.3)
+    agent.reset(env.problem)
+    applicable = Mock(wraps=agent.domain.applicable)
+    predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
+    monkeypatch.setattr(agent.domain, "applicable", applicable)
+    monkeypatch.setattr(agent.domain, "predict", predict)
+    action = agent.act(env.state)
+    assert action == Action("PICKUP" if progress == 0 else "DELIVER", "a") and not env.history
     assert agent.target == target and agent.phase == "interact"
     assert agent.decisions[0]["selected"]["cost"] == pytest.approx(0.2 + 0.3 * progress)
     assert [call.args[1].name for call in applicable.call_args_list] == [
         "Navigate",
-        "Collect" if progress == 0 else "Deliver",
+        "Pickup" if progress == 0 else "Deliver",
     ]
-    assert apply.call_count == 1 and apply.call_args.args[1].name == "Navigate"
-    env.step(action)
-    assert applicable.call_count == apply.call_count == 2
-    assert len(env.history) == 1 and env.history[0].load == progress
+    assert agent.action_schemas[0]["start_step"] == agent.action_schemas[0]["end_step"] == 0
+    assert agent.action_schemas[1]["end_step"] is None and agent.last_interaction is None
+    random_state = deepcopy(agent.rng.bit_generator.state)
+    assert agent.act(env.state) == action and not agent.records
+    assert agent.rng.bit_generator.state == random_state
+    _, _, _, info = env.step(action)
+    # 发出动作或环境单独执行，均不能替代 Agent 消费真实反馈。
+    assert agent.action_schemas[1]["end_step"] is None and agent.last_interaction is None
+    agent.observe(info["record"])
+    predict.assert_not_called()
+    assert applicable.call_count == 2 and len(env.history) == len(agent.records) == 1
+    assert agent.action_schemas[1]["end_step"] == 1 and agent.action_schema is None
+    assert sum(value == 1 for value in env.history[0].state["progress"].values()) == progress
     assert env.history[0].cost == pytest.approx(0.2 + 0.3 * progress)
     assert env.state["progress"]["a"] == progress + 1
     assert env.state["item_positions"]["a"] == (None if progress == 0 else target)
+    with pytest.raises(ValueError, match="反馈"):
+        agent.observe(info["record"])
+    assert len(agent.records) == 1
 
 
 def test_basic_keeps_bound_target_when_passing_another_collectable_item(monkeypatch):
@@ -251,43 +275,51 @@ def test_basic_keeps_bound_target_when_passing_another_collectable_item(monkeypa
     initial["progress"].update(a=0, b=0)
     initial["item_positions"].update(a=19, b=25)
     env, agent = make_env(initial), BasicAgent(MAP, seed=0)
+    agent.reset(env.problem)
     monkeypatch.setattr(
-        agent.navigator, "expected_steps", lambda target, *args, **kwargs: np.full(90, 1 if target == 19 else 100)
+        agent.mdp, "expected_steps", lambda target, *args, **kwargs: np.full(90, 1 if target == 19 else 100)
     )
-    while not env.history or env.history[-1].action != Action.INTERACT:
-        action = agent.act(env)
+    while not env.history or env.history[-1].action.kind not in ("PICKUP", "DELIVER"):
+        action = agent.act(env.state)
         assert agent.target == 19 and agent.program == "CollectItem"
         assert len(agent.decisions) == 1
-        env.step(action)
-    assert 25 in [record.next_position for record in env.history]
+        _, _, _, info = env.step(action)
+        agent.observe(info["record"])
+    assert 25 in [record.next_state["player_pos"] for record in env.history]
     assert env.state["progress"] == {"a": 1, "b": 0, "c": 2}
     assert env.state["item_positions"]["b"] == 25
-    agent.act(env)
+    agent.act(env.state)
     assert len(agent.decisions) == 2
     assert agent.decisions[-1]["progress"] == {"a": 1, "b": 0, "c": 2}
 
 
-def test_complete_basic_trial_checks_and_applies_each_logical_operation_once(monkeypatch):
-    env, agent = make_env(item_cost=0.2), BasicAgent(MAP, seed=0)
-    applicable, apply = Mock(wraps=env.domain.applicable), Mock(wraps=env.domain.apply)
-    monkeypatch.setattr(env.domain, "applicable", applicable)
-    monkeypatch.setattr(env.domain, "apply", apply)
+def test_complete_basic_trial_checks_schemas_and_confirms_them_from_real_feedback(monkeypatch):
+    env, agent = make_env(item_cost=0.2), BasicAgent(MAP, seed=0, item_cost=0.2)
+    agent.reset(env.problem)
+    applicable = Mock(wraps=agent.domain.applicable)
+    predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
+    monkeypatch.setattr(agent.domain, "applicable", applicable)
+    monkeypatch.setattr(agent.domain, "predict", predict)
     run_agent(agent, env)
     assert env.progress == (2, 2, 2) and len(agent.decisions) == 6
-    assert applicable.call_count == apply.call_count == 12
+    predict.assert_not_called()
+    assert applicable.call_count == len(agent.action_schemas) == 12
     checked = [call.args[1] for call in applicable.call_args_list]
-    applied = [call.args[1] for call in apply.call_args_list]
-    assert all(first is second for first, second in zip(checked, applied))
-    assert [operation.name for operation in checked].count("Navigate") == 6
-    assert [operation.name for operation in checked].count("Collect") == 3
-    assert [operation.name for operation in checked].count("Deliver") == 3
+    assert [action_schema.name for action_schema in checked].count("Navigate") == 6
+    assert [action_schema.name for action_schema in checked].count("Pickup") == 3
+    assert [action_schema.name for action_schema in checked].count("Deliver") == 3
+    assert agent.records == env.history
+    assert all(call["end_step"] is not None for call in agent.action_schemas)
+    assert sum(call["end_step"] - call["start_step"] for call in agent.action_schemas) == len(env.history)
     for record in env.history:
-        assert record.cost == pytest.approx(0.1 + 0.2 * record.load)
+        load = sum(value == 1 for value in record.state["progress"].values())
+        assert record.cost == pytest.approx(0.1 + 0.2 * load)
         for state in (record.state, record.next_state):
             for item, progress in state["progress"].items():
                 if progress == 1:
                     assert state["item_positions"][item] is None
     assert env.total_reward == pytest.approx(6 - env.total_cost)
+    assert agent.finish_trial(learn=False)["return"] == pytest.approx(env.total_reward)
 
 
 def test_basic_finishes_partial_initial_progress_without_recollecting_or_touching_delivered_item():
@@ -295,12 +327,13 @@ def test_basic_finishes_partial_initial_progress_without_recollecting_or_touchin
     initial["progress"].update(a=1, b=0)
     initial["item_positions"].update(a=None, b=43)
     env, agent = make_env(initial), BasicAgent(MAP, seed=7)
+    agent.reset(env.problem)
     run_agent(agent, env)
-    interactions = [record.operation for record in env.history if record.action == Action.INTERACT]
-    assert sorted((operation.name, operation.args[0]) for operation in interactions) == [
-        ("Collect", "b"),
-        ("Deliver", "a"),
-        ("Deliver", "b"),
+    interactions = [record.action for record in env.history if record.action.kind in ("PICKUP", "DELIVER")]
+    assert sorted((action.kind, action.item) for action in interactions) == [
+        ("DELIVER", "a"),
+        ("DELIVER", "b"),
+        ("PICKUP", "b"),
     ]
     assert len(agent.decisions) == 3 and env.progress == (2, 2, 2)
     assert env.problem.initial_state == initial
@@ -318,13 +351,16 @@ def test_seed_reproduces_decisions_and_real_actions():
 
 def test_reset_clears_binding_and_log_but_keeps_spatial_representation_and_random_state():
     agent, env = BasicAgent(MAP, seed=3), make_env()
-    agent.act(env)
-    navigator, sr, rng = agent.navigator, agent.navigator.sr_matrix, agent.rng
+    agent.reset(env.problem)
+    _, _, _, info = env.step(agent.act(env.state))
+    agent.observe(info["record"])
+    mdp, sr, rng = agent.mdp, agent.mdp.sr_matrix, agent.rng
     random_state = deepcopy(rng.bit_generator.state)
-    assert agent.decisions and agent.target is not None and agent.interaction is not None
-    agent.reset()
+    assert agent.records and agent.decisions and agent.target is not None and agent.interaction is not None
+    agent.reset(env.problem)
     assert agent.program is agent.target is agent.interaction is agent.phase is None
-    assert agent.decisions == []
-    assert agent.navigator is navigator and agent.navigator.sr_matrix is sr and agent.rng is rng
+    assert agent.decisions == agent.records == agent.action_schemas == []
+    assert agent.action_schema is None and agent.last_interaction is None
+    assert agent.mdp is mdp and agent.mdp.sr_matrix is sr and agent.rng is rng
     assert agent.rng.bit_generator.state == random_state
     assert not any(hasattr(agent, name) for name in ("Q", "q", "q_values"))
