@@ -81,15 +81,7 @@ class LocationAgent(BasicAgent):
             if (t["region"] != previous if region is None else t["region"] == region)
             and (room is None or t["room"] == room)
         ]
-        return [
-            [
-                self.representation.domain.ground("Navigate", f"c{state['player_pos']}", f"c{t['target']}"),
-                self.representation.domain.ground(
-                    "Pickup" if t["program"] == "CollectItem" else "Deliver", t["item"], f"c{t['target']}"
-                ),
-            ]
-            for t in targets
-        ]
+        return [self.refine(self.representation.domain, state, target) for target in targets]
 
     def _plan(self, state):
         """交互边界维护房间/区域承诺，再在允许目标中按下一段成本选择。"""

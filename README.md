@@ -25,7 +25,13 @@ python script/run_task.py
 /home/zzh/anaconda3/envs/CogMap/bin/python script/basic_agent/step1_example.py
 ```
 
-入口可以直接运行，默认输入为 `data/maps/rooms_pddl_001/grid_layout.json` 与 `problem.json`，输出到 `data/delivery_run/`。
+入口可以直接运行：地图读取 `data/maps/rooms_pddl_001/grid_layout.json`，
+默认任务使用脚本内置的不对称布局，玩家位于 40，物品 a／b／c 位于 87／63／45，
+目的地 goala／goalb／goalc 位于 62／20／17，进度均为 0。
+使用 `--problem PATH` 指定其他任务；原目录中的 `problem.json` 保留为参考单例，下面的 Python 代码演示显式读取它。
+任务与日志输出到 `data/delivery_run/`，其中 `search_graph.json` 保存完整搜索图的原始节点、边成本和路径，
+`comparison_trials.json` 保存同题、同种子下 B=1 与 B=10 的真实逐步执行日志。
+搜索图自动布局需要本机 Graphviz `dot` 可执行程序位于 PATH 中，无需增加 Python 包。
 
 ```python
 import json
@@ -70,7 +76,21 @@ Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态
 
 默认地图十个3×3房间、十五对一步门传送；每步成本0.1、成功交互得1分。Basic在每次交互后比较下一段“导航＋交互”的期望成本，采用默认B=1局部选择，并用单目标SR逐步导航。Basic没有Q或学习更新。入口输出实际程序、事件、动作、步数与收益，并保存环境轨迹和`agent_trace.json`决策记录。完整中文说明见[模块文档](src/cognitivemap/README.md)。
 
-初始任务与真实轨迹图单独保存到`figures/basic_agent/task_trajectory.png`，`data/`只保存数据。图中虚线表示配对门的一步传送，取送编号对应实际交互顺序。
+`figures/basic_agent/` 只保留三张 PNG：`step1_example.py` 生成完整带权搜索图 `example_search_graph.png`
+与同题真实轨迹 `task_trajectory.png`，`step6_plot.py` 生成汇总进度认知图 `cognitive_map.png`；`data/`只保存数据。
+搜索图包含默认任务完整可达的55个节点、102条宏边，每边以 `C(a)`／`D(a)` 标注程序与物品，并显示成本，
+保留所有合法分支。绿色路径是在同一 SR 带权图上以不剪枝搜索求得的最优路径；
+紫红色和深蓝色路径分别为 B=1、B=10 的实际执行，从各自 `env.history` 的成功取送边界恢复；共用边画为多色并行线。
+搜索图标题包含任务名称，轨迹来自同一个 Problem、同一次 CLI 主运行，默认 B=1 为49步。
+`search_graph.json` 的 `paths` 保存 `optimal`、`beam_1`、`beam_10` 和主 CLI 运行 `agent` 的节点、动作与期望成本；
+实际运行另有真实成本，`same_path` 表示主运行是否与最优路径相同。
+默认 seed=0 的唯一最优与 B=10 实际顺序均为 `C(a) → C(b) → C(c) → D(a) → D(b) → D(c)`，
+33步、成本3.3、收益2.7；B=1 实际顺序为 `C(b) → C(c) → D(b) → D(c) → C(a) → D(a)`，
+49步、成本4.9、收益1.1，相比最优多16步、成本高48.5%。这三条开局计划在本例与闭环执行一致，一般任务需分别核对。
+最优性以 SR 宏边累计期望成本为准；边成本包含末尾交互、不包含奖励。默认束宽1，仍支持 `--beam-width all`。
+搜索采用标准按层束搜索：当前层候选全部展开后，才从下一层候选中按累计成本保留 B 条；不混合不同深度剪枝。
+目标路径单独保留、不再扩展；`all` 在当前有限图上逐层不剪枝，最终选择全局最低成本的目标路径。
+任务轨迹图中虚线表示配对门的一步传送，取送编号对应实际交互顺序。
 
 ### Object-oriented Agent
 
@@ -97,7 +117,7 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 /home/zzh/anaconda3/envs/CogMap/bin/python script/location_agent/step1_example.py --learn
 ```
 
-默认复用同一示例任务，三个Q从0开始且不学习。数据保存在`data/location_delivery_run/`，
+默认复用Object的参考示例任务，三个Q从0开始且不学习。数据保存在`data/location_delivery_run/`，
 任务轨迹图保存在`figures/location_agent/task_trajectory.png`；完整定义见[模块说明](src/cognitivemap/README.md#locationagent)。
 
 ## 三个Agent的认知地图分析
@@ -114,6 +134,8 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 | [location_agent](script/location_agent/README.md) | 100题×10次 | 交互27节点/48边；区域调用17节点/27边 | `data/location_cognitive_map/cyclic/` |
 
 Basic在外围格子随机放置六个不同对象，固定玩家在L0中心，允许同房间。
+Basic搜索图以`(进度, 玩家位置)`为节点，每条边直接保存SR期望执行成本；
+默认完整初态任务的具体图为55节点、102边，上表27节点、54边是忽略位置后的共同进度投影。
 Object使用相同采样规则和任务种子独立生成任务，不依赖Basic的执行记录；固定两个零Q、不学习。
 Location独立生成循环区域任务`a:R1→R2、b:R2→R3、c:R3→R1`，
 每区随机两个不同格子放物品与目的地；任务与执行种子均为20261119，固定三个零Q、不学习。
@@ -134,18 +156,22 @@ python script/location_agent/step6_plot.py
 
 已有Location默认1,000局全部完成，共同投影恢复27节点/48边和17节点/27边，缺失、额外及非法元素均为0。
 其逐题策略可达完整状态边覆盖率另为64.46%和62.18%。
-现存Basic 3,000局全部完成，进度投影恢复27/27节点、54/54边，策略可达完整状态边覆盖率87.19%。
+现存Basic 3,000局全部完成，18,000次宏动作的SR成本选择审计全部通过；
+进度投影恢复27/27节点、54/54边。逐题完整位置图观察到8,585/55,000个节点、7,829/102,000条边；
+每题3次执行只观察到完整规划图的部分分支。
 
-各目录第6步绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
+Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，绘制进度投影的 Theory／Observed／Diff 三列。
+Basic 第1步更新同题搜索图与主运行轨迹，第6步只更新认知图，两者互不覆盖。
+Object／Location 第6步仍绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
 Location额外覆盖诊断归入`script/bak/`。
 
-三个Agent的结果图片统一为以下六个PNG，各目录仅保留两张：
+当前保留的图片如下；Basic 共三张，Object／Location 各两张：
 
-| 目录 | 任务与真实轨迹 | 认知地图 |
-|---|---|---|
-| `figures/basic_agent/` | `task_trajectory.png` | `cognitive_map.png` |
-| `figures/object_agent/` | `task_trajectory.png` | `cognitive_map.png` |
-| `figures/location_agent/` | `task_trajectory.png` | `cognitive_map.png` |
+| 目录 | 任务与真实轨迹 | 搜索图 | 认知地图 |
+|---|---|---|---|
+| `figures/basic_agent/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
+| `figures/object_agent/` | `task_trajectory.png` | — | `cognitive_map.png` |
+| `figures/location_agent/` | `task_trajectory.png` | — | `cognitive_map.png` |
 
 图片采用简洁的科学期刊版式：300 dpi、统一无衬线字体、细线与白底，只保留简短英文面板标签、必要计数和图例。
 任务图中蓝色为取件点、橙色为送达点，深灰箭头为真实轨迹；数学定义与详细读图说明保留在文档中。

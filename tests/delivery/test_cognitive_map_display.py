@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from copy import deepcopy
 from itertools import permutations
+import json
 
 import pytest
 
@@ -224,3 +225,63 @@ def test_basic_layout_places_progress_upward_from_000_to_222():
             for source, target, _, _ in raw_edges(events):
                 assert positions[source][1] < positions[target][1]
     assert positions["100"][0] < positions["010"][0] < positions["001"][0]
+
+
+@pytest.fixture
+def basic_progress_summary():
+    """用一个缺边的微型摘要检查图的含义和独立输入边界。"""
+    return {
+        "projection": {
+            "theoretical_nodes": ["000", "100", "200"],
+            "theoretical_edges": [
+                {"source": "000", "target": "100", "program": "CollectItem", "item": "a"},
+                {"source": "100", "target": "200", "program": "DeliverItem", "item": "a"},
+            ],
+            "observed_nodes": ["000", "100"],
+            "observed_edges": [
+                {"source": "000", "target": "100", "program": "CollectItem", "item": "a", "count": 1, "frequency": 1},
+            ],
+        }
+    }
+
+
+def test_basic_comparison_has_only_three_progress_panels(basic_progress_summary):
+    """同一认知图三列比较，观察列不能借理论数据补齐未观察的节点和边。"""
+    before = deepcopy(basic_progress_summary)
+    figure = basic_plots.plot_comparison(basic_progress_summary)
+    try:
+        assert len(figure.axes) == 3
+        assert [axis.get_title() for axis in figure.axes] == ["Theory", "Observed", "Difference"]
+        node_labels = [{text.get_text() for text in axis.texts if text.get_text().isdigit()} for axis in figure.axes]
+        assert node_labels == [{"000", "100", "200"}, {"000", "100"}, {"000", "100", "200"}]
+        assert [len(axis.patches) for axis in figure.axes] == [2, 1, 2]
+        assert [text.get_text() for text in figure.legends[0].get_texts()] == [
+            "CollectItem",
+            "DeliverItem",
+            "Matched",
+            "Missing",
+            "Extra",
+        ]
+        assert basic_progress_summary == before
+    finally:
+        basic_plots.plt.close(figure)
+
+
+def test_basic_redraw_only_needs_summary_and_preserves_example_figures(tmp_path, basic_progress_summary):
+    """只有摘要也能重画；独立单题示例不应被汇总绘图覆盖。"""
+    data_dir, figure_dir = tmp_path / "data", tmp_path / "figures"
+    data_dir.mkdir()
+    figure_dir.mkdir()
+    summary_bytes = json.dumps(basic_progress_summary).encode()
+    (data_dir / "summary.json").write_bytes(summary_bytes)
+    sentinels = {"task_trajectory.png": b"trajectory sentinel", "example_search_graph.png": b"search sentinel"}
+    for name, content in sentinels.items():
+        (figure_dir / name).write_bytes(content)
+
+    basic_plots.plot_results(data_dir, figure_dir)
+
+    assert (figure_dir / "cognitive_map.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert {path.name for path in figure_dir.iterdir()} == {"cognitive_map.png", *sentinels}
+    assert all((figure_dir / name).read_bytes() == content for name, content in sentinels.items())
+    assert [path.name for path in data_dir.iterdir()] == ["summary.json"]
+    assert (data_dir / "summary.json").read_bytes() == summary_bytes

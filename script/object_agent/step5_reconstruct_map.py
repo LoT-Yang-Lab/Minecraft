@@ -26,8 +26,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from cognitivemap.environment import Problem
 from script.basic_agent.step5_reconstruct_map import (
     completed_event,
-    compare_graphs as compare_basic_graphs,
-    reconstruct_graph as reconstruct_basic_graph,
+    compare_position_graphs as compare_basic_graphs,
+    reconstruct_position_graph as reconstruct_basic_graph,
 )
 from script.object_agent.step2_theory import SCHEMAS, _with_schema
 

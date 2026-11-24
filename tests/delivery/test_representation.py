@@ -493,22 +493,30 @@ def test_refinements_include_more_expensive_legal_candidates_without_sampling(ag
 
 
 @pytest.mark.parametrize("agent_type", AGENTS)
-def test_all_agents_execute_from_observations_without_environment_references_or_prediction(agent_type, monkeypatch):
-    """三个 Agent 均由观察和真实反馈完成任务，执行期间禁止调用符号预测。"""
+def test_all_agents_execute_from_observations_without_predicting_another_physical_state(agent_type, monkeypatch):
+    """Basic 在抽象图上搜索；三种 Agent 都只能依据真实反馈推进物理盘面。"""
     env, agent = make_env(item_cost=0.03), agent_type(MAP, item_cost=0.03, seed=3)
     agent.reset(env.problem)
-    predict = Mock(side_effect=AssertionError("真实执行不可调用预测模型"))
+    predict = Mock(side_effect=AssertionError("抽象规划和物理执行不能另行推演盘面"))
     monkeypatch.setattr(agent.representation.domain, "result", predict)
     for _ in range(300):
         if env.terminated:
             break
         previous = deepcopy(env.state)
         history_size, cost, reward = len(env.history), env.total_cost, env.total_reward
+        prediction_calls = predict.call_count
+        replanning = agent.ground_action is None and not agent._plan_queue
         action = agent.act(env.state)
+        if not replanning:
+            assert predict.call_count == prediction_calls
+        prediction_calls = predict.call_count
         assert env.state == previous and len(env.history) == history_size
         assert (env.total_cost, env.total_reward) == (cost, reward)
+        assert agent.act(env.state) is action
+        assert predict.call_count == prediction_calls
         _, _, _, info = env.step(action)
         agent.observe(info["record"])
+        assert predict.call_count == prediction_calls
         assert not any(isinstance(value, DeliveryEnv) for value in vars(agent).values())
         assert not any(hasattr(agent, name) for name in ("env", "environment", "_env"))
         assert not any(

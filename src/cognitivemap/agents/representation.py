@@ -334,6 +334,17 @@ class SpatialMDP:
             self._expected_steps_cache[key] = steps
         return self._expected_steps_cache[key]
 
+    def expected_cost(self, position, target, step_cost=0.1, item_cost=0.0, load=0, region="all", interaction_steps=0):
+        """预测实际 SR 策略从 position 到 target 的未折扣执行成本。
+
+        导航期间负载不变，每步成本为 step_cost + item_cost*load。调用方可用
+        interaction_steps 加上到达后的物理交互步；Basic 的宏边传入 1，并按
+        交互前负载计费。本方法不加入取送奖励或导航内部到达奖励，也不把
+        折扣的动作价值当成规划成本。区域限制与 expected_steps 完全一致。
+        """
+        movement = self.expected_steps(target, region=region)[position]
+        return float((step_cost + item_cost * load) * (movement + interaction_steps))
+
 
 class Representation:
     """Agent 共同拥有的 PDDL 与空间 MDP 表征，不保存决策或执行过程。

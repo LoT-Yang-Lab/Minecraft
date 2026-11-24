@@ -53,15 +53,7 @@ class ObjectAgent(BasicAgent):
     def refinements(self, state, context=None):
         """列出指定程序当前允许的所有导航与交互展开，不进行Q抽样或成本剪枝。"""
         context = dict(schema=self.schema, item=self.item) if context is None else context
-        return [
-            [
-                self.representation.domain.ground("Navigate", f"c{state['player_pos']}", f"c{t['target']}"),
-                self.representation.domain.ground(
-                    "Pickup" if t["program"] == "CollectItem" else "Deliver", t["item"], f"c{t['target']}"
-                ),
-            ]
-            for t in self._targets(state, context)
-        ]
+        return [self.refine(self.representation.domain, state, target) for target in self._targets(state, context)]
 
     def _plan(self, state):
         """首次选择整局程序，随后只推进其内部阶段并选择下一段工作。"""

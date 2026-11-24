@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import Domain, SpatialMDP
 from cognitivemap.environment import Problem, RoomMap
-from script.basic_agent.step5_reconstruct_map import completed_event, compare_graphs as compare_basic_graphs
+from script.basic_agent.step5_reconstruct_map import completed_event, compare_position_graphs as compare_basic_graphs
 from script.location_agent.step2_theory import _after_interaction, _edge, _node, _work
 
 LEVELS = ("full", "compressed")

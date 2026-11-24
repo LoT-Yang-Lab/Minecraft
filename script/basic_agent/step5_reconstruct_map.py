@@ -16,10 +16,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from collections import Counter
+
 import gzip
 from itertools import groupby
 
-from cognitivemap.environment import Problem
+from cognitivemap.agents import BasicAgent
+from cognitivemap.environment import Problem, RoomMap
 from script.basic_agent.step2_theory import _edge, _node
 
 
@@ -38,8 +40,8 @@ def completed_event(record):
     return None
 
 
-def reconstruct_graph(problem, trials):
-    """只从实际逐步日志，在交互完成处合并导航与取送，汇总观察到的边。
+def reconstruct_position_graph(problem, trials):
+    """从真实日志恢复宏动作边界的位置状态图，供 Basic/Object 共用。
 
     不读取决策记录，不调用领域规则、SR 或理论图；零步 Navigate 无逐步
     记录，此时仍直接以交互前盘面作为程序开始状态。
@@ -102,12 +104,12 @@ def reconstruct_graph(problem, trials):
     }
 
 
-def compare_graphs(theory, empirical):
-    """比较同一任务的理论与经验图，返回结构覆盖、策略一致性和成本误差。
+def compare_position_graphs(theory, empirical):
+    """比较同一任务的位置状态图；完整状态与进度投影分别计覆盖。
 
     完整状态比较保留位置；进度投影忽略位置，仅保留三物品进度变化。
     理论覆盖率的分母是全部合法节点或边；策略边覆盖率另以“从初态可按
-    Basic策略到达的边”为分母。局部贪心一致性按真实程序执行次数加权，
+    调用方策略到达的边”为分母。局部贪心一致性按真实程序执行次数加权，
     因此“每次选择都合策略”和“所有理论边都被观察到”是两个不同指标。
     """
     theoretical_nodes = {node["id"]: node for node in theory["nodes"]}
@@ -174,100 +176,149 @@ def compare_graphs(theory, empirical):
     }
 
 
-def rebuild_analysis(data_dir):
-    """从 data_dir 的原始日志重建、逐题比较、跨题汇总，并返回摘要。
+def reconstruct_graph(problem, trials):
+    """从真实物理日志恢复与当前搜索图同尺度的进度＋位置节点。"""
+    return reconstruct_position_graph(problem, trials)
 
-    输入文件顺序沿用步骤2和4：同一任务的多次执行连续保存，理论一行
-    对应一题。完整状态先逐题计数后求和，不把不同任务的相同节点标识
-    当成同一盘面；共同进度投影则跨题合并，适合画认知结构的整体形状。
+
+def compare_graphs(theory, empirical, agent=None):
+    """比较实际位置图；可选用 SR 直接复核每个已观察宏边的预测成本。
+
+    图已包含固定边成本。agent 仅用于独立后验复核：按该边源节点的实际
+    位置与负载调用 mdp.expected_cost，不调用搜索或另一套边成本接口。
+    """
+    result = compare_position_graphs(theory, empirical)
+    for level in ("full_state", "progress_projection"):
+        expected_nodes = (
+            {node["id"] for node in theory["nodes"]}
+            if level == "full_state"
+            else {node["progress"] for node in theory["nodes"]}
+        )
+        actual_nodes = (
+            {node["id"] for node in empirical["nodes"]}
+            if level == "full_state"
+            else {node["progress"] for node in empirical["nodes"]}
+        )
+        result[level]["missing_nodes"] = sorted(expected_nodes - actual_nodes)
+        result[level]["missing_edges"] = (
+            sorted({edge["id"] for edge in theory["edges"]} - {edge["id"] for edge in empirical["edges"]})
+            if level == "full_state"
+            else sorted(
+                {(edge["progress_before"], edge["progress_after"]) for edge in theory["edges"]}
+                - {(edge["progress_before"], edge["progress_after"]) for edge in empirical["edges"]}
+            )
+        )
+    result["audited_programs"], result["execution_audits"] = 0, []
+    result["policy_consistent_choices"] = sum(
+        edge["count"]
+        for edge in empirical["edges"]
+        if any(
+            candidate["id"] == edge["id"] and candidate["selection_probability"] > 0 for candidate in theory["edges"]
+        )
+    )
+    if agent is not None:
+        nodes = {node["id"]: node for node in theory["nodes"]}
+        expected = {edge["id"]: edge for edge in theory["edges"]}
+        for edge in empirical["edges"]:
+            if edge["id"] not in expected:
+                continue
+            source = nodes[edge["source"]]["state"]
+            prediction = agent.representation.mdp.expected_cost(
+                source["player_pos"],
+                expected[edge["id"]]["target_pos"],
+                step_cost=agent.step_cost,
+                item_cost=agent.item_cost,
+                load=sum(stage == 1 for stage in source["progress"].values()),
+                interaction_steps=1,
+            )
+            result["execution_audits"].append(
+                dict(
+                    edge_id=edge["id"],
+                    count=edge["count"],
+                    start_position=source["player_pos"],
+                    target_position=edge["target_pos"],
+                    theoretical_cost=prediction,
+                    empirical_mean_cost=edge["mean_cost"],
+                    stored_cost=expected[edge["id"]]["cost"],
+                )
+            )
+            result["audited_programs"] += edge["count"]
+        if agent.beam_width != 1:
+            result["policy_consistency"] = None
+    return result
+
+
+def rebuild_analysis(data_dir):
+    """逐题重建位置状态图，另以纯进度投影汇总跨任务频数。
+
+    完整位置图按具体任务分别比较，不把不同任务的物理状态混为一体；
+    汇总显示仅合并进度投影。SR 复核使用对应源节点的位置与负载。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
+    settings = shared["configuration"]
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
         tasks = {payload["name"]: Problem(**payload) for payload in map(json.loads, task_file)}
+    room_map = RoomMap(shared["layout"])
+    agent = BasicAgent(
+        room_map,
+        gamma=settings["gamma"],
+        arrival_reward=settings["arrival_reward"],
+        step_cost=settings["step_cost"],
+        item_cost=settings["item_cost"],
+        beam_width=settings["beam_width"],
+    )
     theoretical_nodes, observed_nodes = set(), set()
-    theoretical_edges, supported_edges, observed_edges = {}, {}, {}
-    coverage, by_task = [], []
-    totals = Counter()
-    full = Counter()
-    program_sequences = Counter()
-
-    def projection_edge(edge):
-        """将完整宏边投影为进度转移，同时保留程序与物品身份。"""
-        return edge["progress_before"], edge["progress_after"], edge["program"], edge["item"]
-
-    def projected_record(key):
-        """把投影边的元组标识转成后续JSON与绘图使用的字段。"""
-        source, target, program, item = key
-        return {"source": source, "target": target, "program": program, "item": item}
-
+    theoretical_edges, observed_edges = {}, {}
+    coverage, comparisons, sequences = [], [], Counter()
+    totals, full = Counter(), Counter()
     with (
         gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file,
         gzip.open(data_dir / "theoretical_graphs.jsonl.gz", "rt", encoding="utf-8") as theory_file,
-        gzip.open(data_dir / "empirical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as empirical_file,
+        gzip.open(data_dir / "empirical_graphs.jsonl.gz", "wt", encoding="utf-8", compresslevel=3) as output,
     ):
-        records = map(json.loads, trial_file)
-        # groupby依赖步骤4按任务连续写入日志；先重建经验，再消费对应理论行。
-        for task_id, trial_group in groupby(records, key=lambda trial: trial["task_id"]):
-            trials = list(trial_group)
-            problem = tasks[task_id]
-            # 经验重建的输入到此为止：仅任务配置和实际外部执行记录。
+        for task_id, group in groupby(map(json.loads, trial_file), key=lambda trial: trial["task_id"]):
+            trials, problem = list(group), tasks[task_id]
             empirical = reconstruct_graph(problem, trials)
-            empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
+            output.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")
             theory = json.loads(next(theory_file))
             assert theory["task_id"] == task_id
-            comparison = compare_graphs(theory, empirical)
-            by_task.append({"task_id": task_id, **comparison})
-
-            legal_ids = {edge["id"] for edge in theory["edges"]}
-            policy_ids = {edge["id"] for edge in theory["edges"] if edge["policy_reachable"]}
-            local_greedy_ids = {edge["id"] for edge in theory["edges"] if edge["selection_probability"] > 0}
-            empirical_ids = {edge["id"] for edge in empirical["edges"]}
-            legal_node_ids = {node["id"] for node in theory["nodes"]}
-            empirical_node_ids = {node["id"] for node in empirical["nodes"]}
-            # 完整态覆盖按“题×状态/边”累计，同一ID出现在不同任务中不合并。
+            agent.reset(problem)
+            comparison = compare_graphs(theory, empirical, agent=agent)
+            comparisons.append(comparison)
+            totals["policy_consistent_choices"] += comparison["policy_consistent_choices"]
+            totals["audited_programs"] += comparison["audited_programs"]
+            totals["programs"] += comparison["observed_programs"]
+            metrics = comparison["full_state"]
+            totals["illegal_nodes"] += len(metrics["illegal_nodes"])
+            totals["illegal_edges"] += len(metrics["illegal_edges"])
             full.update(
-                theoretical_nodes=len(legal_node_ids),
-                theoretical_edges=len(legal_ids),
-                policy_edges=len(policy_ids),
-                observed_legal_nodes=len(empirical_node_ids & legal_node_ids),
-                observed_legal_edges=len(empirical_ids & legal_ids),
-                observed_policy_edges=len(empirical_ids & policy_ids),
-                illegal_nodes=len(empirical_node_ids - legal_node_ids),
-                illegal_edges=len(empirical_ids - legal_ids),
+                theoretical_nodes=metrics["theoretical_nodes"],
+                theoretical_edges=metrics["theoretical_edges"],
+                observed_legal_nodes=metrics["observed_nodes"] - len(metrics["illegal_nodes"]),
+                observed_legal_edges=metrics["observed_edges"] - len(metrics["illegal_edges"]),
             )
             theoretical_nodes.update(node["progress"] for node in theory["nodes"])
             for edge in theory["edges"]:
-                key = projection_edge(edge)
-                theoretical_edges[key] = projected_record(key)
-                if edge["policy_reachable"]:
-                    supported_edges[key] = projected_record(key)
-            # 一致性分子按边的真实出现次数累加，而非每种边只算一次。
-            totals["policy_consistent_choices"] += sum(
-                edge["count"] for edge in empirical["edges"] if edge["id"] in local_greedy_ids
-            )
-            totals["programs"] += sum(edge["count"] for edge in empirical["edges"])
-
+                key = (edge["progress_before"], edge["progress_after"], edge["program"], edge["item"])
+                theoretical_edges[key] = dict(source=key[0], target=key[1], program=key[2], item=key[3])
             for trial in trials:
-                # 逐局重建用于累计覆盖；仍不接触理论候选或agent内部决策记录。
                 graph = reconstruct_graph(problem, [trial])
                 observed_nodes.update(node["progress"] for node in graph["nodes"])
                 for edge in graph["edges"]:
-                    key = projection_edge(edge)
+                    key = (edge["progress_before"], edge["progress_after"], edge["program"], edge["item"])
                     if key not in observed_edges:
                         observed_edges[key] = {
-                            **projected_record(key),
+                            **dict(source=key[0], target=key[1], program=key[2], item=key[3]),
                             "count": 0,
                             "total_movement_steps": 0,
                             "total_cost": 0.0,
                         }
-                    aggregate = observed_edges[key]
-                    for field in ("count", "total_movement_steps", "total_cost"):
-                        aggregate[field] += edge[field]
-                # 序列仅取成功取送事件，导航步不作为新事件；同序列跨局计频数。
-                sequence = tuple(
+                    for quantity in ("count", "total_movement_steps", "total_cost"):
+                        observed_edges[key][quantity] += edge[quantity]
+                events = tuple(
                     f"{event[0]}({event[1]})" for step in trial["steps"] if (event := completed_event(step)) is not None
                 )
-                program_sequences[sequence] += 1
+                sequences[events] += 1
                 totals.update(
                     trials=1,
                     completed=int(trial["terminated"]),
@@ -276,64 +327,49 @@ def rebuild_analysis(data_dir):
                     total_reward=trial["total_reward"],
                 )
                 coverage.append(
-                    {
-                        "trial": totals["trials"],
-                        "tasks_seen": len(by_task),
-                        "node_count": len(observed_nodes & theoretical_nodes),
-                        "edge_count": len(observed_edges.keys() & theoretical_edges.keys()),
-                        "_observed": set(observed_edges),
-                    }
+                    dict(
+                        trial=totals["trials"],
+                        tasks_seen=len(comparisons),
+                        node_count=len(observed_nodes & theoretical_nodes),
+                        edge_count=len(observed_edges.keys() & theoretical_edges.keys()),
+                    )
                 )
-
     outgoing = Counter()
-    # 投影边频率以同一进度源节点的全部出边出现次数为分母。这里混合了
-    # 不同任务/位置，并非某一完整盘面下的动作概率，也不是整局成功率。
     for edge in observed_edges.values():
         outgoing[edge["source"]] += edge["count"]
     for edge in observed_edges.values():
         edge["frequency"] = edge["count"] / outgoing[edge["source"]]
         edge["mean_cost"] = edge["total_cost"] / edge["count"]
         edge["mean_movement_steps"] = edge["total_movement_steps"] / edge["count"]
-    for row in coverage:
-        # 支持边分母在所有任务处理完后才确定；逐局保留的观测集合在此
-        # 与最终支持边并集求交，避免不同前缀使用不同的支持集合定义。
-        row["policy_supported_observed_count"] = len(row.pop("_observed") & supported_edges.keys())
-
-    # 总体投影覆盖用最终理论并集作分母；完整态覆盖则用逐题计数之和。
-    # 有限次执行可能漏掉并列分支；合法非贪心边缺失也不能靠理论补入经验。
     totals.update(
         node_coverage=len(observed_nodes & theoretical_nodes) / len(theoretical_nodes),
         edge_coverage=len(observed_edges.keys() & theoretical_edges.keys()) / len(theoretical_edges),
-        policy_edge_coverage=len(observed_edges.keys() & supported_edges.keys()) / len(supported_edges),
-        illegal_edges=full["illegal_edges"],
-        illegal_nodes=full["illegal_nodes"],
-        policy_consistency=totals["policy_consistent_choices"] / totals["programs"],
-        distinct_event_sequences=len(program_sequences),
+        policy_consistency=(
+            totals["policy_consistent_choices"] / totals["programs"] if settings["beam_width"] == 1 else None
+        ),
+        distinct_event_sequences=len(sequences),
     )
-    full.update(
-        node_coverage=full["observed_legal_nodes"] / full["theoretical_nodes"],
-        edge_coverage=full["observed_legal_edges"] / full["theoretical_edges"],
-        policy_edge_coverage=full["observed_policy_edges"] / full["policy_edges"],
-    )
-    summary = {
-        "configuration": shared["configuration"],
-        "totals": dict(totals),
-        "full_state_totals": dict(full),
-        "projection": {
-            "theoretical_nodes": sorted(theoretical_nodes),
-            "theoretical_edges": [theoretical_edges[key] for key in sorted(theoretical_edges)],
-            "observed_nodes": sorted(observed_nodes),
-            "observed_edges": [observed_edges[key] for key in sorted(observed_edges)],
-            "policy_supported_edges": [supported_edges[key] for key in sorted(supported_edges)],
+    full["node_coverage"] = full["observed_legal_nodes"] / full["theoretical_nodes"]
+    full["edge_coverage"] = full["observed_legal_edges"] / full["theoretical_edges"]
+    summary = dict(
+        configuration={
+            **settings,
+            "state_scope": "每题搜索节点保留物品进度与玩家位置；完整状态逐题比较",
+            "projection_scope": "纯进度投影跨任务汇总，不代替每题完整位置图",
         },
-        "coverage": coverage,
-        "event_sequences": [
-            {"sequence": list(sequence), "count": count} for sequence, count in program_sequences.most_common()
-        ],
-    }
-    # summary用于共同投影和总体统计；comparisons保留每个具体任务的细节。
-    for filename, payload in (("summary.json", summary), ("comparisons.json", by_task)):
-        (data_dir / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        totals=dict(totals),
+        full_state_totals=dict(full),
+        projection=dict(
+            theoretical_nodes=sorted(theoretical_nodes),
+            theoretical_edges=[theoretical_edges[key] for key in sorted(theoretical_edges)],
+            observed_nodes=sorted(observed_nodes),
+            observed_edges=[observed_edges[key] for key in sorted(observed_edges)],
+        ),
+        coverage=coverage,
+        event_sequences=[dict(sequence=list(sequence), count=count) for sequence, count in sequences.most_common()],
+    )
+    for filename, value in (("summary.json", summary), ("comparisons.json", comparisons)):
+        (data_dir / filename).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return summary
 
 

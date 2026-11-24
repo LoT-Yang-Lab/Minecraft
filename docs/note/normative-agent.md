@@ -113,8 +113,10 @@ For example, $\mathsf{Pickup}(A,\mathrm{c1})$ is a ground action, applicable onl
 
 **Agent 的代码组织。** 继承关系是 BaseAgent → BasicAgent → ObjectAgent／LocationAgent。
 BaseAgent 创建各实例自己的 Representation，保存成本、随机流、绑定动作队列和执行记录，
-只执行 Navigate／Pickup／Deliver 及其物理反馈，不定义 CollectItem／DeliverItem，也不默认组合导航与交互。
-BasicAgent 加入这两个取送程序、目标组织、B=1 比较与展开，并继承无学习终局结算。
+执行 Navigate／Pickup／Deliver 及其物理反馈，并提供读取给定图的通用束搜索；
+它不定义 CollectItem／DeliverItem，也不默认组合导航与交互。
+BasicAgent 加入这两个取送程序、抽象认知图与具体目标绑定，并继承无学习终局结算。
+Basic 的搜索节点包含物品进度与玩家位置；构建每条宏边时立即使用 SR 计算并保存其期望成本。
 Object 与 Location 复用内部取送子程序，覆盖顶层选择并保留各自 Q 更新；其可独立选择的程序仍为 Package／Batch 和 WorkInRegion，
 继承内部子程序不增加顶层 CollectItem／DeliverItem 选项。子类通过 `_plan()` 明确给出下一段绑定动作。
 Representation 只提供符号与空间知识，环境只执行真实动作。
@@ -428,17 +430,37 @@ Navigate returns on arrival, after which the program executes its specified Pick
 
 ### 2.3 Cognitive map
 
-**A cognitive graph is the search graph induced by PDDL states, action schemas and the agent's program library.** Each node records a PDDL state $s$ together with the active program and its unfinished refinement, including bound objects and rooms. Each search edge applies a ground Navigate action followed by a ground Pickup or Deliver action permitted by that refinement. Their effects determine the next PDDL state through Result and advance the program. Basic expands feasible CollectItem and DeliverItem instances; the other agents expand their selected program.
+**认知图描述由任务规则和 Agent 程序库决定的程序边界状态连接。** 对当前 Basic 实现，
+节点为 \(v=(x,z)\)，其中 \(x=(p_A,p_B,p_C)\) 是物品进度，\(z\) 是玩家格子。
+进度 0、1、2 分别表示 Uncollected、Carrying、Delivered。
+每条边是绑定对象的 \(\mathsf{CollectItem}(i)\) 或 \(\mathsf{DeliverItem}(i)\)，
+使对应物品进度由 0 变 1 或由 1 变 2，同时将玩家位置推进到物品或配对目的地。
+相同进度下的位置不同，就属于不同搜索节点；从本次真实初态展开可达情况，目标节点不再扩展。
 
-Identical ground-action sequences with the same remaining refinement are counted once; different object bindings remain distinct. The graphs below are display projections of this graph.
+当前 Python 使用元组邻接表：键为 `(进度元组, 玩家位置)`，
+值为 `(程序名, 物品名, 后继节点, 成本)` 四元组列表，进度中的物品顺序按名称排序。
+入口为 `graph = build_cognitive_map(state)`，每条宏边生成时立即由 SR 计算成本并写入边。
+搜索器直接读取图中的后继和成本，不再接收独立成本表或位置上下文。
+供保存和画图的节点／边字典由分析导出层生成，不要求运行图保存一份完整状态字典。
+
+任务的 PDDL 状态仍包含位置、配对等事实；在一个固定任务中，其他对象位置与配对由任务配置提供。
+准备真实执行一个宏动作时，才把它展开为 Navigate 加一次 Pickup 或 Deliver。
+搜索图已经区分空间位置，成本由相应源节点的进度、位置和任务布局确定。
+
+Object-oriented 与 Location-oriented 还受其所选程序、未完成子任务和对象／房间承诺约束；
+下表分别说明各图的抽象尺度。本轮 Python 修改只将 Basic 接入上述带位置、带权值的搜索图，
+其他两类 Agent 的既有执行与图分析保持原规则。
 
 | Agent | Cognitive-map structure in the delivery task |
 |---|---|
-| **Basic** | **27 progress nodes and 54 collection/delivery edges**, retaining all legal item orders. |
+| **Basic** | 标准三物品任务的**进度投影为 27 个节点、54 条 CollectItem／DeliverItem 边**；实际搜索图还区分玩家位置，其大小由本题可达状态决定。 |
 | **Object-oriented** | **15 displayed progress nodes and 24 colored edges** within Package or Batch executions. The 12 intermediate nodes with exactly one carried item are compressed. |
 | **Location-oriented** | **17 displayed call-boundary progress nodes and 27 regional-call edges** for the cyclic layout illustrated below. Each edge completes one WorkInRegion call. |
 
-In the Basic view, each collection/delivery edge expands into navigation and one interaction; a compressed Object-oriented edge may span two such steps. Progress digits for A/B/C use 0, 1 and 2 for Uncollected, Carrying and Delivered. These diagrams are projections: actual search retains the PDDL state and the active program's refinement; compressed steps remain part of execution. Costs are defined in [Section 3.2](#32-planning).
+Basic 的每条宏边在执行时展开为导航和一次交互；压缩后的 Object-oriented 边可能跨越两个这样的宏动作。
+Basic 图按进度合并位置后得到用于跨任务汇总的纯进度投影，27／54 是此投影的规模。
+实际搜索使用含位置的节点和 SR 边成本；其他程序的压缩步骤仍保留其执行含义。
+成本定义见 [Section 3.2](#32-planning)。
 
 **Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The counts apply to the illustrated layout. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
 
@@ -446,7 +468,7 @@ In the Basic view, each collection/delivery edge expands into navigation and one
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Pickup at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
+**图：任务状态与认知图。** **A，左侧**，只使用基础 schema 的局部任务状态图把三个格子与 A 的三种进度组合，B/C 保持未取；蓝色双向箭头是 Navigate，另外两类箭头是在指定格子执行的 Pickup 和 Deliver。**B，右侧**，显示三类程序库下的进度投影；Basic 的实际搜索图还包含玩家位置，图中按进度合并了这些位置。箭头均指向进度增加的方向。Object 边是 Package 或 Batch 内部片段，Location 边跨越一次完整 WorkInRegion 调用，因此时间尺度不同。节点为白色圆点，边颜色按图例区分动作或程序。参见[完整图注与核验记录](figures/cognitive-map-comparison-caption.md)。
 
 ## 3. Agent computation
 
@@ -503,14 +525,39 @@ Values start at $Q_1(g)=0$ and persist across trials and blocks within a trainin
 
 All agents search the [cognitive map](#23-cognitive-map) using **cost-ordered beam search**.
 
-**Search cost.** For an edge $e$, predict its navigation and final Pickup or Deliver in the task model using the policy in Section 2.2, and sum the environment's step and carrying costs. This defines $c(e)$; if maximum-scoring moves tie, use the mean over the policy's tie choices. The target and carried-item set are supplied by the ground Navigate action, with regional switching as in Section 1.3. Rewards do not enter this cost.
-
-**Search algorithm.** Initialize $C(v_0)=0$. Repeatedly remove the frontier node with lowest accumulated cost. If it satisfies the search endpoint, recover its path; otherwise expand its permitted edges and assign
+**搜索成本。** 对一个固定任务，设 Basic 搜索边 \(e:(x,z)\to(x',z')\)，
+其中任务配置给出物品、目的地位置和配对，\(z'\) 是该宏动作绑定的目标格子。
+建边时按 Section 2.2 的 SR 导航策略预测移动步数，并加上末尾一次取／送交互，得到
 
 $$
-C(v')=C(v)+c(e).
+c(e)=
+\left(c_{\rm step}+c_{\rm item}\operatorname{load}(x)\right)
+\left(\mathbb E_{\pi_{\rm nav}}[T(z,z')]+1\right).
 $$
 
-After each expansion, retain the $B$ lowest-cost frontier nodes; break ties uniformly. Basic and Object-oriented search to $G$; Location-oriented searches to its current regional return or $G$. Execute the recovered path's first edge, then replan after its interaction.
+负载由源进度 \(x\) 中值为 1 的物品数确定；目标由该边绑定的物品及程序确定。
+成本保存在边上，后继节点的位置为目标格子。并列导航方向按策略取期望；
+取送奖励及导航内部到达奖励均不计入搜索成本。区域程序仍按 Section 1.3 使用相应的导航范围。
 
-The shared default $B=1$ gives local greedy selection. With no pruning ($B=\infty$), the algorithm is uniform-cost search; finite width does not guarantee a minimum-cost plan.
+**搜索算法。** Basic 的每条候选记录为 \((v,\pi,C)\)：当前图节点、
+已选宏动作序列和累计成本；玩家位置已包含在节点 \(v\) 中，无须另外传递位置上下文。
+初始节点来自当前真实进度与位置，累计成本为 0。以已执行宏动作数作为搜索深度，
+每一轮展开当前层的全部活跃候选，沿图中的带权边生成下一层候选，累计成本为
+
+$$
+C'=C+c(e).
+$$
+
+同一轮的下一层候选全部生成后，再按累计成本保留最低的 \(B\) 条候选路径，
+不同深度的候选不混合剪枝。实现中的堆只用于同层前 \(B\) 条选择；
+相对容差 \(10^{-12}\)、绝对容差 0 范围内的并列候选均匀随机选择。
+刚到达目标的候选也先参与所在层的筛选；被保留的目标路径单独收集，
+不再扩展，也不与后续层的活跃候选竞争束宽；
+搜索结束后返回已收集目标路径中累计成本最低者。
+Basic 与 Object-oriented 搜索到 \(G\)；Location-oriented 搜索到当前区域返回或 \(G\)。
+执行找到的计划的第一条边，在真实交互完成后重新建图与规划。
+同一节点的不同到达路径分别保留，不增加按节点去重的 visited 规则。
+
+默认 \(B=1\) 对应局部贪心选择；有限束宽不保证全局最优。
+\(B=\infty\)（Python 的 `beam_width=None`）表示在当前有限有向无环图上按层不剪枝，
+收集各深度的合法目标路径后选取累计成本最低者，因此仍可作为本任务的全局最优比较。

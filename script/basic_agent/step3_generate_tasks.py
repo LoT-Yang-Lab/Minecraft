@@ -72,8 +72,8 @@ def prepare_tasks(args):
         "arrival_reward": args.arrival_reward,
         "beam_width": 1,
         "sampling": "L0中心固定；六个对象均匀选择外围六个不同格子；允许房间重复；任务去重",
-        "state_scope": "每个具体任务独立建图；节点为程序返回后的完整逻辑状态",
-        "projection_scope": "进度投影频率汇总任务和位置，不等同于完整状态下的决策概率",
+        "state_scope": "每题搜索节点保留物品进度与玩家位置；完整状态逐题比较",
+        "projection_scope": "纯进度投影跨任务汇总，不代替每题完整位置图",
     }
     # 配置保存地图本身而不只存路径，便于后续阶段复现当时使用的空间结构。
     args.data_dir.mkdir(parents=True, exist_ok=True)

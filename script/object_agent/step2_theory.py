@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agents import Domain, Representation
+from cognitivemap.agents import BasicAgent, Domain, Representation
 from cognitivemap.environment import Problem, RoomMap
-from script.basic_agent.step2_theory import build_theoretical_graph as build_basic_graph
+from script.basic_agent.step2_theory import _edge, _node
 
 SCHEMAS = ("Package", "Batch")
 
@@ -79,6 +79,45 @@ def _with_schema(graph, schema):
     return graph
 
 
+def _position_context_graph(problem, domain, mdp, step_cost, item_cost):
+    """为尚未迁移的 Object 分析保留独立的位置执行上下文，不复用 Basic 认知图。
+
+    Basic 的运行图使用元组邻接表；Object 的逐任务执行审计仍使用完整
+    节点与边的字典格式，因此在这里独立展开，不作为 Basic 的搜索图。
+    """
+    root = _node(problem.initial_state)
+    nodes, pending, edges = {root["id"]: root}, [root], []
+    for source in pending:
+        state = source["state"]
+        if domain.is_goal(state, problem.goal):
+            continue
+        carried = sorted(item for item, value in state["progress"].items() if value == 1)
+        for action in domain.candidate_interactions(state):
+            item, cell = action.args
+            program = "CollectItem" if action.name == "Pickup" else "DeliverItem"
+            position = int(cell[1:])
+            navigation, interaction = BasicAgent.refine(
+                domain, state, dict(program=program, item=item, target=position)
+            )
+            successor = domain.result(domain.result(state, navigation), interaction)
+            target = _node(successor)
+            if target["id"] not in nodes:
+                nodes[target["id"]] = target
+                pending.append(target)
+            movement = float(mdp.expected_steps(position, region="all")[state["player_pos"]])
+            edge = _edge(source, target, program, item)
+            edge.update(
+                refinement=[dict(name=bound.name, args=list(bound.args)) for bound in (navigation, interaction)],
+                carried_items=carried.copy(),
+                expected_movement_steps=movement,
+                cost=float((step_cost + item_cost * len(carried)) * (movement + 1)),
+                selection_probability=0.0,
+                policy_reachable=False,
+            )
+            edges.append(edge)
+    return dict(root=root["id"], nodes=list(nodes.values()), edges=edges)
+
+
 def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0, q=None, beta=1.0):
     """展开所有受 Package/Batch 规则允许的边，再计算 B=1 的实际策略支持。
 
@@ -90,9 +129,8 @@ def build_theoretical_graph(problem, domain, mdp, step_cost=0.1, item_cost=0.0, 
     q = np.zeros(2, dtype=np.float64) if q is None else np.asarray(q, dtype=np.float64)
     probabilities = np.exp(beta * (q - q.max()))
     probabilities /= probabilities.sum()
-    # Basic 的完整合法取送图提供共同的状态转移与 SR 成本，再叠加程序约束。
-    # 复用的是确定性的建图方法，不是 Basic 的执行数据或其候选选择概率。
-    base = build_basic_graph(problem, domain, mdp, step_cost, item_cost)
+    # 当前 Object 分析独立展开自己的位置执行上下文，不依赖 Basic 的抽象图格式。
+    base = _position_context_graph(problem, domain, mdp, step_cost, item_cost)
     base_nodes = {node["id"]: node for node in base["nodes"]}
     outgoing = {key: [] for key in base_nodes}
     for edge in base["edges"]:

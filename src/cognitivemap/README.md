@@ -11,8 +11,8 @@
 | [environment/env.py](environment/env.py) | `Action`、`State`、`StepRecord`：动作、状态与记录；`RoomMap`：地图；`Problem`：任务；`DeliveryEnv`：物理执行、奖励与终止。`State` 为普通字典 |
 | [environment/visualization.py](environment/visualization.py) | `plot_delivery`：读取真实记录绘制任务和轨迹 |
 | [agents/representation.py](agents/representation.py) | `ActionSchema`、`GroundAction`、`Domain`、`SpatialMDP`、`Representation`：显式符号规则、SR 与任务表征组合 |
-| [agents/base.py](agents/base.py) | `BaseAgent`：持有表征、成本与随机流，执行基础绑定动作并处理物理反馈 |
-| [agents/basic.py](agents/basic.py) | `BasicAgent`：定义取送程序、组织目标、B=1 比较与展开 |
+| [agents/base.py](agents/base.py) | `BaseAgent`：持有表征、成本与随机流，提供通用束搜索，执行基础绑定动作并处理物理反馈 |
+| [agents/basic.py](agents/basic.py) | `BasicAgent`：按进度和玩家位置构建带 SR 边成本的认知图，搜索后执行首边 |
 | [agents/object.py](agents/object.py) | `ObjectAgent`：Package／Batch 程序 |
 | [agents/location.py](agents/location.py) | `LocationAgent`：区域／房间程序 |
 
@@ -140,7 +140,7 @@ assert ("Carrying", "a") in domain.facts(carrying)
 |---|---|
 | `ground(name, *args)` | 绑定规则参数与效果；不检查当前状态，也不执行动作 |
 | `is_applicable(state, action)` | 检查绑定动作的全部前提是否成立 |
-| `result(state, action)` | 按 $(s\setminus\mathrm{Del})\cup\mathrm{Add}$ 计算符号后继，返回独立状态字典供理论分析；调用方保证前提成立 |
+| `result(state, action)` | 按 $(s\setminus\mathrm{Del})\cup\mathrm{Add}$ 计算符号后继，返回独立状态字典供规划与理论分析；调用方保证前提成立 |
 | `candidate_interactions(state)` | 列出基础 Pickup／Deliver 绑定候选；远处候选仍需导航，不表示当前即可执行 |
 | `is_goal(state, goal)` | 判断当前或预测状态是否达到任务目标 |
 
@@ -173,13 +173,18 @@ M=(I-\gamma T)^{-1},\qquad h(z',g)=M(z',g)/M(g,g).
 d_g(g)=0,\qquad d_g(z)=1+\sum_a\pi(a\mid z,g)d_g(z_a).
 \]
 
-每个候选下一段工作的期望成本为
+`expected_cost(position, target, step_cost, item_cost, load, region="all", interaction_steps=0)`
+把这份策略期望步数换算成成本；`interaction_steps` 默认是 0，Basic 构建每条取送边时传 1。
+因此在给定任务下，每条取送边的期望成本为
 
 \[
 c(e)=(c_{\rm step}+c_{\rm item}\ell)\,[d_g(z)+1].
 \]
 
-末尾 1 是交互一步。默认 B=1 比较下一段成本，平手随机，不以地图最短距离替代 SR 策略期望步数。
+末尾 1 是交互一步，不包含成功交互奖励或内部到达奖励。
+每条边使用源节点中的玩家位置和背包负载，在建边时立即计算并保存成本。
+相同物品进度若对应不同玩家位置，就属于不同搜索节点；不同任务可以生成不同的带权图。
+不以地图最短距离替代 SR 策略期望步数。
 全图与区域矩阵跨任务复用；期望步数仅按 `(target, region)` 缓存。
 成本和负载在上述工作成本公式中使用，不重复计算相同的导航步数。
 
@@ -190,11 +195,17 @@ c(e)=(c_{\rm step}+c_{\rm item}\ell)\,[d_g(z)+1].
 Pickup／Deliver 各输出一次对应的物理交互，再依据真实反馈判断完成。
 BaseAgent 不定义 CollectItem／DeliverItem，不筛选取送目标，也不默认将 Navigate 与某个交互组合。
 表征描述任务与空间知识，基类负责使用这些知识执行子类给出的绑定动作。
+基类另提供 `search(graph, start, goals, beam_width=1)`：
+调用方传入带权邻接表、起点和目标节点集合，搜索直接读取边中的后继与成本，
+不接收回调、独立成本表或路径位置上下文，也不计算 SR。
+基类不定义取送程序，也不替子类生成默认任务图、目标或成本。
 
 继承关系是 `BaseAgent → BasicAgent → ObjectAgent／LocationAgent`。
-BasicAgent 加入 CollectItem／DeliverItem、目标组织、B=1 目标比较和 Navigate＋交互展开。
+BasicAgent 加入 CollectItem／DeliverItem、带权认知地图构建和 Navigate＋交互展开，
+在开局及每次成功交互后调用共用搜索。
 Object／Location 复用这些内部取送子程序，并覆盖自己的顶层 `_plan()` 和合法展开；
 其独立可选程序仍分别只有 Package／Batch 和 WorkInRegion，继承不增加顶层 CollectItem／DeliverItem 选项。
+本轮只将 Basic 接入完整建图与搜索流程，Object／Location 内部仍使用现有的下一段成本选择。
 
 三个子类通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段绑定动作列表，保留自身程序约束。
 BaseAgent 不默认选择具体程序；`_plan()` 必须由子类实现。Basic 直接使用基类的无学习终局结算，
@@ -210,19 +221,81 @@ Object／Location 分别管理程序选择、Q 和学习上下文，并实现自
 | `reset(problem)` | 调用 `representation.set_problem(problem)` 绑定本局任务，清执行上下文，保留空间缓存、已学参数与随机流 |
 | `act(state)` | 返回一个物理动作；同一步尚未反馈时重复调用返回同一动作 |
 | `observe(record)` | 消费一次真实反馈，确认 schema 完成，包含最后交付 |
+| `search(graph, start, goals, beam_width=1)` | 按宏动作深度逐层束搜索，累加 SR 边成本，返回 `path` 四元边元组列表和总 `cost`，不执行动作 |
 | `finish_trial(learn=True)` | 基类只做无学习终局结算；Object／Location 按各自规则更新，重复调用不重复学习 |
+
+搜索按已完成的宏动作数分层：一轮展开当前层全部非目标候选路径，合并下一层的所有候选，
+再按累计 SR 成本保留最低的 `beam_width` 条路径，不混合不同深度剪枝。
+`heapq` 只用于同层选取前 B 条；并列按相对容差 `1e-12`、绝对容差 0 判定并均匀随机。
+刚到达目标的候选也须先通过所在层的束宽筛选；被保留后单独保存，不再扩展，也不占后续层的活跃束宽。
+搜索结束后返回已找到的最低成本目标路径。
+正整数指定束宽。`None` 表示在当前有限有向无环图中按层不剪枝，收集各深度的目标路径后选取全局最低累计成本。
+默认束宽 1 的下一步选择规则与局部贪心一致；更大有限束宽仍不保证全局最优。
+前沿保留候选路径，不用 visited 集合按节点合并；不同的到达路径仍可分别参与束宽剪枝和并列选择。
 
 ### BasicAgent
 
 Basic 的程序是 CollectItem／DeliverItem，每个程序展开为 Navigate＋Pickup／Deliver。
-开局和每次成功交互后比较全部合法目标的期望成本，目标在导航途中保持。
+开局和每次成功交互后，调用 `graph = build_cognitive_map(state)`，
+从真实当前进度与位置展开可达的宏动作边界状态；满足任务目标的节点不再扩展。
+建边时立即由 SR 计算源位置至目标位置的期望成本，搜索随后直接使用这张带权图规划完整序列。
+实际只执行序列的首边，目标在导航途中保持；交互完成并收到真实反馈后重新建图与搜索。
 Basic 继承基础动作执行方法与无学习结算；取送目标和程序的合法展开、选择由 Basic 定义。
-它没有程序 Q，也不学习。Object／Location 通过继承复用以下取送辅助方法：
+它没有程序 Q，也不学习。构造参数 `beam_width=1` 设置执行时的搜索束宽；
+`agent.planning` 保存最近一次搜索得到的完整 `path` 和总 `cost`，`decisions` 仅记录实际选择执行的首边。
+
+执行流程按以下顺序推进：
+
+1. `reset(problem)` 绑定任务，清空本局队列、反馈与决策记录，保留表征和空间缓存。
+2. `act(state)` 在绑定动作队列为空时调用 Basic 的 `_plan(state)`；后者调用 `build_cognitive_map` 得到带权图，再搜索完整计划。
+3. `_plan` 取搜索首边，交给 `_start_work(state, candidates, selected)` 绑定目标、展开 Navigate＋交互并记录决策；不会再用局部贪心覆盖搜索结果。
+4. Base 的 `act` 依次执行这两个 `GroundAction`，每次只返回一个真实物理动作。
+5. `observe(record)` 读取真实反馈确认完成。导航完成后继续交互；交互完成、队列清空后，下一次 `act` 再调用 `_plan`。
 
 | BasicAgent 方法 | 功能 |
 |---|---|
 | `work_targets(state)` | 根据 Domain 的基础候选组织 CollectItem／DeliverItem 目标；Location 另附加房间与区域 |
-| `choose_target(state, candidates, region="all")` | 比较下一段 SR 期望成本，记录选择，返回 Navigate＋交互的绑定动作列表 |
+| `refine(domain, state, target)` | 静态方法：将一个取送目标展开为 Navigate＋Pickup／Deliver 的绑定动作列表；只查询，不抽样、不修改状态或日志 |
+| `build_cognitive_map(state)` | 从实际当前状态展开可达的“进度＋玩家位置”节点；每条宏边构建时立即计算 SR 成本，返回带权邻接表 |
+| `choose_target(state, candidates, region="all")` | Object／Location 仍使用的局部成本选择；选择后交给 `_start_work`，Basic 的 `_plan` 不调用它 |
+| `_start_work(state, candidates, selected)` | 私有共同入口：接收已经选定的目标，统一设置执行上下文、调用 `refine` 并记录 `decisions`，不重新选择目标 |
+
+运行时认知地图采用邻接表，节点是 `(进度元组, 玩家位置)`，
+边是 `(程序名, 物品名, 后继节点, 成本)`。物品顺序按名称排序：
+
+```python
+graph = agent.build_cognitive_map(state)
+items = sorted(state["progress"])
+start = (tuple(state["progress"][item] for item in items), state["player_pos"])
+program, item, successor, cost = graph[start][0]
+# successor 是 (更新后的进度元组, 物品或目的地所在格子)。
+```
+
+同一物品进度在不同位置可能有不同后续成本，因此这些情况在图中分别保存。
+只展开当前初态可达且目标尚未完成的状态，不枚举与本局无关的格子组合。
+每条边成本直接通过 `SpatialMDP.expected_cost` 计算，负载取源进度中 1 的个数；
+后继位置是对应物品或目的地的格子，目标节点的邻接表为空。
+
+三个物品且目标为全部送达时，搜索可以直接写为：
+
+```python
+goals = {node for node in graph if node[0] == (2, 2, 2)}
+plan = agent.search(graph, start, goals, beam_width=agent.beam_width)
+```
+
+结果的 `path` 保存图中的四元边，`cost` 是这些边成本的总和。
+将搜索图只按进度合并，才得到用于跨任务汇总的纯进度投影。
+标准三物品、全未取到全送达的投影有 27 个节点、54 条边、90 条合法事件顺序；
+这些数值不代表带位置搜索图在任意布局下的规模。
+
+`BasicAgent.refine(domain, state, target)` 是取送程序展开的统一入口，调用时显式传入 Domain，
+无需为这次展开创建 Agent 或 SR。实际选择后的执行计划、三个 Agent 的 `refinements()` 合法展开查询，
+都调用同一定义。只有选定具体宏动作、准备执行时才绑定导航起终点；
+Basic 建图只记录宏动作、后继和 SR 成本，不预先构造待执行的导航动作。
+`step2_theory.py` 复用返回的带权图导出理论图，不独立定义另一套连接或成本。
+程序约束和目标选择仍由各 Agent 决定。
+分析导出层将邻接表转换为便于保存和绘图的 `id`、`nodes`、`edges` 等字段；
+这些可读描述只属于分析文件，不进入运行时认知图或搜索路径。
 
 ### ObjectAgent
 
@@ -266,7 +339,7 @@ folder = Path("data/maps/rooms_pddl_001")
 room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
 problem = Problem.from_file(folder / "problem.json")
 env = DeliveryEnv(room_map, step_cost=0.1, item_cost=0.0)
-agent = BasicAgent(room_map, step_cost=0.1, item_cost=0.0, seed=0)
+agent = BasicAgent(room_map, step_cost=0.1, item_cost=0.0, seed=0, beam_width=1)
 state = env.reset(problem)
 agent.reset(problem)
 # 显式访问 Agent 的任务、符号规则与空间模型。
@@ -303,16 +376,45 @@ Agent 独立保存 `decisions`、`action_schemas`，学习型 Agent 另存顶层
 批量首次顺序仍为 **3→2→4→5→6**，已有任务可直接从 2 开始重算。
 理论图保留全部合法展开，经验图用物理动作与进度变化恢复交互。Object 的经验程序仍按真实完整事件序列辨认。
 Location 从真实调用日志读取区域身份和边界，并用该区间的物理转移与反馈恢复经验边。
-理论没有参与行为采样，也不能填补经验图中的缺失边。
+离线理论文件不参与行为采样，也不能填补经验图中的缺失边。
+
+Basic 分析中，第2步复用 `BasicAgent.build_cognitive_map()` 导出当前任务的带权理论图；
+第4步实际执行当前 BasicAgent；第5步只用真实日志重建经验图，再与理论比较；
+第6步只读取 `data/basic_cognitive_map/summary.json` 画进度认知图，不读取具体任务或轨迹，不额外运行 Agent。
 
 任务数据保存在 `data/basic_cognitive_map/`、`data/object_cognitive_map/`、`data/location_cognitive_map/cyclic/`。
-每个 `figures/{basic,object,location}_agent/` 只保留 `task_trajectory.png` 与 `cognitive_map.png`。
-三列是理论、观察、差异；Object／Location 的两行分别是完整交互投影与文档压缩／区域调用投影。
+`figures/basic_agent/` 只保留三张 PNG：第1步生成同题的 `example_search_graph.png` 和 `task_trajectory.png`，
+第6步生成 `cognitive_map.png`；两入口互不覆盖。
+搜索图保留默认任务完整的55节点、102条加权边及最优／B=1／B=10路径，标题含任务名称；
+轨迹来自同一 Problem 下 CLI 主束宽的真实执行，默认 B=1 为49步。
+Basic 的认知图只画所有任务的纯进度投影，三列为 Theory、Observed、Diff。
+边均为 CollectItem／DeliverItem，经验图只统计真实执行出现的节点与宏边；
+物理步数、实际成本和收益由原始日志累计，不用理论边补充经验记录。
+Object／Location 图片目录仍各保留 `task_trajectory.png` 与 `cognitive_map.png`。
+Object／Location 的两行分别是完整交互投影与文档压缩／区域调用投影。
 
 研究定义见 `docs/note/normative-agent.md`，其中说明了当前 Python 的谓词、动作绑定及执行上下文对应关系。
 程序选择、SR公式、奖励与学习规则仍按该文档执行。`.pddl` 文件仅保留为形式化参考，不由环境加载。
 
 ## 7. 结果核对
+
+当前配送流程通过 220 项测试。新增反例验证必须先展开同层全部候选再筛选，
+并覆盖目标候选的本层剪枝、已完成路径不再扩展及跨深度最低成本终点选择。
+默认束宽 1 的 108 局、3,556 个物理步的执行与学习记录与算法修改前完全一致；
+当前默认反例中，束宽 1 实际为 49 步、成本 4.9；束宽 10 实际为 33 步、成本 3.3，
+与同图不剪枝穷举得到的唯一最优序列一致。示例图同时标出最优、束宽 1 与束宽 10 的路径。
+
+以下是本次按层束搜索调整前的“进度＋位置”带权图版本核对，配送流程有 216 项测试通过。
+测试独立枚举 90 条合法顺序，核对标准任务的 55 个位置节点、102 条 SR 加权边，
+以及不剪枝搜索的最小总成本；另覆盖同进度不同位置、源状态负载、部分初态与目标、
+堆并列与束宽截断、真实日志重建和完整图／进度投影的显示边界。
+三类 Agent 共 108 局、3,556 个物理步的动作、状态、成本、奖励、候选与选择日志、
+程序／区域承诺和 Q 更新均与改动前完全一致。
+原 1,000 个任务保持相同位置、配对和目标，重新执行的 3,000 局全部完成，
+共 110,202 个物理步，真实日志与改动前逐局一致；18,000 次宏动作审计全部通过，非法节点和边均为 0。
+共同进度投影覆盖全部 27 个节点、54 条边和 90 种事件顺序；
+逐题完整位置图只观察到 8,585/55,000 个节点、7,829/102,000 条边。
+每题 3 次执行并不覆盖完整图的所有分支，分析数据与两张图均已按当前接口重新生成。
 
 下表记录既有职责拆分的历史核对：以提交 `967bf62` 的代码与当时保存的数据为基线，使用同一批任务、参数和随机种子重跑：
 
@@ -326,8 +428,10 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 旧 `Collect` 对应新 `Pickup`；交付目的地改从任务配对读取；这些表示变化经过明确映射后比较。
 另有 72 组对照覆盖不同随机种子、负载成本、非零初始 Q 和连续学习，执行与更新结果全部一致。
 此前 Representation 重构另用同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果与当时基线全部一致。
-本次将基础动作执行与 Basic 取送程序分层后，190 项测试通过；108 局、3,564 个物理步的轨迹、决策、程序／区域承诺、回报和 Q 更新与整理前全部一致。
+此前将基础动作执行与 Basic 取送程序分层后，190 项测试通过；108 局、3,564 个物理步的轨迹、决策、程序／区域承诺、回报和 Q 更新与当时基线全部一致。
 配送流程的测试位于 `tests/delivery`，覆盖环境、表征、BaseAgent、三个具体 Agent 及认知地图；旧任务分类分析及其测试已清理。
 
 “一致”指重构前后结果一致，不表示每个具体任务的有限采样已覆盖全部理论状态。
 新日志只使用物理动作与独立的 Agent 调用记录；主流程脚本已迁移，旧格式日志需重新采集。
+Basic 加入完整搜索后，搜索中的并列选择也会消耗随机数。默认束宽 1 的下一步选择规则保持，
+但不能据此断言相同种子下的全部轨迹与旧实现逐步相同；以后修改搜索规则或日志格式时仍须重新执行批量分析。

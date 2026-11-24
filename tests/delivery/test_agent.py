@@ -184,7 +184,7 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
     agent = BasicAgent(MAP, seed=0, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
-    estimates = {4: 8.0, 43: 2.0}
+    estimates = {4: 8.0, 43: 2.0, 64: 3.0}
 
     def expected_steps(target, region):
         assert region == "all"
@@ -204,7 +204,8 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     assert decision["selected"] == candidates["b"]
     assert agent.program == "CollectItem" and agent.target == 43 and agent.phase == "navigate"
     assert agent.interaction.name == "Pickup" and agent.interaction.args == ("b", "c43")
-    assert forecast.call_count == 2 and not env.history
+    assert forecast.call_count > 2 and not env.history
+    assert {call.args[0] for call in forecast.call_args_list} == {4, 43, 64}
 
 
 def test_tiny_action_costs_preserve_strict_candidate_cost_order():
@@ -251,7 +252,7 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     agent = BasicAgent(MAP, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
     applicable = Mock(wraps=agent.representation.domain.is_applicable)
-    predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
+    predict = Mock(side_effect=AssertionError("抽象搜索与真实执行都不推演物理状态"))
     monkeypatch.setattr(agent.representation.domain, "is_applicable", applicable)
     monkeypatch.setattr(agent.representation.domain, "result", predict)
     action = agent.act(env.state)
@@ -264,6 +265,8 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     ]
     assert agent.action_schemas[0]["start_step"] == agent.action_schemas[0]["end_step"] == 0
     assert agent.action_schemas[1]["end_step"] is None and agent.last_interaction is None
+    prediction_calls = predict.call_count
+    assert prediction_calls == 0  # 图只保存抽象进度，SR 成本扩展不调用物理 Result。
     random_state = deepcopy(agent.rng.bit_generator.state)
     assert agent.act(env.state) == action and not agent.records
     assert agent.rng.bit_generator.state == random_state
@@ -271,7 +274,7 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     # 发出动作或环境单独执行，均不能替代 Agent 消费真实反馈。
     assert agent.action_schemas[1]["end_step"] is None and agent.last_interaction is None
     agent.observe(info["record"])
-    predict.assert_not_called()
+    assert predict.call_count == prediction_calls
     assert applicable.call_count == 2 and len(env.history) == len(agent.records) == 1
     assert agent.action_schemas[1]["end_step"] == 1 and agent.ground_action is None
     assert sum(value == 1 for value in env.history[0].state["progress"].values()) == progress
@@ -312,7 +315,7 @@ def test_complete_basic_trial_checks_schemas_and_confirms_them_from_real_feedbac
     env, agent = make_env(item_cost=0.2), BasicAgent(MAP, seed=0, item_cost=0.2)
     agent.reset(env.problem)
     applicable = Mock(wraps=agent.representation.domain.is_applicable)
-    predict = Mock(side_effect=AssertionError("实际执行不可调用预测模型"))
+    predict = Mock(side_effect=AssertionError("抽象搜索与真实执行都不推演物理状态"))
     monkeypatch.setattr(agent.representation.domain, "is_applicable", applicable)
     monkeypatch.setattr(agent.representation.domain, "result", predict)
     run_agent(agent, env)
