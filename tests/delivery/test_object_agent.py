@@ -109,31 +109,44 @@ def test_full_trial_obeys_selected_program_and_never_executes_inside_act(seed, s
     assert env.total_reward == pytest.approx(6 - env.total_cost)
 
 
-def test_package_chooses_next_collect_cost_and_keeps_item_until_delivery(monkeypatch):
+def test_package_beam_one_chooses_next_collect_then_replans_its_required_delivery(monkeypatch):
     env, agent = make_env(), ObjectAgent(MAP, seed=2)
     agent.reset(env.problem)
-    # A 取件最近但配送极远。B=1 只能比较下一条取件边，不能偷看完整 AB 路线。
+    # A 取件最近但配送极远。束宽 1 按独立 C 边剪枝，因此仍应先取 A。
     predicted = {19: 1, 43: 2, 79: 3, 4: 1000, 64: 0, 61: 0}
     forecast = Mock(side_effect=lambda target, region: np.full(90, predicted[target], dtype=float))
     monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
+    search = Mock(wraps=agent.search)
+    select = Mock(wraps=agent.program_probabilities)
+    monkeypatch.setattr(agent, "search", search)
+    monkeypatch.setattr(agent, "program_probabilities", select)
     finish_first_interaction(agent, env)
     first = agent.decisions[0]
     assert agent.schema == "Package"
     assert first["selected"]["item"] == "a" and first["selected"]["program"] == "CollectItem"
     assert {candidate["program"] for candidate in first["candidates"]} == {"CollectItem"}
     assert first["selected"]["cost"] == pytest.approx(0.2)
-    assert [call.args[0] for call in forecast.call_args_list] == [19, 43, 79]
+    assert "search_cost" not in first["selected"]
+    assert first["replanned"] is True and search.call_count == select.call_count == 1
+    assert {call.args[0] for call in forecast.call_args_list} == {19, 43, 79, 4, 64, 61}
 
-    # 已取 A 后，即使别的取件边更便宜，下一段也必须是送 A。
+    # 已取 A 后从真实 Pickup 位置重新搜索；程序规则只允许送 A，顶层不再抽样。
     forecast.reset_mock()
+    pickup_position = env.state["player_pos"]
     agent.act(env.state)
     second = agent.decisions[1]
     assert second["selected"]["program"] == "DeliverItem" and second["selected"]["item"] == "a"
     assert second["selected"]["cost"] == pytest.approx(100.1)
+    assert second["replanned"] is True and search.call_count == 2 and select.call_count == 1
     assert len(second["candidates"]) == 1
     assert agent.target == 4 and agent.interaction.args == ("a", "c4")
-    assert [call.args[0] for call in forecast.call_args_list] == [4]
+    assert agent.ground_action.args == (f"c{pickup_position}", "c4")
+    assert forecast.call_count > 1
     assert env.state["progress"] == {"a": 1, "b": 0, "c": 0}
+    finish_first_interaction(agent, env)
+    assert env.state["progress"]["a"] == 2
+    agent.act(env.state)
+    assert agent.decisions[-1]["replanned"] is True and search.call_count == 3 and select.call_count == 1
 
 
 def test_batch_changes_stage_after_last_collect_without_reselecting_program(monkeypatch):
@@ -196,7 +209,7 @@ def test_same_cell_navigation_is_free_but_interaction_uses_pre_action_load(seed)
     ].cost == pytest.approx(0.2)
     assert env.state["progress"]["a"] == 1
 
-    # 先通过正常 Pickup 建立父程序中的 A 绑定，再测试送达目标上的零步导航。
+    # 正常 Pickup 后重新规划交付，测试送达目标上的零步导航。
     action = agent.act(env.state)
     assert action == Action("DELIVER", "a") and agent.target == 19 and len(env.history) == 1
     assert agent.decisions[-1]["selected"]["cost"] == pytest.approx(0.5)

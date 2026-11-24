@@ -94,7 +94,7 @@ def reconstruct_graph(problem, trials):
             }
         # 添加程序上下文，使完整图中相同状态的 Package 与 Batch 身份仍然分开。
         graph["metadata"]["schema_source"] = "inferred_from_completed_pickup_deliver_sequence"
-        graphs[schema] = _with_schema(graph, schema)
+        graphs[schema] = _with_schema(graph, schema, problem.goal)
     return {
         "task_id": problem.name,
         "graphs": graphs,
@@ -111,11 +111,34 @@ def compare_graphs(theory, empirical):
     完整状态含玩家位置和物品位置等信息，进度投影只保留三位0/1/2状态。
     未分类执行单独保留；某程序从未被选时，空经验图不能被理论节点填充。
     """
+    comparisons = {}
+    for schema in SCHEMAS:
+        expected = theory["graphs"][schema]
+        applicable = expected["metadata"]["policy_support_applicable"]
+        if applicable:
+            comparison = compare_basic_graphs(expected, empirical["graphs"][schema])
+        else:
+            # 共用比较器还会读取局部策略字段。宽束下只借用其合法覆盖与
+            # 逐边成本比较；临时空支持用于调用，所有策略统计随后明确记为不适用。
+            coverage_input = deepcopy(expected)
+            for edge in coverage_input["edges"]:
+                edge["selection_probability"] = 0.0
+                edge["policy_reachable"] = False
+            comparison = compare_basic_graphs(coverage_input, empirical["graphs"][schema])
+            for field in (
+                "policy_edges",
+                "observed_policy_edges",
+                "policy_edge_coverage",
+                "policy_consistency",
+                "missing_policy_edges",
+                "missing_nonpolicy_edges",
+            ):
+                comparison[field] = None
+        comparison["policy_support_applicable"] = applicable
+        comparisons[schema] = comparison
     return {
         "task_id": theory["task_id"],
-        "by_schema": {
-            schema: compare_basic_graphs(theory["graphs"][schema], empirical["graphs"][schema]) for schema in SCHEMAS
-        },
+        "by_schema": comparisons,
         "unclassified_trials": empirical["unclassified_trials"].copy(),
         "unclassified_details": deepcopy(empirical["unclassified_details"]),
     }
@@ -212,6 +235,7 @@ def rebuild_analysis(data_dir):
     才能跨题合并。覆盖率、选择频率、策略一致率使用各自的分母，含义不同。
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
+    policy_support_applicable = shared["configuration"]["beam_width"] == 1
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
         tasks = {payload["name"]: Problem(**payload) for payload in map(json.loads, task_file)}
     # 按顶层程序分别存储：完整态计数、进度集合、原始边累计量及整局事件顺序。
@@ -263,10 +287,15 @@ def rebuild_analysis(data_dir):
                 expected, actual = theory["graphs"][schema], empirical["graphs"][schema]
                 aggregate = aggregates[schema]
                 legal_ids = {edge["id"] for edge in expected["edges"]}
-                # legal 是全部合法边；greedy 是任意节点局部可选边；policy 还要求
-                # 从开局沿当前策略可达。理论合法但非贪心的边也必须留在理论分母内。
+                # legal包括所有合法分支。B=1时，greedy按单次C/D边成本判断，
+                # policy还要求从开局沿策略可达。
+                # B>1不从局部边估计策略支持，下面的空集合仅供汇总，最终审计记null。
                 policy_ids = {edge["id"] for edge in expected["edges"] if edge["policy_reachable"]}
-                greedy_ids = {edge["id"] for edge in expected["edges"] if edge["selection_probability"] > 0}
+                greedy_ids = {
+                    edge["id"]
+                    for edge in expected["edges"]
+                    if edge["selection_probability"] is not None and edge["selection_probability"] > 0
+                }
                 actual_ids = {edge["id"] for edge in actual["edges"]}
                 legal_node_ids = {node["id"] for node in expected["nodes"]}
                 actual_node_ids = {node["id"] for node in actual["nodes"]}
@@ -282,7 +311,7 @@ def rebuild_analysis(data_dir):
                     illegal_edges=len(actual_ids - legal_ids),
                 )
                 # programs 是实际取送子程序调用次数，重复边也按发生次数累计。
-                # 策略一致率检查每次真实调用是否落在该完整状态的成本最小候选上。
+                # 策略一致率仅在B=1检查；宽束仍记录真实调用、合法覆盖与成本。
                 aggregate["counts"]["programs"] += sum(edge["count"] for edge in actual["edges"])
                 aggregate["counts"]["policy_consistent_choices"] += sum(
                     edge["count"] for edge in actual["edges"] if edge["id"] in greedy_ids
@@ -368,33 +397,51 @@ def rebuild_analysis(data_dir):
             edge["mean_movement_steps"] = edge["total_movement_steps"] / edge["count"]
         # 用最终全部任务的策略支持并集，回看各时点已经观察了多少条支持边。
         for row in aggregate["coverage"]:
-            row["policy_supported_observed_count"] = len(row.pop("_observed") & supported.keys())
+            observed_support = row.pop("_observed") & supported.keys()
+            row["policy_supported_observed_count"] = len(observed_support) if policy_support_applicable else None
         # 最终投影覆盖率以全部任务理论并集为分母；策略覆盖率仅以策略支持集为
         # 分母。选择一致率以真实调用总次数为分母，三者不能混为同一个指标。
-        counts.update(
+        count_metrics = dict(counts)
+        count_metrics.update(
             trials=schema_counts[schema],
             node_coverage=len(expected_nodes & actual_nodes) / len(expected_nodes),
             edge_coverage=len(expected.keys() & actual.keys()) / len(expected),
-            policy_edge_coverage=len(supported.keys() & actual.keys()) / len(supported) if supported else 1.0,
+            policy_edge_coverage=(
+                (len(supported.keys() & actual.keys()) / len(supported) if supported else 1.0)
+                if policy_support_applicable
+                else None
+            ),
             illegal_nodes=full["illegal_nodes"],
             illegal_edges=full["illegal_edges"],
             policy_consistency=(
-                counts["policy_consistent_choices"] / counts["programs"] if counts["programs"] else None
+                counts["policy_consistent_choices"] / counts["programs"]
+                if policy_support_applicable and counts["programs"]
+                else None
             ),
+            policy_support_applicable=policy_support_applicable,
             distinct_event_sequences=len(aggregate["sequences"]),
         )
         # 完整态覆盖率使用“逐题分别比较后相加”的计数，比投影更严格。
         # 不同任务相同进度但不同位置，不能借彼此的观察补足完整态覆盖。
-        full.update(
+        full_metrics = dict(full)
+        full_metrics.update(
             node_coverage=full["observed_legal_nodes"] / full["theoretical_nodes"],
             edge_coverage=full["observed_legal_edges"] / full["theoretical_edges"],
             policy_edge_coverage=(
-                full["observed_policy_edges"] / full["policy_edges"] if full["policy_edges"] else 1.0
+                (full["observed_policy_edges"] / full["policy_edges"] if full["policy_edges"] else 1.0)
+                if policy_support_applicable
+                else None
             ),
         )
+        if not policy_support_applicable:
+            count_metrics["policy_consistent_choices"] = None
+            full_metrics.update(
+                policy_edges=None,
+                observed_policy_edges=None,
+            )
         summary["by_schema"][schema] = {
-            "totals": dict(counts),
-            "full_state_totals": dict(full),
+            "totals": count_metrics,
+            "full_state_totals": full_metrics,
             "projection": {
                 "theoretical_nodes": sorted(expected_nodes),
                 "theoretical_edges": [expected[key] for key in sorted(expected)],

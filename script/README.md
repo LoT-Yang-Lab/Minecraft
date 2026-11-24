@@ -28,13 +28,20 @@ Agent 实现集中在 [`agents`](../src/cognitivemap/agents/)：
 `BasicAgent` 继承它加入取送程序；`ObjectAgent`／`LocationAgent` 继承 BasicAgent 复用内部子程序，并各自定义顶层规则。
 脚本从 `cognitivemap.environment` 导入环境与任务，从 `cognitivemap.agents` 导入 Agent 及 `Representation` 等表征类。
 每个 Agent 通过 `agent.representation` 访问本局任务、Domain 与 MDP；重置只重新绑定任务，空间缓存跨任务保留。
-Domain 给出基础 Pickup／Deliver 候选，BasicAgent 组织 CollectItem／DeliverItem 目标并处理 B=1 比较与展开；
+Domain 给出基础 Pickup／Deliver 候选，BasicAgent 组织 CollectItem／DeliverItem 目标、建图并展开；
 BaseAgent 只执行 Navigate／Pickup／Deliver 绑定动作、输出物理动作并接收反馈，不定义取送程序。
 `ActionSchema` 是规则模板，`GroundAction` 是 `domain.ground()` 生成的绑定动作；
 `domain.facts(state)` 提供显式谓词视图，理论图使用 `domain.result()`，真实执行只读取环境反馈。
 表征、日志与随机流各实例独立；子类定义程序约束，Object／Location 另外实现程序学习。
 Object／Location 的顶层程序库不因继承内部取送程序而增加可选项。
 完整职责见[模块说明](../src/cognitivemap/README.md)。
+
+Object 的 Package／Batch 分别建图并调用共用按层束搜索，支持 `beam_width`。
+Package／Batch均以单次CollectItem／DeliverItem为搜索边，每次成功交互后重搜。
+Package在携带物品时只允许送件，否则才允许取件；标准初态下取后必送同件，约束直接由进度确定。
+默认B=1比较下一次交互的SR成本；Package若需考虑后续送达成本，应增大束宽。
+顶层仍只在开局选择一次程序，终局更新选中程序的共享 Q。
+Package原成对搜索版本的理论支持、执行日志和分析结果需要按单次交互搜索重跑，不能混用。
 
 ## 六个步骤
 
@@ -45,7 +52,7 @@ Object／Location 的顶层程序库不因继承内部取送程序而增加可�
 | `step3_generate_tasks.py` | 生成分析任务，保存地图、参数与随机种子 | `configuration.json`、`tasks.jsonl` |
 | `step4_collect_trials.py` | 读取任务，用 Agent 真实执行并记录物理步骤 | `trials.jsonl.gz` |
 | `step5_reconstruct_map.py` | 从真实日志重建认知地图，与同批理论图比较 | 经验图、比较结果与汇总 JSON |
-| `step6_plot.py` | 只读取已保存结果；Basic只画认知图，Object／Location另画真实轨迹 | `cognitive_map.png`；Object／Location另有 `task_trajectory.png` |
+| `step6_plot.py` | 只读取已保存结果；Basic／Object只画认知图，Location另画真实轨迹 | `cognitive_map.png`；Location另有 `task_trajectory.png` |
 
 第1步是独立示例。批量分析首次执行顺序为 **3 → 2 → 4 → 5 → 6**：
 理论完整状态包含具体格子和物品布局，因此第2步必须先有第3步保存的任务。
@@ -71,12 +78,23 @@ Basic 的第1步另生成同一 Problem 的 `example_search_graph.png` 与 `task
 Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，生成一排三列 Theory／Observed／Diff 的进度认知图。
 更新这张认知图只运行第6步，更新同题搜索图与轨迹则运行第1步；两入口互不覆盖。
 
+Object 第1步在同一个不对称任务上分别固定 Package、Batch，使用相同成本和种子真实执行 B=1、B=10及不剪枝方案。
+每种程序保存独立的比较日志、完整带权搜索图和 CLI 主束宽的真实轨迹；最优路径在各自程序约束内比较。
+默认任务与Basic相同，`--problem`可覆盖；`--beam-width`默认为1，`--verbose`显示步骤，默认不学习。
+第6步只读取 `display_projections.json`：Package上排Paired显示压缩8节点／12边，下排Expanded运行进度图20节点／24边，
+每排均为 Theory／Observed／Difference 三列；Batch保持单行15节点／24边。
+Expanded来自已有Package真实交互投影，不补造观察边；蓝色为CollectItem（0→1），橙色为DeliverItem（1→2），Batch使用相同配色。
+第6步不读取首局轨迹、不覆盖第1步的示例图。
+认知图来自批量3,000局按实际程序分组的汇总，示例搜索图和轨迹来自单题，不能视为同一批数据。
+
 ## 数据与图片
 
 `script/`只保存代码及中文说明；任务和数值结果仍保存在`data/`，图片保存在`figures/`。
 当前流程使用`data/maps/rooms_pddl_001/`中的配送地图与任务示例。
 `figures/basic_agent/` 只保留 `cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png` 三张PNG；
-Object／Location 仍各保留认知图与轨迹图两张PNG。原始执行日志、`comparison_trials.json` 与 `search_graph.json` 继续保留在数据目录。
+Object 在 `figures/object_agent/package/`、`batch/` 各保留同名三张PNG：`cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png`。
+Location 仍保留认知图与轨迹图两张PNG。原始执行日志、`comparison_trials.json` 与 `search_graph.json` 继续保留在数据目录；
+Object 示例数据按程序写入 `data/object_delivery_run/package/`、`batch/`。
 
 ## 历史方法与额外诊断
 

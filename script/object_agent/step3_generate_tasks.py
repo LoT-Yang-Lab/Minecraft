@@ -48,10 +48,13 @@ def prepare_tasks(args):
         "learning": False,
         "step_cost": args.step_cost,
         "item_cost": args.item_cost,
-        "beam_width": 1,
+        "beam_width": args.beam_width,
         "schema_probabilities": [0.5, 0.5],
         "sampling": "与Basic共用直接随机生成规则；固定L0中心，外围六对象格子互异，允许同房间；独立保存Object任务和日志",
         "graph_scale": "程序约束下的单次取件/送件边界；Package和Batch分别保存完整上下文",
+        "planning": "两程序均以单次取件/送件为搜索边，每次交互后重搜；Package有携带件先送；Batch先全取再全送",
+        "cost_fields": "仅cost：源状态负载下，导航到目标并执行一次取件或送件的SR期望成本",
+        "policy_support_applicable": args.beam_width == 1,
         "schema_inference": "经验图仅按完整6事件序列辨认程序；不读取内部schema或候选补边",
     }
     # 只写本 Agent 的输入数据；步骤2和步骤4随后都从这里读取同一份配置与任务。
@@ -84,8 +87,15 @@ def main():
     parser.add_argument("--arrival-reward", type=float, default=1.0)
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
+    parser.add_argument("--beam-width", default="1", help="每层保留的候选路径数；all表示逐层不剪枝")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
     args = parser.parse_args()
+    try:
+        args.beam_width = None if args.beam_width.lower() == "all" else int(args.beam_width)
+    except ValueError:
+        parser.error("--beam-width必须为正整数或all")
+    if args.beam_width is not None and args.beam_width < 1:
+        parser.error("--beam-width必须为正整数或all")
     prepare_tasks(args)
 
 

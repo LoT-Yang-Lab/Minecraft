@@ -2,6 +2,7 @@
 
 仅读取 configuration.json、tasks.jsonl，写入 trials.jsonl.gz；不读取理论图。
 默认每题重复3次，局内按固定程序执行，整个采集过程保持两个共享 Q 不变。
+两种程序均在每次真实取送交互后重新搜索剩余C/D路径，候选只记录单段cost。
 本步骤产生步骤5经验重建的外部证据；首次完整流程为3→2→4→5→6。
 """
 
@@ -41,6 +42,7 @@ def collect_trials(data_dir):
         item_cost=settings["item_cost"],
         alpha=settings["alpha"],
         beta=settings["beta"],
+        beam_width=settings["beam_width"],
     )
     agent.q[:] = settings["initial_q"]
     with (
@@ -70,6 +72,7 @@ def collect_trials(data_dir):
                     "task_id": problem.name,
                     "repeat": repeat,
                     "seed": seed,
+                    "beam_width": settings["beam_width"],
                     "terminated": env.terminated,
                     "total_steps": len(steps),
                     "total_cost": env.total_cost,

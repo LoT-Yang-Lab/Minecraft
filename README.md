@@ -65,7 +65,7 @@ Problem不持有地图；地图归属只保存在RoomMap，配对保存在Proble
 每个实例持有自己的 `self.representation`。
 `Representation(room_map, gamma, arrival_reward)` 组合 PDDL 符号表征与 MDP：初始化时任务和 Domain 未绑定，
 `agent.reset(problem)` 通过 `representation.set_problem(problem)` 绑定初态、目标、配对并创建 Domain，复用已有 MDP／SR 缓存。
-Domain 给出基础 Pickup／Deliver 候选；BasicAgent 把候选组织成 CollectItem／DeliverItem 目标，负责 B=1 比较和程序展开。
+Domain 给出基础 Pickup／Deliver 候选；BasicAgent 把候选组织成 CollectItem／DeliverItem 目标，负责搜索图和程序展开。
 BaseAgent 只执行子类提供的基础绑定动作，不定义取送程序，也不自动将 Navigate 与交互组合。
 Object／Location 覆盖顶层选择，分别使用 Package／Batch 和 WorkInRegion 程序；继承内部子程序不增加其顶层可选项。
 Representation 不保存执行日志、随机流或 Q；程序 Q 更新仍由 Object／Location 实现。
@@ -95,16 +95,27 @@ Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态
 ### Object-oriented Agent
 
 `ObjectAgent`开局按两个共享Q的softmax选择Package或Batch，保持到整局结束；Package逐件取送，Batch先全部取件再全部配送。
-内部使用相同的单目标SR和B=1期望成本选择。成功结束后可用`finish_trial(learn=True)`对所选程序做一次真实整局回报更新；重置保留Q。
+两种程序分别建立带位置、带SR成本的图，再用同一按层束搜索规划到任务目标，支持`beam_width`。
+两种图的每条边统一为一次CollectItem或DeliverItem，成本为该段SR导航加一次交互；每次成功交互后重新搜索。
+Package有携带物品时只允许送件，无携带物品时才允许取新件，因此标准初态下取到一件后下一步必送同件，不额外保存上一动作。
+默认B=1比较下一次交互的成本；要让Package在选取件对象时考虑后续送达成本，需增大束宽或关闭剪枝。
+成功结束后可用`finish_trial(learn=True)`对所选程序做一次真实整局回报更新；重置保留Q。
 
 ```bash
 /home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py
 /home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py --seed 2
+/home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py --beam-width 10
 /home/zzh/anaconda3/envs/CogMap/bin/python script/object_agent/step1_example.py --learn
 ```
 
-固定参数演示默认Q从0开始且不学习，seed=0选择Batch，36步、收益2.4；seed=2选择Package，24步、收益3.6。
-`--learn`仅在终局更新一次。日志保存在`data/object_delivery_run/`，任务轨迹图保存在`figures/object_agent/task_trajectory.png`；完整参数和接口见[模块说明](src/cognitivemap/README.md#objectagent)。
+示例在同一个不对称任务上分别固定 Package、Batch，保持任务、成本和种子相同，真实执行 B=1、B=10 与不剪枝方案。
+默认任务与 Basic 的 `asymmetric-example` 相同；`--problem PATH` 可覆盖，主轨迹由 `--beam-width` 指定，默认1。
+固定策略对照通过设置相应Q使softmax概率为1，要求`beta>0`；默认不学习，`--learn`才在成功终局更新一次，`--verbose`显示逐步执行。
+两种程序的日志、比较数据和原始带权图分别保存在`data/object_delivery_run/package/`和`batch/`；
+图片分别保存在`figures/object_agent/package/`和`batch/`，每个目录三张PNG。完整参数和接口见[模块说明](src/cognitivemap/README.md#objectagent)。
+默认seed=0时，Package的B=1实际56步、成本5.6，B=10与策略内最优均52步、成本5.2；
+Batch的B=1实际43步、成本4.3，B=10与策略内最优均33步、成本3.3。
+该单例的步数恰好未随Package搜索粒度调整而变化，不表示两种规则等价；示例图与批量结果仍需按单次交互规则重新生成。
 
 ### Location-oriented Agent
 
@@ -130,7 +141,7 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 | Agent目录 | 默认任务与执行次数 | 共同进度投影理论结构 | 数据目录 |
 |---|---|---|---|
 | [basic_agent](script/basic_agent/README.md) | 1,000题×3次 | 27节点、54边 | `data/basic_cognitive_map/` |
-| [object_agent](script/object_agent/README.md) | 1,000题×3次 | 交互27节点/48边；压缩15节点/24边 | `data/object_cognitive_map/` |
+| [object_agent](script/object_agent/README.md) | 1,000题×3次 | Package显示压缩8/12、运行投影20/24；Batch15/24（节点/边） | `data/object_cognitive_map/` |
 | [location_agent](script/location_agent/README.md) | 100题×10次 | 交互27节点/48边；区域调用17节点/27边 | `data/location_cognitive_map/cyclic/` |
 
 Basic在外围格子随机放置六个不同对象，固定玩家在L0中心，允许同房间。
@@ -159,18 +170,30 @@ python script/location_agent/step6_plot.py
 现存Basic 3,000局全部完成，18,000次宏动作的SR成本选择审计全部通过；
 进度投影恢复27/27节点、54/54边。逐题完整位置图观察到8,585/55,000个节点、7,829/102,000条边；
 每题3次执行只观察到完整规划图的部分分支。
+Object已按统一单次交互搜索在原1,000个任务上重跑3,000局，全部完成，共120,537个物理步；
+18,000次取送决策的程序约束与策略支持审计全部通过，非法边为0。
+当前运行图统一为单次交互边；Package标准位置图25节点／27边、进度投影20节点／24边，合法完整顺序6种；
+Batch标准位置图25节点／36边、进度投影15节点／24边，合法完整顺序36种。两者每条完整计划均含6条搜索边。
 
 Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，绘制进度投影的 Theory／Observed／Diff 三列。
 Basic 第1步更新同题搜索图与主运行轨迹，第6步只更新认知图，两者互不覆盖。
-Object／Location 第6步仍绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
+Object 第6步只读取 `display_projections.json`：Package认知图上排为Paired显示压缩8节点／12边，
+下排Expanded为运行图的进度投影20节点／24边；每排均为 Theory／Observed／Difference 三列。
+展开图使用已有Package真实交互投影，蓝色CollectItem为0→1，橙色DeliverItem为1→2，不由理论补出观察边。
+Batch继续单行三列15节点／24边，同样以蓝色、橙色区分取、送。
+Object 第1步为同一任务生成两种程序各自的完整带权搜索图和真实轨迹，第6步不覆盖这些示例图。
+搜索图的最优路径只在对应程序约束内比较；B=1／B=10路径来自真实闭环执行，不以开局计划替代。
+这两张认知图汇总批量3,000局，搜索图和轨迹则来自单题示例，数据范围不同。
+Location 第6步仍绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
 Location额外覆盖诊断归入`script/bak/`。
 
-当前保留的图片如下；Basic 共三张，Object／Location 各两张：
+当前保留的图片如下；Basic 共三张，Object 每种程序各三张，Location 两张：
 
 | 目录 | 任务与真实轨迹 | 搜索图 | 认知地图 |
 |---|---|---|---|
 | `figures/basic_agent/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
-| `figures/object_agent/` | `task_trajectory.png` | — | `cognitive_map.png` |
+| `figures/object_agent/package/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
+| `figures/object_agent/batch/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
 | `figures/location_agent/` | `task_trajectory.png` | — | `cognitive_map.png` |
 
 图片采用简洁的科学期刊版式：300 dpi、统一无衬线字体、细线与白底，只保留简短英文面板标签、必要计数和图例。

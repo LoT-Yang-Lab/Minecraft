@@ -13,14 +13,15 @@ Object 自己管理 Package／Batch 承诺和 Q 更新。
 
 | 脚本 | 功能 | 输入 | 输出 |
 |---|---|---|---|
-| `step1_example.py` | 固定参数执行一个例子，显示实际选择和每步反馈 | 默认地图和示例问题 | `data/object_delivery_run/`；`figures/object_agent/task_trajectory.png` |
+| `step1_example.py` | 同题分别固定Package／Batch，真实比较B=1、B=10与不剪枝方案 | 默认地图和示例问题 | 每程序独立的日志、搜索图与主运行轨迹 |
 | `step2_theory.py` | 枚举每题 Package／Batch 完整理论认知地图 | 配置、任务 | `theoretical_graphs.jsonl.gz` |
 | `step3_generate_tasks.py` | 生成任务、保存全程参数 | 默认地图、任务种子和执行参数 | `configuration.json`、`tasks.jsonl` |
 | `step4_collect_trials.py` | 真实执行 Agent，保存逐物理步日志 | 配置、任务 | `trials.jsonl.gz` |
 | `step5_reconstruct_map.py` | 从真实序列重建，再与理论图比较 | 配置、任务、日志、理论图 | `empirical_graphs.jsonl.gz`、`comparisons.json`、`summary.json`、`display_projections.json` |
-| `step6_plot.py` | 只读取保存结果画图，不运行 Agent | 显示投影、配置、任务、日志 | `cognitive_map.png`、`task_trajectory.png` |
+| `step6_plot.py` | 按程序分别绘制认知图，不运行 Agent | `display_projections.json` | `package/cognitive_map.png`、`batch/cognitive_map.png` |
 
-步骤2与4互相独立：理论图使用 `Domain.result` 展开，真实执行不读取理论图。步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
+步骤2与4互相独立：理论图枚举程序允许的展开，并按当前带权搜索规则计算策略支持；真实执行不读取离线理论图。
+步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
 
 ## 二、运行方式
 
@@ -35,10 +36,16 @@ python script/object_agent/step6_plot.py
 ```
 
 只查看固定参数单题例子，运行 `python script/object_agent/step1_example.py`。
+默认使用与Basic相同的内置 `asymmetric-example`：玩家40，物品a／b／c在87／63／45，目的地在62／20／17，初始进度均为0。
+`--problem PATH`可覆盖；`--beam-width 10`或`--beam-width all`改变主轨迹的束宽，默认1；三种束宽仍分别真实运行供比较。
+`--verbose`显示逐步执行，`--learn`仅在成功终局更新一次，默认关闭。
+本示例固定程序作对照，要求`beta>0`，将所选程序Q设为`1000/beta`、另一项为0，使softmax在浮点计算中确定选择该程序；正常Agent的开局程序选择与学习规则不变。
 
-已保存完整数据时，只重新计算认知地图并更新图片，运行步骤5、6。只调整图的样式，运行步骤6即可；不会重新执行 Agent。
+已保存完整数据时，只重新计算认知地图并更新图片，运行步骤5、6。只调整认知图的样式，运行步骤6即可；不会重新执行 Agent。
+步骤1更新两种程序各自的示例搜索图与轨迹；步骤6只更新两张认知图，互不覆盖。
 
 所有批量脚本支持 `--data-dir`。小规模验证时，步骤3可增加 `--tasks 3 --repeats 2 --data-dir /tmp/object_check`，步骤2、4、5、6使用相同数据目录；步骤6增加 `--figure-dir /tmp/object_check_figures`，避免覆盖正式图片。重新生成任务后，应按完整流程更新后续文件，避免混用旧任务与旧结果。
+Package原成对搜索版本的执行日志、理论策略支持与分析结果需要按单次交互搜索重新生成；不能据旧记录断言B=1行为保持一致。
 
 ## 三、任务与模型保持的设定
 
@@ -49,15 +56,34 @@ python script/object_agent/step6_plot.py
 | 顶层程序 | Package、Batch |
 | 共享Q | `[0, 0]`，批量分析不学习 |
 | 程序选择 | `softmax(beta × Q)`，`beta=1` |
-| SR | `gamma=0.9`，导航到达奖励1，`B=1` |
+| SR | `gamma=0.9`，导航到达奖励1 |
+| 束搜索 | `beam_width=1`，按图边深度分层；`None` 不剪枝 |
 | 实际成本 | 每步0.1、负载成本0；成功取送每次奖励1 |
 | 执行种子 | `SeedSequence([0, task_index, repeat])` |
 
 步骤3保存所有批量执行参数；步骤2、4读取该配置，避免各步骤参数不一致。每局重置执行上下文与环境，Q始终冻结。单题例子的 `--learn` 可以展示一次终局更新，不影响批量分析设定。
 
-Package 取一件后必须送完该件，再选下一件；Batch 先取完再送。程序内部仍根据当前受约束候选的 SR 期望成本贪心选择，并列均分，不提前优化整局顺序。
+Package／Batch 各自建立完整的带权认知图，再调用 BaseAgent 的按层束搜索到任务目标。
+节点统一是 `(进度元组, 玩家位置)`，边直接保存 SR 期望成本，但两种程序的边尺度不同：
+
+| 建图入口 | 搜索边与默认 B=1 的含义 |
+|---|---|
+| `build_package_cognitive_map(state)` | 一边为一次CollectItem或DeliverItem；有携带物品时只允许送件，否则才允许取新件 |
+| `build_batch_cognitive_map(state)` | 一边是一次 CollectItem 或 DeliverItem，严格先全取后全送；B=1比较单次取／送成本 |
+| `build_cognitive_map(state, schema=None)` | 只分派到上述两个独立实现之一 |
+
+建图是纯查询，不选择顶层程序、不修改状态、Q 或日志，也不消耗执行随机流。
+两种图统一使用单段SR成本：源位置到目标的导航加一次交互，负载取源进度中1的个数。
+Package有携带物品时只生成这些物品的送件边；无携带物品时才允许取件。
+标准全未取初态至多携带一件，故取i后只能送i，无需额外保存上一动作；初态已携带多件时先全部送完。
+Package／Batch都只执行搜索首边，开局及每次尚未终止的真实交互后重新搜索，标准任务共搜索6次；阶段切换不重新选择顶层程序。
+任一交互达到整个部分目标时即结束，目标节点不再展开。
+默认B=1比较最近的下一次交互，不提前把送达段加到Package取件候选上；要考虑后续成本需增大束宽或不剪枝。
+标准三物品任务中，Package位置图25节点／27边、进度投影20节点／24边，共6种合法完整顺序；
+Batch位置图25节点／36边、进度投影15节点／24边，共36种完整顺序。每条完整搜索计划均为6条边。
+
 基础候选来自 `agent.representation.domain.candidate_interactions(state)`，只包含 Pickup／Deliver；
-BasicAgent 将其组织成 CollectItem／DeliverItem 目标并负责 B=1 比较和内部展开，BaseAgent 执行 Navigate／Pickup／Deliver 并处理反馈。
+BasicAgent 提供 CollectItem／DeliverItem 的内部展开，Object 定义两种建图规则与执行承诺，BaseAgent 提供共用束搜索并执行 Navigate／Pickup／Deliver。
 Object 覆盖顶层选择，施加 Package／Batch 约束并完成程序学习；继承的取送程序只作为内部子程序，不增加顶层可选项。
 
 环境只执行 `UP`、`DOWN`、`LEFT`、`RIGHT`、`PICKUP(item)`、`DELIVER(item)` 六种真实动作。
@@ -66,18 +92,45 @@ Object 覆盖顶层选择，施加 Package／Batch 约束并完成程序学习�
 `ActionSchema` 表示 Navigate／Pickup／Deliver 规则模板，`domain.ground()` 将它们绑定为 `GroundAction`。
 `domain.facts(state)` 从观察生成显式谓词；绑定动作调用及候选决策分别保存为
 `action_schemas` 与 `decisions`，环境无需这些规划字段。
+`decisions`按真实CollectItem／DeliverItem分别记录：候选`cost`是该搜索边的单段SR成本，不重复保存`search_cost`。
+每次决策均进行新搜索，保留`replanned=True`；`planning`保存最近完整搜索计划。
 
-## 四、两张图的范围
+## 四、每种程序的三张图
 
-`cognitive_map.png` 为两行三列：行分别是完整交互进度图、文档压缩进度图；列分别是理论、数据、差异。两程序分别保留上下文，显示时共享同进度节点；不能跨颜色拼接成一条合法程序路径。
+图片分别保存在 `figures/object_agent/package/`、`figures/object_agent/batch/`，每个目录只保留以下三张PNG：
 
-| 显示层级 | 理论节点 | 按程序区分的理论边 |
-|---|---:|---:|
-| 完整交互进度图 | 27 | 48 |
-| 文档压缩进度图 | 15 | 24 |
+| 文件 | 生成入口 | 内容 |
+|---|---|---|
+| `cognitive_map.png` | 步骤6 | Package为Paired／Expanded两行，Batch为单行；每行Theory／Observed／Difference三列 |
+| `example_search_graph.png` | 步骤1 | 本程序在示例任务上的完整位置带权搜索图、SR边成本与最优／B=1／B=10路径 |
+| `task_trajectory.png` | 步骤1 | 同一个任务、CLI主束宽的真实物理轨迹，默认B=1 |
 
-压缩仅跳过进度中恰好含一个 `1` 的状态。理论从各程序合法图推导，经验从每条真实完整事件序列分别压缩，不拼接不同 trial 的片段。
+认知图按两种程序独立汇总。Package上排Paired为8节点／12边，仅显示压缩后的完整同件取送；
+下排Expanded才是运行图的进度投影20节点／24边，边为CollectItem（0→1）与DeliverItem（1→2）。
+Paired不代表运行搜索边；观察图中间边来自真实交互，不从理论图补造。
+Batch保持单行15节点／24边，一边完成一次取或送。经验边只来自真实序列，不拼接不同trial的片段。
+Expanded与Batch的理论／观察图用蓝色区分CollectItem、橙色区分DeliverItem；差异列仍用灰色、紫色和红色标注匹配、缺失与额外边。
+步骤6只读取 `data/object_cognitive_map/display_projections.json`，不再读取具体任务、首题首局日志或绘制合并图。
 
-`task_trajectory.png` 展示**保存数据中的首题首局**。绘图只还原记录，不重新执行；它与认知图使用同一批数据，但不是跨任务轨迹汇总。运行步骤1也会更新同名轨迹图为独立例子；运行步骤6可恢复为批量数据的首题首局。
+步骤1在同一个不对称任务上分别固定Package与Batch，保持Problem、成本和种子相同；
+各自真实执行B=1、B=10与不剪枝方案，每次宏动作后按程序规则继续或重新规划。
+完整搜索图保留当前程序的所有合法分支。最优路径只在对应程序约束内求取；B=1／B=10路径从真实成功交互恢复，
+不把开局计划当作执行轨迹。`task_trajectory.png`对应同题的CLI主运行。
+绿色最优线来自真实不剪枝执行，并独立核对同图最低成本；紫红与深蓝线分别为B=1与B=10实际路径，共用边多色并行。
+两种程序的示例搜索图均用`C(a)`／`D(a)`表示单次取／送，边标出SR成本；Package搜索图不再使用整对`P(a)`边。
+每种程序的数据保存在 `data/object_delivery_run/package/` 或 `batch/`，包含环境日志、决策、比较JSON和 `search_graph.json`。
+
+默认seed=0的同题结果如下；C／D分别为真实取件／送件。两种程序均已按单次交互搜索核对：
+
+| 程序与束宽 | 实际事件顺序 | 步数 | 成本 |
+|---|---|---:|---:|
+| Package B=1 | C(b) D(b) C(c) D(c) C(a) D(a) | 56 | 5.6 |
+| Package B=10／策略内最优 | C(a) D(a) C(b) D(b) C(c) D(c) | 52 | 5.2 |
+| Batch B=1 | C(b) C(c) C(a) D(c) D(b) D(a) | 43 | 4.3 |
+| Batch B=10／策略内最优 | C(a) C(b) C(c) D(a) D(b) D(c) | 33 | 3.3 |
+
+Batch B=1的开局计划为44步、成本4.4，真实闭环执行经重规划为43步、成本4.3，因此图和轨迹使用实际执行结果。
+本例Package的步数与原合并边版本恰好相同，不能据此认为B=1规则不变；搜索图与批量数据仍须按当前单次交互图重新生成。
+两张认知图来自批量3,000局按实际程序分组的汇总；其余四张图来自上述单题，数据范围不同。
 
 进度图完整覆盖，不代表每个具体任务的完整状态图完整覆盖。`summary.json` 同时保留逐任务完整状态覆盖、策略支持边覆盖、非法边及真实事件顺序频数。经验图不从理论补边。

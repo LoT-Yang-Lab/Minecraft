@@ -1,62 +1,57 @@
-"""步骤6：把步骤5的认知图比较和步骤4的真实示例轨迹绘制为两张图。
+"""步骤6：分别绘制 Package 和 Batch 的进度认知图。
 
-读取 display_projections.json，绘制完整/压缩两行、理论/观察/差异三列；
-读取 configuration.json、tasks.jsonl、trials.jsonl.gz，仅还原首题首局轨迹。
-写入 figures/object_agent/cognitive_map.png、task_trajectory.png；不修改数据，
-不重新运行 Agent 或理论搜索。首次批量依赖顺序为3→2→4→5→6。
-
-这里“Full”仍是完整的进度显示，不是跨题合并的完整物理状态图；每题完整态
-比较结果另存于步骤5的文件。图上英文简短标签用于保证版面清晰。
+只读取步骤5的 display_projections.json。Package 上行使用已按真实trial
+压缩的整对取送边，下行保留真实的单次取送中间态；Batch仅画单次取送边。
+每行均为理论、观察、差异三列，分别输出两个程序的 cognitive_map.png。
+本步骤不读取或回放物理日志，不改写步骤1的单题搜索图和轨迹图。
 """
 
-from __future__ import annotations
-
 import argparse
-from copy import deepcopy
-import gzip
 import json
-
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
-from cognitivemap.environment.visualization import plot_delivery
+from script.basic_agent.step6_plot import COLLECT, DELIVER, STYLE, _positions
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch
 
-from script.basic_agent.step6_plot import STYLE, _positions
 
-
-# 颜色编码程序身份：Package 为橙、Batch 为绿；差异列改用匹配/缺失/额外三色。
-SCHEMA_COLORS = {"Package": "#E69F00", "Batch": "#009E73"}
+# Package 的整对边用橙色；Batch 的单次边区分蓝色取件与橙色交付。
+# 差异列统一使用匹配、缺失、额外三色。
+SCHEMA_COLORS = {"Package": DELIVER, "Batch": COLLECT}
 OBSERVED = "#D8DEE5"
 MISSING = "#8E6BB0"
 EXTRA = "#C44E52"
 
 
 def _edge_key(edge):
-    """显示边按程序与两端进度识别；同端点的两种程序仍是两条不同边。"""
+    """显示边按程序与两端进度识别，保留输入投影中的程序身份。"""
     return edge["schema"], edge["source"], edge["target"]
 
 
-def _draw_graph(ax, nodes, edges, positions, parallel, panel, theory, observed):
-    """在一个子图中按给定节点、边画图，不创造任何未观察的经验连接。
+def _draw_graph(ax, nodes, edges, positions, panel, theory, observed):
+    """画一个面板；三列共用坐标，观察列只画真实投影中已有的边。
 
-    panel=0 显示全部理论边；panel=1 仅显示观察边，线宽映射经验频率；
-    panel=2 比较两边集合，灰色为匹配、紫色虚线为缺失、红色为额外。
-    坐标与平行边曲率由外层统一传入，避免不同列的排布变化干扰比较。
+    单次边按取／送动作着色，整对边仍用Package颜色。观察线宽表示本程序同源进度内的经验频率；差异列用灰色表示匹配、
+    紫色虚线表示缺失、红色表示额外。此处不拼接路径或估计未观察到的边。
     """
     for edge in edges:
         key = _edge_key(edge)
         color, width, style = SCHEMA_COLORS[edge["schema"]], 0.7, "-"
+        # 单次边的0→1是取件，1→2是交付；上行Package的0→2保持整对颜色。
+        for before, after in zip(edge["source"], edge["target"]):
+            if before == "0" and after == "1":
+                color = COLLECT
+                break
+            if before == "1" and after == "2":
+                color = DELIVER
+                break
         if panel == 1:
-            # 最小线宽保证稀有边可见；增量与同源进度的真实出边频率成正比。
             width = 0.55 + 1.65 * edge["frequency"]
         elif panel == 2:
             if key not in theory:
@@ -65,16 +60,11 @@ def _draw_graph(ax, nodes, edges, positions, parallel, panel, theory, observed):
                 color, width, style = MISSING, 1.1, "--"
             else:
                 color, width = OBSERVED, 0.7
-        curvature = 0.0
-        if (edge["source"], edge["target"]) in parallel:
-            # 两种程序可共享同一对进度端点，向相反方向弯曲使两条边都能看到。
-            curvature = 0.15 if edge["schema"] == "Package" else -0.15
         ax.add_patch(
             FancyArrowPatch(
                 positions[edge["source"]],
                 positions[edge["target"]],
                 arrowstyle="-|>",
-                connectionstyle=f"arc3,rad={curvature}",
                 mutation_scale=6.5,
                 shrinkA=8.5,
                 shrinkB=8.5,
@@ -89,153 +79,111 @@ def _draw_graph(ax, nodes, edges, positions, parallel, panel, theory, observed):
         x, y = positions[node]
         ax.scatter(x, y, s=250, facecolor="white", edgecolor="#333333", linewidth=0.7, zorder=2)
         ax.text(x, y, node, ha="center", va="center", fontsize=7, color="black", zorder=3)
-    # 坐标范围使用全部共享 positions，而非只按该列观察到的节点重新缩放。
-    # 因此缺失节点保留其空位，理论和数据可以逐位置直接比较。
+    # 三列用同一范围，未观察到的节点保留空位，便于逐位置比较理论与数据。
     extent = max(abs(x) for x, _ in positions.values()) + 0.65
     ranks = [y for _, y in positions.values()]
     ax.set(xlim=(-extent, extent), ylim=(min(ranks) - 0.45, max(ranks) + 0.45), aspect="equal")
     ax.axis("off")
 
 
-def plot_comparison(displays):
-    """返回六面板 Figure：两种显示尺度，每种均比较理论、观察与实际差异。
+def plot_comparison(displays, schema):
+    """Package返回上下两行三列，Batch保留一行三列，均不混入另一程序。
 
-    输入已经在步骤5完成投影与频率统计，此函数只排版。每行从理论和经验
-    的并集确定同一坐标，差异数量按带程序身份的边做集合差，而非比较线条外观。
+    Package上行整对图为8节点12边，下行展开图为20节点24边；Batch为15/24。
+    下行直接读取full里的真实Package投影，不由上行观察边虚构中间事件。
     """
+    if schema == "Package":
+        rows = [("compressed", "Paired"), ("full", "Expanded")]
+        size = (12, 9.4)
+    else:
+        rows = [("full", None)]
+        size = (12, 4.7)
     with plt.rc_context(STYLE):
-        fig, axes = plt.subplots(2, 3, figsize=(10, 8))
-        fig.subplots_adjust(left=0.085, right=0.99, top=0.92, bottom=0.09, hspace=0.18, wspace=0.12)
-        for row, (name, label) in enumerate((("full", "Full"), ("compressed", "Compressed"))):
-            projection = displays[name]
-            theory = {_edge_key(edge): edge for edge in projection["theoretical_edges"]}
-            observed = {_edge_key(edge): edge for edge in projection["observed_edges"]}
-            combined = {**theory, **observed}
-            # 同一行三列共用理论/观察并集坐标；不会因数据列缺点而把其余节点重排。
-            nodes = sorted(set(projection["theoretical_nodes"]) | set(projection["observed_nodes"]))
-            positions = _positions(nodes, combined.values())
-            pairs = {
-                schema: {(edge["source"], edge["target"]) for edge in combined.values() if edge["schema"] == schema}
-                for schema in SCHEMA_COLORS
+        fig, axes = plt.subplots(len(rows), 3, figsize=size, squeeze=False)
+        if len(rows) == 2:
+            fig.subplots_adjust(left=0.055, right=0.985, top=0.93, bottom=0.07, hspace=0.48, wspace=0.1)
+        else:
+            fig.subplots_adjust(left=0.035, right=0.985, top=0.84, bottom=0.13, wspace=0.1)
+        for row, (level, label) in enumerate(rows):
+            projection = displays[level]
+            theory = {_edge_key(edge): edge for edge in projection["theoretical_edges"] if edge["schema"] == schema}
+            observed = {
+                _edge_key(edge): edge.copy() for edge in projection["observed_edges"] if edge["schema"] == schema
             }
-            parallel = pairs["Package"] & pairs["Batch"]
-            # 理论有而观察无才叫 Missing；观察有而理论无才叫 Extra。
-            # 不把“当前贪心策略不支持但理论合法”的边直接删除来美化覆盖结果。
-            missing, extra = theory.keys() - observed.keys(), observed.keys() - theory.keys()
+            # 各行分别按当前程序同源出发的真实次数归一化；副本不修改原始数据。
+            outgoing_counts = {}
+            for edge in observed.values():
+                source = edge["source"]
+                outgoing_counts[source] = outgoing_counts.get(source, 0) + edge["count"]
+            for edge in observed.values():
+                edge["frequency"] = edge["count"] / outgoing_counts[edge["source"]]
+            combined = {**theory, **observed}
+            # 理论与观察各用自己的边端点取节点，只在排版时共用位置，不能补边。
+            theoretical_nodes = {node for edge in theory.values() for node in (edge["source"], edge["target"])}
+            observed_nodes = {node for edge in observed.values() for node in (edge["source"], edge["target"])}
+            nodes = sorted(theoretical_nodes | observed_nodes)
+            positions = _positions(nodes, combined.values())
+            missing = theory.keys() - observed.keys()
+            extra = observed.keys() - theory.keys()
             panels = (
-                (
-                    projection["theoretical_nodes"],
-                    theory,
-                    f"{len(projection['theoretical_nodes'])} nodes · {len(theory)} edges",
-                ),
-                (
-                    projection["observed_nodes"],
-                    observed,
-                    f"{len(projection['observed_nodes'])} nodes · {len(observed)} edges",
-                ),
+                (sorted(theoretical_nodes), theory, f"{len(theoretical_nodes)} nodes · {len(theory)} edges"),
+                (sorted(observed_nodes), observed, f"{len(observed_nodes)} nodes · {len(observed)} edges"),
                 (nodes, combined, f"Missing {len(missing)} · Extra {len(extra)}"),
             )
             for panel, (panel_nodes, edges, statistics) in enumerate(panels):
                 ax = axes[row, panel]
-                _draw_graph(ax, panel_nodes, edges.values(), positions, parallel, panel, theory, observed)
+                _draw_graph(ax, panel_nodes, edges.values(), positions, panel, theory, observed)
                 ax.text(
-                    0.5,
-                    1.01,
-                    statistics,
-                    transform=ax.transAxes,
-                    ha="center",
-                    va="bottom",
-                    fontsize=7.5,
-                    color="#555555",
+                    0.0, 1.1, chr(ord("a") + row * 3 + panel), transform=ax.transAxes, fontsize=9, fontweight="bold"
                 )
-                ax.text(
-                    0.0,
-                    1.01,
-                    chr(ord("a") + row * 3 + panel),
-                    transform=ax.transAxes,
-                    ha="left",
-                    va="bottom",
-                    fontsize=9,
-                    fontweight="bold",
-                )
-                if row == 0:
-                    ax.set_title(("Theory", "Observed", "Difference")[panel], fontsize=9, pad=20)
-            bounds = axes[row, 0].get_position()
-            fig.text(
-                0.028,
-                bounds.y0 + bounds.height / 2,
-                label,
-                rotation=90,
-                ha="center",
-                va="center",
-                fontsize=9,
+                ax.set_title(("Theory", "Observed", "Difference")[panel], fontsize=9, pad=21)
+                ax.text(0.5, 1.025, statistics, transform=ax.transAxes, ha="center", fontsize=7.5, color="#555555")
+            if label:
+                bounds = axes[row, 0].get_position()
+                fig.text(0.015, bounds.y0 + bounds.height / 2, label, rotation=90, ha="center", va="center", fontsize=9)
+
+            if schema == "Package" and level == "compressed":
+                handles = [Line2D([], [], color=SCHEMA_COLORS[schema], linewidth=1, label=schema)]
+            else:
+                handles = [
+                    Line2D([], [], color=COLLECT, linewidth=1, label="CollectItem"),
+                    Line2D([], [], color=DELIVER, linewidth=1, label="DeliverItem"),
+                ]
+            handles.extend(
+                [
+                    Line2D([], [], color=OBSERVED, linewidth=1, label="Matched"),
+                    Line2D([], [], color=MISSING, linewidth=1.1, linestyle="--", label="Missing"),
+                    Line2D([], [], color=EXTRA, linewidth=1.1, label="Extra"),
+                ]
             )
-        fig.legend(
-            handles=[
-                Line2D([], [], color=SCHEMA_COLORS["Package"], linewidth=1, label="Package"),
-                Line2D([], [], color=SCHEMA_COLORS["Batch"], linewidth=1, label="Batch"),
-                Line2D([], [], color=OBSERVED, linewidth=1, label="Matched"),
-                Line2D([], [], color=MISSING, linewidth=1.1, linestyle="--", label="Missing"),
-                Line2D([], [], color=EXTRA, linewidth=1.1, label="Extra"),
-            ],
-            loc="lower center",
-            bbox_to_anchor=(0.5, 0.025),
-            ncol=5,
-            frameon=False,
-            fontsize=8,
-            handlelength=2,
-            columnspacing=1.8,
-        )
+            legend_y = 0.51 if len(rows) == 2 and row == 0 else 0.025
+            fig.legend(
+                handles=handles,
+                loc="lower center",
+                bbox_to_anchor=(0.5, legend_y),
+                ncol=len(handles),
+                frameon=False,
+                fontsize=8,
+                handlelength=2,
+                columnspacing=1.8,
+            )
         return fig
 
 
-def plot_reference_trajectory(data_dir, figure_dir):
-    """从首题首局的逐步日志恢复绘图所需环境，保存 task_trajectory.png。
-
-    原始 JSON 中动作是 kind/item 字典，先恢复 Action 与 StepRecord 再交给
-    plot_delivery。这里不调用 env.step 或 agent.act，因此图和原日志完全同源。
-    这张单局示例图的范围不同于汇总全部任务的认知图。
-    """
-    shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
-    with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
-        problem = Problem(**json.loads(next(task_file)))
-    with gzip.open(data_dir / "trials.jsonl.gz", "rt", encoding="utf-8") as trial_file:
-        trial = json.loads(next(trial_file))
-    assert trial["task_id"] == problem.name
-    settings = shared["configuration"]
-    env = DeliveryEnv(
-        RoomMap(shared["layout"]),
-        step_cost=settings["step_cost"],
-        item_cost=settings["item_cost"],
-    )
-    env.reset(problem)
-    for payload in trial["steps"]:
-        record = payload.copy()
-        record["action"] = Action(**record["action"])
-        env.history.append(StepRecord(**record))
-    # 采用最后一条日志的真实终态及本局真实成本；不是再次模拟得到的新终态。
-    env.state = deepcopy(env.history[-1].next_state)
-    env.total_cost, env.total_reward = trial["total_cost"], trial["total_reward"]
-    figure = plot_delivery(
-        env, agent_label=f"Object · {trial['recorded_schema']} · example {problem.name.removeprefix('task_')}"
-    )
-    figure.savefig(figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
-    plt.close(figure)
-
-
 def plot_results(data_dir, figure_dir):
-    """仅读已有分析与日志，写出认知图和示例轨迹两张 PNG，然后关闭图对象。"""
+    """仅读投影文件，分别保存两个程序的认知图，不触碰单题示例图。"""
     displays = json.loads((data_dir / "display_projections.json").read_text(encoding="utf-8"))
-    figure_dir.mkdir(parents=True, exist_ok=True)
-    figure = plot_comparison(displays)
-    figure.savefig(figure_dir / "cognitive_map.png", dpi=300, bbox_inches="tight", facecolor="white")
-    plt.close(figure)
-    plot_reference_trajectory(data_dir, figure_dir)
-    print(f"Object图片已保存：{figure_dir}")
+    for schema in SCHEMA_COLORS:
+        destination = figure_dir / schema.lower()
+        destination.mkdir(parents=True, exist_ok=True)
+        figure = plot_comparison(displays, schema)
+        figure.savefig(destination / "cognitive_map.png", dpi=300, bbox_inches="tight", facecolor="white")
+        plt.close(figure)
+        print(f"{schema}认知图已保存：{destination / 'cognitive_map.png'}")
 
 
 def main():
-    """指定输入数据目录与输出图片目录；批量分析数据需要先完成步骤3、2、4、5。"""
+    """指定输入投影目录和输出图目录，生成两个程序各自的认知图。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")

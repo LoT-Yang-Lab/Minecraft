@@ -80,6 +80,13 @@ def plot_search_graph(graph, start, goals, figure_dir, paths, task_label):
     names = ("optimal", "beam_1", "beam_10")
     captions = dict(optimal="Optimal", beam_1="B=1", beam_10="B=10")
     colors = dict(optimal="#009E73", beam_1="#CC3674", beam_10="#1C3F8A")
+    # 三种Agent的运行搜索边均为单次取件或交付，用同一套符号标注。
+    symbols = {"CollectItem": "C", "DeliverItem": "D"}
+    descriptions = {"CollectItem": "CollectItem", "DeliverItem": "DeliverItem"}
+    programs = {edge[0] for edges in graph.values() for edge in edges}
+    legend = " · ".join(
+        f"{symbol}: {descriptions[program]}" for program, symbol in symbols.items() if program in programs
+    )
     totals = {name: sum(edge[3] for edge in paths[name]) for name in names}
     owners = {}
     for name in names:
@@ -104,7 +111,7 @@ def plot_search_graph(graph, start, goals, figure_dir, paths, task_label):
             for name in names
         )
         + "</TR>",
-        '<TR><TD COLSPAN="3"><FONT POINT-SIZE="9">Parallel colours: shared action · C: CollectItem · D: DeliverItem</FONT></TD></TR>',
+        f'<TR><TD COLSPAN="3"><FONT POINT-SIZE="9">Parallel colours: shared action · {escape(legend)}</FONT></TD></TR>',
         "</TABLE>>];",
         'node [shape=box, style="rounded,filled", fillcolor="white", color="#737B85",',
         '      fontname="DejaVu Sans", fontsize=10, margin="0.10,0.065", penwidth=0.75];',
@@ -128,7 +135,7 @@ def plot_search_graph(graph, start, goals, figure_dir, paths, task_label):
             edge_color = ":".join(colors[name] for name in selected) if selected else "#B9C0C8"
             label_color = "#27313B" if selected else "#7B838C"
             width = 2.0 if selected else 0.65
-            symbol = "C" if program == "CollectItem" else "D"
+            symbol = symbols[program]
             label = f"{symbol}({item}) {cost:.2f}"
             # 高亮成本标签使用白底，避免并行路径线穿过数字。
             dot_label = json.dumps(label)

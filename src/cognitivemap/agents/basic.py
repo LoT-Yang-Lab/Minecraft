@@ -114,7 +114,7 @@ class BasicAgent(BaseAgent):
     def _start_work(self, state, candidates, selected):
         """将已选程序交给基础执行器，同时保存本次取送绑定与决策记录。
 
-        这里不再选择目标，也不再次搜索。Basic 的搜索结果与 Object/Location
+        这里不再选择目标，也不再次搜索。Basic/Object 的搜索结果与 Location
         的受约束选择都从此处进入同一套 Navigate 加交互执行流程。
         """
         # 将宏动作绑定到具体位置，再展开为 Navigate 和一次取／送。
@@ -172,10 +172,10 @@ class BasicAgent(BaseAgent):
         return [self.refine(self.representation.domain, state, target) for target in self.work_targets(state)]
 
     def choose_target(self, state, candidates, region="all"):
-        """供 Object/Location 使用：在它们允许的目标中选择并启动一段工作。
+        """供 Location 使用：在它允许的目标中选择并启动一段工作。
 
         只负责当前候选的 SR 成本比较，并列均匀随机；绑定、展开和记录统一
-        交给 _start_work。Basic 自身的 _plan 使用完整搜索，不调用此方法。
+        交给 _start_work。Basic/Object 的 _plan 使用完整搜索，不调用此方法。
         """
         # 1. 对当前允许的每个候选，估计导航加一次交互的 SR 成本。
         load = sum(value == 1 for value in state["progress"].values())

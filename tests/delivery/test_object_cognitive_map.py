@@ -13,6 +13,7 @@ import pytest
 from cognitivemap.agents import Domain, ObjectAgent, SpatialMDP
 from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
 
+from script.object_agent.step1_example import recover_search_path
 from script.object_agent.step2_theory import build_theoretical_graph
 from script.object_agent.step5_reconstruct_map import compare_graphs, reconstruct_graph
 from tests.delivery.navigation import shortest_directions
@@ -81,11 +82,11 @@ def expected_boundaries(problem, schema):
     return nodes, edges
 
 
-def execute(problem, *, seed=0, order=None, item_cost=0.0):
+def execute(problem, *, seed=0, order=None, item_cost=0.0, beam_width=1):
     """产生仅含真实动作与状态反馈的逐步日志，不提供 Agent 内部规划。"""
     env = DeliveryEnv(MAP, item_cost=item_cost)
     env.reset(problem)
-    agent = ObjectAgent(MAP, seed=seed, item_cost=item_cost)
+    agent = ObjectAgent(MAP, seed=seed, item_cost=item_cost, beam_width=beam_width)
     agent.reset(problem)
     if order is None:
         while not env.terminated:
@@ -321,3 +322,116 @@ def test_comparison_uses_schema_constraints_for_real_and_legal_non_greedy_paths(
     package = comparison["by_schema"]["Package"]
     assert package["policy_consistency"] < 1
     assert package["full_state"]["illegal_edges"] == package["progress_projection"]["illegal_edges"] == []
+
+
+def test_package_support_uses_current_interaction_cost_and_replans_after_every_event(analysis, mdp):
+    """B=1先选当前取件成本最低的a，后续送件成本属于下一条独立边。"""
+    initial = {
+        "player_pos": 40,
+        "item_positions": {"a": 86, "b": 14, "c": 46},
+        "target_positions": {"goala": 28, "goalb": 33, "goalc": 80},
+        "progress": {"a": 0, "b": 0, "c": 0},
+    }
+    problem = Problem(initial, name="single-interaction-package-cost")
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, item_cost=0.03)
+    package = theory["graphs"]["Package"]
+    root_edges = {edge["item"]: edge for edge in package["edges"] if edge["source"] == package["root"]}
+    assert min(root_edges, key=lambda item: root_edges[item]["cost"]) == "a"
+    assert {item for item, edge in root_edges.items() if edge["selection_probability"] > 0} == {"a"}
+    assert root_edges["a"]["cost"] == pytest.approx(0.4)
+    assert root_edges["c"]["cost"] == pytest.approx(0.6)
+
+    # 每条边只按自己源状态的负载计算导航和一次交互，不把后续送件加到C上。
+    nodes = {node["id"]: node["state"] for node in package["nodes"]}
+    for edge in package["edges"]:
+        source, target = nodes[edge["source"]], nodes[edge["target"]]
+        load = list(source["progress"].values()).count(1)
+        steps = mdp.expected_steps(target["player_pos"])[source["player_pos"]] + 1
+        assert edge["cost"] == pytest.approx((0.1 + 0.03 * load) * steps)
+        assert "search_cost" not in edge
+
+    _, agent, trial = execute(problem, seed=2, item_cost=0.03)
+    assert agent.schema == "Package" and agent.decisions[0]["selected"]["item"] == "a"
+    assert [decision["replanned"] for decision in agent.decisions] == [True] * 6
+    assert all("search_cost" not in candidate for decision in agent.decisions for candidate in decision["candidates"])
+    metrics = analysis.compare_graphs(theory, analysis.reconstruct_graph(problem, [trial]))["by_schema"]["Package"]
+    assert metrics["policy_support_applicable"] and metrics["policy_consistency"] == 1
+
+
+@pytest.mark.parametrize("beam_width", [10, None])
+def test_wider_search_keeps_all_theory_and_leaves_local_policy_audits_unestimated(analysis, mdp, problem, beam_width):
+    """宽束仍可比较合法边和真实成本，但不能把局部最小值当成精确策略概率。"""
+    theory = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp, beam_width=beam_width)
+    control = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)
+    for schema, graph in theory["graphs"].items():
+        assert not graph["metadata"]["policy_support_applicable"]
+        assert graph["metadata"]["beam_width"] == beam_width
+        assert {edge["id"] for edge in graph["edges"]} == {edge["id"] for edge in control["graphs"][schema]["edges"]}
+        assert all(
+            edge["selection_probability"] is None and edge["policy_reachable"] is None for edge in graph["edges"]
+        )
+        assert all(node["policy_reachable"] is None for node in graph["nodes"])
+
+    _, _, trial = execute(problem, seed=2, beam_width=beam_width)
+    before = deepcopy(theory)
+    comparison = analysis.compare_graphs(theory, analysis.reconstruct_graph(problem, [trial]))
+    assert theory == before
+    for metrics in comparison["by_schema"].values():
+        assert not metrics["policy_support_applicable"]
+        assert metrics["policy_consistency"] is metrics["policy_edge_coverage"] is metrics["policy_edges"] is None
+        assert metrics["full_state"]["illegal_edges"] == metrics["progress_projection"]["illegal_edges"] == []
+    assert len(comparison["by_schema"]["Package"]["cost_comparisons"]) == 6
+
+
+def test_theory_handles_initial_carry_and_stops_after_a_partial_pickup_goal(analysis, mdp):
+    """初始携带必须先送完；若取件即达到整个goal，Package不额外追加送件。"""
+    initial = deepcopy(INITIAL_STATE)
+    initial["progress"] = {"a": 1, "b": 1, "c": 0}
+    initial["item_positions"]["a"] = initial["item_positions"]["b"] = None
+    problem = Problem(initial)
+    package = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)["graphs"]["Package"]
+    nodes = {node["id"]: node for node in package["nodes"]}
+    assert len([edge for edge in package["edges"] if edge["source"] == package["root"]]) == 2
+    for edge in package["edges"]:
+        if 1 in nodes[edge["source"]]["state"]["progress"].values():
+            assert edge["program"] == "DeliverItem"
+
+    problem = Problem(INITIAL_STATE, goal={"a": 1})
+    package = analysis.build_theoretical_graph(problem, Domain(problem.matches), mdp)["graphs"]["Package"]
+    collect = next(edge for edge in package["edges"] if edge["source"] == package["root"] and edge["item"] == "a")
+    assert collect["program"] == "CollectItem" and "search_cost" not in collect
+    assert not any(edge["source"] == collect["target"] for edge in package["edges"])
+
+
+@pytest.mark.parametrize("beam_width", [1, 10, None])
+@pytest.mark.parametrize("seed,schema", [(2, "Package"), (0, "Batch")])
+def test_example_path_recovery_matches_every_real_collect_and_deliver(problem, beam_width, seed, schema):
+    """图上高亮必须来自六次真实交互，不能跳过取件或沿用开局计划后缀。"""
+    env, agent, _ = execute(problem, seed=seed, beam_width=beam_width)
+    assert agent.schema == schema
+    graph = agent.build_cognitive_map(problem.initial_state, schema=schema)
+    start = (
+        tuple(problem.initial_state["progress"][item] for item in ("a", "b", "c")),
+        problem.initial_state["player_pos"],
+    )
+    goals = {node for node in graph if node[0] == (2, 2, 2)}
+    path = recover_search_path(graph, start, goals, env.history)
+    assert len(path) == 6
+    events = [record for record in env.history if record.action.kind in ("PICKUP", "DELIVER")]
+    for edge, record in zip(path, events):
+        assert edge[0] == ("CollectItem" if record.action.kind == "PICKUP" else "DeliverItem")
+        assert edge[1] == record.action.item
+        assert edge[2][0] == tuple(record.next_state["progress"][item] for item in ("a", "b", "c"))
+        assert edge[2][1] == record.next_state["player_pos"]
+    assert all(decision["replanned"] for decision in agent.decisions)
+
+
+def test_example_path_recovery_rejects_a_graph_without_the_real_pickup_boundary(problem):
+    """旧式整对边无法代表新运行图的单次交互，不得静默略过真实Pickup。"""
+    env, _, _ = execute(problem, seed=2)
+    start = (tuple(problem.initial_state["progress"].values()), problem.initial_state["player_pos"])
+    first_delivery = next(record for record in env.history if record.action.kind == "DELIVER")
+    target = (tuple(first_delivery.next_state["progress"].values()), first_delivery.next_state["player_pos"])
+    graph = {start: [("Package", first_delivery.action.item, target, 1.0)], target: []}
+    with pytest.raises(ValueError, match="真实取送序列"):
+        recover_search_path(graph, start, {target}, env.history)
