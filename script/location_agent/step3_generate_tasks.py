@@ -21,6 +21,19 @@ sys.path.insert(0, str(ROOT / "src"))
 from cognitivemap.environment import Problem, RoomMap
 
 
+def parse_beam_width(value):
+    """读取正整数束宽，none/all 表示搜索每层均不剪枝。"""
+    if value.lower() in ("none", "all"):
+        return None
+    try:
+        width = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("束宽必须为正整数或 none") from error
+    if width < 1:
+        raise argparse.ArgumentTypeError("束宽必须为正整数或 none")
+    return width
+
+
 def generate_tasks(room_map, count=100, seed=20261119):
     """固定区域循环关系，独立随机改变房间和格子，不按覆盖结果筛选。
 
@@ -71,7 +84,7 @@ def prepare_tasks(args):
     task_bytes = "".join(
         json.dumps(problem.to_dict(), ensure_ascii=False, separators=(",", ":")) + "\n" for problem in tasks
     ).encode("utf-8")
-    # 记录完整实验约定：Q 冻结为零，B=1，任务族关系固定；并非在这里训练区域偏好。
+    # 记录完整实验约定：Q 冻结为零，束宽默认1，任务族关系固定。
     configuration = {
         "agent": "Location-oriented",
         "tasks": len(tasks),
@@ -90,7 +103,8 @@ def prepare_tasks(args):
         "learning": False,
         "step_cost": args.step_cost,
         "item_cost": args.item_cost,
-        "beam_width": 1,
+        "beam_width": getattr(args, "beam_width", 1),
+        "search_algorithm": "layer_synchronous_beam",
         "sampling": "Location专用循环任务：a:R1→R2、b:R2→R3、c:R3→R1；每区两格独立抽样；玩家固定L0中心",
         "task_selection": "仅排除完全重复布局；不按理论覆盖、策略支持或真实结果筛选",
         "full_graph": "位置/进度/区域/房间承诺/最近返回区域；完整合法细化，不以贪心删边",
@@ -127,6 +141,7 @@ def main():
     parser.add_argument("--arrival-reward", type=float, default=1.0)
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
+    parser.add_argument("--beam-width", type=parse_beam_width, default=1, help="搜索束宽，默认1；none表示不剪枝")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
     args = parser.parse_args()
     prepare_tasks(args)

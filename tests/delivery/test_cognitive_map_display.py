@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from copy import deepcopy
-from itertools import permutations
+from itertools import permutations, product
 import json
 
 import pytest
@@ -289,187 +289,135 @@ def test_basic_redraw_only_needs_summary_and_preserves_example_figures(tmp_path,
     assert (data_dir / "summary.json").read_bytes() == summary_bytes
 
 
-@pytest.mark.parametrize("schema,row_sizes", [("Package", [(8, 12), (20, 24)]), ("Batch", [(15, 24)])])
-def test_separate_object_maps_keep_paired_and_expanded_progress_scales(complete_summary, schema, row_sizes):
-    """Package保留整对上行并添加真实单次边下行；Batch仍为原单行三列。"""
-    displays = {
-        "full": object_maps.build_display_projection(complete_summary, compressed=False),
-        "compressed": object_maps.build_display_projection(complete_summary, compressed=True),
-    }
-    before = deepcopy(displays)
-    figure = object_plots.plot_comparison(displays, schema)
+def object_drawn_edge_colors(axis):
+    """按箭头端点读取语义结构，不依赖像素或绘制顺序。"""
+    edges = {tuple(patch.get_gid().split("->")): patch.get_edgecolor()[:3] for patch in axis.patches}
+    assert len(edges) == len(axis.patches), "同一条理论边应只绘制一次"
+    return edges
+
+
+def test_shared_graph_uses_custom_colors_only_for_active_edges():
+    """允许按区域指定活动边颜色，映射中的背景边仍保持浅灰。"""
+    nodes = ["000", "100", "200"]
+    edges = [{"source": "000", "target": "100"}, {"source": "100", "target": "200"}]
+    active_edges = {("000", "100")}
+    edge_colors = {("000", "100"): "#009E73", ("100", "200"): "#CC79A7"}
+    figure, axis = object_plots.plt.subplots()
     try:
-        assert len(figure.axes) == 3 * len(row_sizes)
-        assert [axis.get_title() for axis in figure.axes] == ["Theory", "Observed", "Difference"] * len(row_sizes)
-        for row, (expected_nodes, expected_edges) in enumerate(row_sizes):
-            for axis in figure.axes[3 * row : 3 * row + 3]:
-                labels = {text.get_text() for text in axis.texts if text.get_text().isdigit()}
-                assert len(labels) == expected_nodes and len(axis.patches) == expected_edges
-                if schema == "Package":
-                    assert all(progress.count("1") <= row for progress in labels)
-                else:
-                    assert "111" in labels and "200" not in labels
-            assert all(
-                patch.get_edgecolor() == to_rgba(object_plots.OBSERVED, alpha=0.9)
-                for patch in figure.axes[3 * row + 2].patches
-            )
-        if schema == "Batch":
-            assert [text.get_text() for text in figure.legends[0].get_texts()] == [
-                "CollectItem",
-                "DeliverItem",
-                "Matched",
-                "Missing",
-                "Extra",
-            ]
-            # Batch前3层只有取件，后3层只有交付；独立按阶段检查每条边的颜色。
-            for panel, edge_field in enumerate(("theoretical_edges", "observed_edges")):
-                edges = [edge for edge in displays["full"][edge_field] if edge["schema"] == schema]
-                for patch, edge in zip(figure.axes[panel].patches, edges):
-                    collecting = sum(map(int, edge["source"])) < 3
-                    expected_color = basic_plots.COLLECT if collecting else basic_plots.DELIVER
-                    assert patch.get_edgecolor() == to_rgba(expected_color, alpha=0.9)
-        else:
-            assert len(figure.legends) == 2
-            assert [text.get_text() for text in figure.legends[0].get_texts()] == [
-                "Package",
-                "Matched",
-                "Missing",
-                "Extra",
-            ]
-            assert [text.get_text() for text in figure.legends[1].get_texts()] == [
-                "CollectItem",
-                "DeliverItem",
-                "Matched",
-                "Missing",
-                "Extra",
-            ]
-            paired = [edge for edge in displays["compressed"]["theoretical_edges"] if edge["schema"] == schema]
-            expanded = [edge for edge in displays["full"]["theoretical_edges"] if edge["schema"] == schema]
-            expanded_pairs = {(edge["source"], edge["target"]) for edge in expanded}
-            # 每个整对0→2，均须对应经单个携带中间态的0→1和1→2两条合法边。
-            for edge in paired:
-                changed = [index for index, (a, b) in enumerate(zip(edge["source"], edge["target"])) if a != b]
-                assert len(changed) == 1
-                index = changed[0]
-                assert (edge["source"][index], edge["target"][index]) == ("0", "2")
-                middle = edge["source"][:index] + "1" + edge["source"][index + 1 :]
-                assert (edge["source"], middle) in expanded_pairs and (middle, edge["target"]) in expanded_pairs
-            for panel in (0, 1):
-                assert all(
-                    patch.get_edgecolor() == to_rgba(basic_plots.DELIVER, alpha=0.9)
-                    for patch in figure.axes[panel].patches
-                )
-                edge_field = "theoretical_edges" if panel == 0 else "observed_edges"
-                edges = [edge for edge in displays["full"][edge_field] if edge["schema"] == schema]
-                for patch, edge in zip(figure.axes[3 + panel].patches, edges):
-                    changed = [(a, b) for a, b in zip(edge["source"], edge["target"]) if a != b]
-                    assert len(changed) == 1 and changed[0] in (("0", "1"), ("1", "2"))
-                    color = basic_plots.COLLECT if changed[0] == ("0", "1") else basic_plots.DELIVER
-                    assert patch.get_edgecolor() == to_rgba(color, alpha=0.9)
-        assert displays == before
+        object_plots._draw_graph(
+            axis, nodes, edges, basic_plots._positions(nodes, edges), active_edges, edge_colors=edge_colors
+        )
+        assert object_drawn_edge_colors(axis) == {
+            ("000", "100"): to_rgba("#009E73")[:3],
+            ("100", "200"): to_rgba(object_plots.BACKGROUND)[:3],
+        }
     finally:
         object_plots.plt.close(figure)
 
 
-@pytest.mark.parametrize("observed_schema", SCHEMAS)
-def test_separate_object_observed_panels_do_not_borrow_other_programs_trials(observed_schema):
-    """只观察一种程序时，另一程序所有观察面板为空，不借共享节点或另一行补图。"""
-    summary = synthetic_summary({observed_schema: [(next(event_orders(observed_schema)), 4)]})
+@pytest.mark.parametrize("schema", SCHEMAS)
+def test_object_theory_keeps_complete_background_and_colors_only_legal_program_edges(complete_summary, schema):
+    """完整单次取送图独立枚举，不能以两个Object程序的边并集代替。"""
     displays = {
-        "full": object_maps.build_display_projection(summary, compressed=False),
-        "compressed": object_maps.build_display_projection(summary, compressed=True),
+        "full": object_maps.build_display_projection(complete_summary, compressed=False),
+        "compressed": object_maps.build_display_projection(complete_summary, compressed=True),
     }
-    for schema in SCHEMAS:
-        figure = object_plots.plot_comparison(displays, schema)
-        try:
-            indices = (1, 4) if schema == "Package" else (1,)
-            for row, index in enumerate(indices):
-                observed = figure.axes[index]
-                labels = {text.get_text() for text in observed.texts if text.get_text().isdigit()}
-                if schema != observed_schema:
-                    assert labels == set() and len(observed.patches) == 0
-                elif schema == "Package" and row == 0:
-                    assert labels == {"000", "200", "220", "222"}
-                    assert len(observed.patches) == 3
-                elif schema == "Package":
-                    assert labels == {"000", "100", "200", "210", "220", "221", "222"}
-                    assert len(observed.patches) == 6
-                else:
-                    assert labels == {"000", "100", "110", "111", "211", "221", "222"}
-                    assert len(observed.patches) == 6
-        finally:
-            object_plots.plt.close(figure)
-
-
-@pytest.mark.parametrize("restricted_level,row", [("compressed", 0), ("full", 1)])
-def test_package_each_observed_row_only_uses_its_own_saved_projection(restricted_level, row):
-    """一行只保存一条边时，不可用另一行完整记录或理论边把观察图补齐。"""
-    summary = synthetic_summary({"Package": [(next(event_orders("Package")), 4)]})
-    displays = {
-        "full": object_maps.build_display_projection(summary, compressed=False),
-        "compressed": object_maps.build_display_projection(summary, compressed=True),
+    full_nodes = {"".join(values) for values in product("012", repeat=3)}
+    full_edges = {
+        (source, source[:index] + str(int(value) + 1) + source[index + 1 :])
+        for source in full_nodes
+        for index, value in enumerate(source)
+        if value != "2"
     }
-    restricted = displays[restricted_level]
-    first = next(edge for edge in restricted["observed_edges"] if edge["schema"] == "Package")
-    restricted["observed_edges"] = [first]
-    restricted["observed_nodes"] = [first["source"], first["target"]]
+    program_union = {(edge["source"], edge["target"]) for edge in displays["full"]["theoretical_edges"]}
+    missing_from_programs = full_edges - program_union
+    assert len(full_nodes) == 27 and len(full_edges) == 54
+    assert len(program_union) == 42 and len(missing_from_programs) == 12
+    active_edges = {(source, target) for events in event_orders(schema) for source, target, _, _ in raw_edges(events)}
+    assert len(active_edges) == 24
+    expected_colors = {}
+    for source, target in full_edges:
+        if (source, target) in active_edges:
+            before, after = next((a, b) for a, b in zip(source, target) if a != b)
+            color = basic_plots.COLLECT if (before, after) == ("0", "1") else basic_plots.DELIVER
+        else:
+            color = object_plots.BACKGROUND
+        expected_colors[source, target] = to_rgba(color)[:3]
+
     before = deepcopy(displays)
-    figure = object_plots.plot_comparison(displays, "Package")
+    figure = object_plots.plot_theory(displays, schema)
     try:
-        limited = figure.axes[3 * row + 1]
-        labels = {text.get_text() for text in limited.texts if text.get_text().isdigit()}
-        assert labels == {first["source"], first["target"]} and len(limited.patches) == 1
-        assert len(figure.axes[3 * (1 - row) + 1].patches) == (6 if row == 0 else 3)
+        assert len(figure.axes) == (2 if schema == "Package" else 1)
+        full_axis = figure.axes[-1]
+        assert {text.get_text() for text in full_axis.texts if text.get_text().isdigit()} == full_nodes
+        drawn_colors = object_drawn_edge_colors(full_axis)
+        assert drawn_colors == expected_colors
+        assert all(drawn_colors[edge] == to_rgba(object_plots.BACKGROUND)[:3] for edge in missing_from_programs)
+        assert Counter(drawn_colors.values()) == {
+            to_rgba(basic_plots.COLLECT)[:3]: 12,
+            to_rgba(basic_plots.DELIVER)[:3]: 12,
+            to_rgba(object_plots.BACKGROUND)[:3]: 30,
+        }
+        if schema == "Package":
+            paired_axis = figure.axes[0]
+            paired_nodes = {"".join(values) for values in product("02", repeat=3)}
+            paired_edges = {
+                (source, source[:index] + "2" + source[index + 1 :])
+                for source in paired_nodes
+                for index, value in enumerate(source)
+                if value == "0"
+            }
+            assert len(paired_nodes) == 8 and len(paired_edges) == 12
+            assert {text.get_text() for text in paired_axis.texts if text.get_text().isdigit()} == paired_nodes
+            assert object_drawn_edge_colors(paired_axis) == {
+                edge: to_rgba(basic_plots.DELIVER)[:3] for edge in paired_edges
+            }
+            assert paired_axis.get_position().x1 < full_axis.get_position().x0
+            assert tuple(figure.get_size_inches()) == (12, 6.6)
         assert displays == before
     finally:
         object_plots.plt.close(figure)
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
-def test_separate_object_maps_normalize_frequencies_within_each_row_without_mutating_input(monkeypatch, schema):
-    """每行各按本程序同源次数归一化，不能把整对行和展开行的频率累加。"""
-    package, batch = list(event_orders("Package")), list(event_orders("Batch"))
-    summary = synthetic_summary(
-        {"Package": [(package[0], 2), (package[2], 3)], "Batch": [(batch[0], 5), (batch[12], 7)]}
-    )
+def test_object_theory_only_needs_theoretical_edges_and_ignores_observed_data(complete_summary, schema):
+    """经验数据缺失或污染均不能改变理论图，也不能被绘图过程改写。"""
     displays = {
-        "full": object_maps.build_display_projection(summary, compressed=False),
-        "compressed": object_maps.build_display_projection(summary, compressed=True),
+        "full": object_maps.build_display_projection(complete_summary, compressed=False),
+        "compressed": object_maps.build_display_projection(complete_summary, compressed=True),
     }
-    before = deepcopy(displays)
-    levels = ("compressed", "full") if schema == "Package" else ("full",)
-    observed_rows = []
-    draw_graph = object_plots._draw_graph
 
-    def capture(ax, nodes, edges, positions, panel, theory, observed):
-        edges = list(edges)
-        if panel == 1:
-            observed_rows.append(edges)
-        draw_graph(ax, nodes, edges, positions, panel, theory, observed)
+    def signature(projections):
+        before = deepcopy(projections)
+        figure = object_plots.plot_theory(projections, schema)
+        try:
+            result = [
+                (
+                    axis.get_title(),
+                    [(text.get_text(), text.get_position()) for text in axis.texts],
+                    [(patch.get_gid(), patch.get_edgecolor(), patch.get_linewidth()) for patch in axis.patches],
+                )
+                for axis in figure.axes
+            ]
+            assert projections == before
+            return result
+        finally:
+            object_plots.plt.close(figure)
 
-    monkeypatch.setattr(object_plots, "_draw_graph", capture)
-    figure = object_plots.plot_comparison(displays, schema)
-    try:
-        assert len(observed_rows) == len(levels)
-        for level, observed_edges in zip(levels, observed_rows):
-            original_edges = [edge for edge in displays[level]["observed_edges"] if edge["schema"] == schema]
-            assert sum(edge["frequency"] for edge in original_edges if edge["source"] == "000") < 1
-            root_frequencies = {edge["target"]: edge["frequency"] for edge in observed_edges if edge["source"] == "000"}
-            if schema == "Package":
-                expected_root = {"200": 2 / 5, "020": 3 / 5} if level == "compressed" else {"100": 2 / 5, "010": 3 / 5}
-            else:
-                expected_root = {"100": 5 / 12, "010": 7 / 12}
-            assert root_frequencies == pytest.approx(expected_root)
-            outgoing = defaultdict(float)
-            for edge in observed_edges:
-                outgoing[edge["source"]] += edge["frequency"]
-            assert all(total == pytest.approx(1) for total in outgoing.values())
-            assert {edge_key(edge): edge["count"] for edge in observed_edges} == {
-                edge_key(edge): edge["count"] for edge in original_edges
-            }
-        assert displays == before
-    finally:
-        object_plots.plt.close(figure)
+    expected = signature(displays)
+    missing = deepcopy(displays)
+    for projection in missing.values():
+        for field in ("theoretical_nodes", "observed_nodes", "observed_edges"):
+            projection.pop(field)
+    assert signature(missing) == expected
+
+    polluted = deepcopy(displays)
+    for projection in polluted.values():
+        projection["observed_nodes"] = ["999"]
+        projection["observed_edges"] = [
+            {"source": "999", "target": "invalid", "schema": schema, "count": -1, "frequency": "invalid"}
+        ]
+    assert signature(polluted) == expected
 
 
 def test_object_redraw_only_needs_displays_and_preserves_both_programs_examples(tmp_path, complete_summary):

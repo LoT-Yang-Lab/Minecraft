@@ -4,6 +4,7 @@
 逐题比较、固定分母覆盖曲线、共同进度投影和一条示例轨迹的数据。
 交互读取 steps 的物理动作与进度变化，区域归属和边界读取实际 region_calls；不读理论图补经验边。
 先逐题保留位置与执行上下文进行比较，再在显示层聚合进度；两种覆盖范围不能混用。
+本分析包含 B=1 局部贪心的策略支持检查，暂不支持更大束宽或无剪枝执行。
 """
 
 import argparse
@@ -356,6 +357,10 @@ def rebuild_analysis(data_dir):
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     room_map = RoomMap(shared["layout"])
     settings = shared["configuration"]
+    execution_path = data_dir / "execution_configuration.json"
+    execution = json.loads(execution_path.read_text(encoding="utf-8")) if execution_path.exists() else settings
+    if settings.get("beam_width", 1) != 1 or execution.get("beam_width", 1) != 1:
+        raise ValueError("Location 认知地图分析仅适用于 beam_width=1；暂不支持更大束宽或不剪枝搜索")
     navigator = SpatialMDP(room_map, settings["gamma"], settings["arrival_reward"])
     with (data_dir / "tasks.jsonl").open(encoding="utf-8") as task_file:
         tasks = {
@@ -423,6 +428,8 @@ def rebuild_analysis(data_dir):
         # 第4步按任务连续写入，groupby 读到同一道题的所有重复局；理论文件保持同一任务顺序。
         for task_index, (task_id, group) in enumerate(groupby(map(json.loads, logs), key=lambda row: row["task_id"])):
             trials, problem = list(group), tasks[task_id]
+            if any(trial.get("beam_width", 1) != 1 for trial in trials):
+                raise ValueError("Location 认知地图分析仅适用于 beam_width=1；执行日志包含其他束宽")
             domain = Domain(problem.matches, room_map)
             empirical = reconstruct_graph(problem, trials, room_map, domain)
             empirical_file.write(json.dumps(empirical, ensure_ascii=False, separators=(",", ":")) + "\n")

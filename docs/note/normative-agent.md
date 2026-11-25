@@ -116,7 +116,8 @@ BaseAgent 创建各实例自己的 Representation，保存成本、随机流、�
 执行 Navigate／Pickup／Deliver 及其物理反馈，并提供读取给定图的通用束搜索；
 它不定义 CollectItem／DeliverItem，也不默认组合导航与交互。
 BasicAgent 加入这两个取送程序、抽象认知图与具体目标绑定，并继承无学习终局结算。
-Basic 的搜索节点包含物品进度与玩家位置；构建每条宏边时立即使用 SR 计算并保存其期望成本。
+三类 Agent 的搜索节点均包含物品进度与玩家位置；构建每条宏边时立即使用 SR 计算并保存其期望成本，
+再调用 BaseAgent 的同一按层束搜索，差异由各自建图约束与搜索终点表达。
 Object 与 Location 复用内部取送子程序，覆盖顶层选择并保留各自 Q 更新；其可独立选择的程序仍为 Package／Batch 和 WorkInRegion，
 继承内部子程序不增加顶层 CollectItem／DeliverItem 选项。子类通过 `_plan()` 明确给出下一段绑定动作。
 Representation 只提供符号与空间知识，环境只执行真实动作。
@@ -396,6 +397,15 @@ $$
 
 The region binding remains fixed until no room in the region has current work. Regional return permits another program selection unless the trial goal already holds. A destination whose item is still uncollected contributes no current delivery work; collecting that item later may require revisiting a previously cleared room or region. Navigation within a regional call follows [Section 1.3](#13-mdp).
 
+**当前 Python 的规划与执行边界。** LocationAgent 在选定区域后构建单次取送图，
+节点同样为 `(进度元组, 玩家位置)`，每条边为区域内目标的一次 CollectItem 或 DeliverItem，
+并在建边时保存该区域导航规则下的 SR 成本。构造参数 `beam_width=1` 控制共用束搜索。
+区域调用开始时没有房间承诺，首次成功交互才确定房间；该房间仍有动态 HasWork 时，
+后续交互目标必须留在该房间，清空后才允许选择本区域其他房间。
+搜索终点为任务目标 \(G\) 或所选区域已无当前工作；初始物品位置、目的地位置与进度足以推得本调用可产生的工作，
+但区域返回条件仍按每个后继状态的动态 HasWork 判定，不把当前候选目标固定为完成清单。
+每次真实取或送完成后重建图、重新搜索并只执行首边；区域未清空时保留当前区域，不重新按 Q 选择区域。
+
 ### 2.2 Successor representation
 
 SR summarizes future multistep state visits within a navigation domain $R$: the whole map ($R=\mathrm{all}$) or a task region. Here $R$ indexes the active domain; a regional approach uses the whole-map SR until entry, as specified by $R_t$ in [Section 1.3](#13-mdp). Let $\mathcal A_{\rm nav}(z;R)$ contain the traversable directions that keep movement within this domain, and let $\mu_R$ choose uniformly among them. On the domain's tiles,
@@ -443,7 +453,7 @@ Navigate returns on arrival, after which the program executes its specified Pick
 
 ### 2.3 Cognitive map
 
-**认知图描述由任务规则和 Agent 程序库决定的程序边界状态连接。** 对当前 Basic 实现，
+**认知图描述由任务规则和 Agent 程序库决定的程序边界状态连接。** 对当前三类 Agent 的运行搜索图，
 节点为 \(v=(x,z)\)，其中 \(x=(p_A,p_B,p_C)\) 是物品进度，\(z\) 是玩家格子。
 进度 0、1、2 分别表示 Uncollected、Carrying、Delivered。
 每条边是绑定对象的 \(\mathsf{CollectItem}(i)\) 或 \(\mathsf{DeliverItem}(i)\)，
@@ -461,37 +471,46 @@ Navigate returns on arrival, after which the program executes its specified Pick
 搜索图已经区分空间位置，成本由相应源节点的进度、位置和任务布局确定。
 
 Object-oriented 与 Location-oriented 还受其所选程序、未完成子任务和对象／房间承诺约束；
-Object-oriented 的两个运行图也采用上述带位置、带权值的邻接表。
+Object-oriented 的两个运行图及 Location-oriented 的区域内运行图均采用上述带位置、带权值的邻接表。
 Package／Batch 每边均完成一次取或送，分别通过上述程序约束限定完整事件顺序。
-下表区分运行图与用于汇总的进度显示投影；
-Location-oriented 的既有执行和图分析规则不变。
+Location-oriented 每边也只完成一次取或送，通过区域内目标及房间承诺限定合法顺序，
+搜索到区域无动态 HasWork 或任务目标。下表区分运行图与用于汇总的进度显示投影；
+既有 Location 区域调用显示图不等同于当前单次交互搜索图，本轮未重新生成该图或批量分析。
 
 | Agent | Cognitive-map structure in the delivery task |
 |---|---|
 | **Basic** | 标准三物品任务的**进度投影为 27 个节点、54 条 CollectItem／DeliverItem 边**；实际搜索图还区分玩家位置，其大小由本题可达状态决定。 |
 | **Object-oriented** | 两程序分别构建保留位置的单次交互图。标准Package运行图 **25节点／27边**，进度投影 **20节点／24边**，另可仅作显示压缩为Paired **8节点／12边**；Batch运行图 **25节点／36边**，进度投影 **15节点／24边**。 |
-| **Location-oriented** | **17 displayed call-boundary progress nodes and 27 regional-call edges** for the cyclic layout illustrated below. Each edge completes one WorkInRegion call. |
+| **Location-oriented** | 运行图保留位置，每边为一次 CollectItem／DeliverItem；下方循环布局的既有区域调用显示投影有 **17 个调用边界进度节点、27 条区域调用边**，每条显示边跨越完整 WorkInRegion 调用。该显示规模不是单次交互搜索图的规模。 |
 
 Basic 的每条宏边在执行时展开为导航和一次交互。
-Object-oriented 的Expanded显示图保留每次真实取送边界；Package的Paired显示边跨越同件取送两个内部宏动作，
-仅是图的压缩显示，不进入搜索。Package的Paired／Expanded上下两排各有Theory／Observed／Difference三列；
-Expanded及Batch均以蓝色表示CollectItem（0→1）、橙色表示DeliverItem（1→2），观察边只来自真实交互。
+Object-oriented 主图只显示理论。Package为一行两列，左侧Paired面板有8节点／12条橙色边，每边跨越同件取送两个内部宏动作，
+仅是图的压缩显示，不进入搜索；右侧Expanded面板突出20个活跃节点／24条合法边。
+Expanded及Batch单面板均以完整基础规则的27节点／54条单次交互边为背景，
+Batch突出15个活跃节点／24条合法边；蓝色表示CollectItem（0→1），橙色表示DeliverItem（1→2）。
+浅灰节点与边表示基础规则允许、当前程序未启用的部分，不表示观察匹配或缺失。
+绘图仅使用已保存的理论边，观察与差异分析数据继续保留，主图不展示。
+Location 第1步主图为一行三列：左列在27节点／54边的浅灰基础背景上突出本题全部合法C／D子图，Collect蓝色、Deliver橙色；
+中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
+右列为完整WorkInRegion区域调用理论图，使用相同区域配色。三列均显示全部合法理论边，不读取实际路径。
 Basic 图按进度合并位置后得到用于跨任务汇总的纯进度投影，27／54 是此投影的规模。
 实际搜索使用含位置的节点和 SR 边成本；其他程序的压缩步骤仍保留其执行含义。
 成本定义见 [Section 3.2](#32-planning)。
 
-**Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The counts apply to the illustrated layout. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
+**区域调用显示图。** 节点记录调用边界的进度；每条边包含接近导航及内部所有房间调用，直到该区域无当前工作。
+其时间尺度跨越多条运行搜索边，节点和边数只适用于既有图示布局；图未因本次搜索实现调整而重绘。
+运行时位置仍参与搜索节点和成本计算；布局与可达性细节见图注。
 
 **Action schemas alone.** Without program refinements, applicable ground Navigate, Pickup and Deliver actions directly connect task states. Position remains explicit: Navigate changes the agent's cell while preserving item progress; Pickup and Deliver change progress only at their required interaction cells. This defines a transition graph without imposing a choice policy or compulsory interaction.
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**图：任务状态与认知图。** **A，左侧**，只使用基础 schema 的局部任务状态图把三个格子与 A 的三种进度组合，B/C 保持未取；蓝色双向箭头是 Navigate，另外两类箭头是在指定格子执行的 Pickup 和 Deliver。**B，右侧**，显示三类程序库下的进度投影；Basic 的实际搜索图还包含玩家位置，图中按进度合并了这些位置。箭头均指向进度增加的方向。Object 边是 Package 或 Batch 内部片段，Location 边跨越一次完整 WorkInRegion 调用，因此时间尺度不同。节点为白色圆点，边颜色按图例区分动作或程序。参见[完整图注与核验记录](figures/cognitive-map-comparison-caption.md)。
+**图：任务状态与认知图。** **A，左侧**，只使用基础 schema 的局部任务状态图把三个格子与 A 的三种进度组合，B/C 保持未取；蓝色双向箭头是 Navigate，另外两类箭头是在指定格子执行的 Pickup 和 Deliver。**B，右侧**，显示三类程序库下的进度投影；三类 Agent 的实际搜索图均包含玩家位置，显示图省略位置。箭头均指向进度增加的方向。Object 边是 Package 或 Batch 内部片段，Location 显示边跨越一次完整 WorkInRegion 调用，与其单次 C／D 运行搜索边的时间尺度不同。本轮未重绘此图。节点为白色圆点，边颜色按图例区分动作或程序。参见[完整图注与核验记录](figures/cognitive-map-comparison-caption.md)。
 
 ## 3. Agent computation
 
 Learning updates program values for Object-oriented and Location-oriented; Basic does not learn. Q governs program selection; policy-evaluated costs govern search.
-默认束宽 \(B=1\) 下，Basic／Package／Batch均比较下一次取或送的成本；Location-oriented保持其区域内选择规则。
+默认束宽 \(B=1\) 下，Basic／Package／Batch／Location-oriented 均在各自程序约束内比较下一次取或送的成本。
 
 ### 3.1 Learning
 
@@ -544,7 +563,7 @@ Values start at $Q_1(g)=0$ and persist across trials and blocks within a trainin
 
 All agents search the [cognitive map](#23-cognitive-map) using **cost-ordered beam search**.
 
-**搜索成本。** 对一个固定任务，设Basic／Package／Batch搜索边 \(e:(x,z)\to(x',z')\)，
+**搜索成本。** 对一个固定任务，设 Basic／Package／Batch／Location-oriented 的搜索边 \(e:(x,z)\to(x',z')\)，
 其中任务配置给出物品、目的地位置和配对，\(z'\) 是该宏动作绑定的目标格子。
 建边时按 Section 2.2 的 SR 导航策略预测移动步数，并加上末尾一次取／送交互，得到
 
@@ -565,10 +584,15 @@ $$
 有限束宽的筛选粒度已改变，不能据此认为 \(B=1\) 的行为不变。
 Package若需在选择取件对象时考虑后续送达成本，应增大束宽；默认 \(B=1\) 只比较下一次边的成本。
 
-**搜索算法。** Basic／Object-oriented 的每条候选记录为 \((v,\pi,C)\)：当前图节点、
+**Location 的合法边与终点。** 只生成交互目标位于当前区域的边；已有房间承诺且该房间仍有 HasWork 时，
+只允许该房间的边，否则可选择本区域任一有工作的房间。调用开始时不预先承诺房间；
+搜索中的首次交互后按其目标房间继续展开，真实执行在该交互成功后建立承诺。
+每个后继状态重新计算 HasWork，包含取件后新启用的送件工作；任务目标 \(G\) 或区域无当前工作时停止展开。
+
+**搜索算法。** 三类 Agent 复用 BaseAgent 的同一束搜索，每条候选记录为 \((v,\pi,C)\)：当前图节点、
 已选宏动作序列和累计成本；玩家位置已包含在节点 \(v\) 中，无须另外传递位置上下文。
 初始节点来自当前真实进度与位置，累计成本为 0。以搜索图边数作为深度，
-其中Basic／Package／Batch的一边均包含一次交互。
+其中 Basic／Package／Batch／Location-oriented 的一边均包含一次交互。
 每一轮展开当前层的全部活跃候选，沿图中的带权边生成下一层候选，累计成本为
 
 $$
@@ -581,15 +605,16 @@ $$
 刚到达目标的候选也先参与所在层的筛选；被保留的目标路径单独收集，
 不再扩展，也不与后续层的活跃候选竞争束宽；
 搜索结束后返回已收集目标路径中累计成本最低者。
-Basic 与 Object-oriented 搜索到 \(G\)；Location-oriented 搜索到当前区域返回或 \(G\)。
-执行找到的计划的第一条边；Basic／Package／Batch在每次真实取或送完成后都重新建图与规划，
-下一次导航和交互根据当前真实反馈绑定。
+Basic 与 Object-oriented 搜索到 \(G\)；Location-oriented 搜索到 \(G\) 或当前区域无动态 HasWork。
+三类 Agent 均只执行找到的计划的第一条边，在每次真实取或送完成后重新建图与规划，
+下一次导航和交互根据当前真实反馈绑定。Location 的区域尚未清空时不重新选择区域；
+区域返回仅触发下一次区域选择，Q 仍保持整局冻结。
 同一节点的不同到达路径分别保留，不增加按节点去重的 visited 规则。
 
 默认 \(B=1\) 对应当前图边尺度上的局部成本选择；有限束宽不保证全局最优。
 \(B=\infty\)（Python 的 `beam_width=None`）表示在当前有限有向无环图上按层不剪枝，
 收集各深度的合法目标路径后选取累计成本最低者，因此仍可作为本任务的全局最优比较。
 
-**执行日志的尺度。** Object的 `decisions` 每次实际CollectItem／DeliverItem各记一条，
+**执行日志的尺度。** Object／Location 的 `decisions` 每次实际 CollectItem／DeliverItem 各记一条，
 候选 `cost` 就是该搜索边的单段SR成本，不再重复保存 `search_cost`。
 每次决策均为新搜索，保留 `replanned=True`；`planning` 保存最近完整计划。

@@ -205,7 +205,7 @@ BasicAgent 加入 CollectItem／DeliverItem、带权认知地图构建和 Naviga
 在开局及每次成功交互后调用共用搜索。
 Object／Location 复用这些内部取送子程序，并覆盖自己的顶层 `_plan()` 和合法展开；
 其独立可选程序仍分别只有 Package／Batch 和 WorkInRegion，继承不增加顶层 CollectItem／DeliverItem 选项。
-Basic 与 Object 已使用各自的带权图调用共用搜索；Location 仍使用现有的下一段成本选择。
+三类 Agent 均用各自的带权图调用同一共用搜索；差异由合法建图规则和目标节点集合表达。
 
 三个子类通过 `refinements(state, context)` 枚举允许的展开，通过 `_plan(state)` 选择一段绑定动作列表，保留自身程序约束。
 BaseAgent 不默认选择具体程序；`_plan()` 必须由子类实现。Basic 直接使用基类的无学习终局结算，
@@ -224,7 +224,7 @@ Object／Location 分别管理程序选择、Q 和学习上下文，并实现自
 | `search(graph, start, goals, beam_width=1)` | 按宏动作深度逐层束搜索，累加 SR 边成本，返回 `path` 四元边元组列表和总 `cost`，不执行动作 |
 | `finish_trial(learn=True)` | 基类只做无学习终局结算；Object／Location 按各自规则更新，重复调用不重复学习 |
 
-搜索按图边数分层：Basic／Package／Batch的一边均是一次CollectItem或DeliverItem。
+搜索按图边数分层：Basic／Package／Batch／Location 的一边均是一次 CollectItem 或 DeliverItem。
 一轮展开当前层全部非目标候选路径，合并下一层的所有候选，
 再按累计 SR 成本保留最低的 `beam_width` 条路径，不混合不同深度剪枝。
 `heapq` 只用于同层选取前 B 条；并列按相对容差 `1e-12`、绝对容差 0 判定并均匀随机。
@@ -258,7 +258,6 @@ Basic 继承基础动作执行方法与无学习结算；取送目标和程序�
 | `work_targets(state)` | 根据 Domain 的基础候选组织 CollectItem／DeliverItem 目标；Location 另附加房间与区域 |
 | `refine(domain, state, target)` | 静态方法：将一个取送目标展开为 Navigate＋Pickup／Deliver 的绑定动作列表；只查询，不抽样、不修改状态或日志 |
 | `build_cognitive_map(state)` | 从实际当前状态展开可达的“进度＋玩家位置”节点；每条宏边构建时立即计算 SR 成本，返回带权邻接表 |
-| `choose_target(state, candidates, region="all")` | Location 仍使用的局部成本选择；选择后交给 `_start_work`，Basic／Object 的图搜索不调用它 |
 | `_start_work(state, candidates, selected)` | 私有共同入口：接收已经选定的目标，统一设置执行上下文、调用 `refine` 并记录 `decisions`，不重新选择目标 |
 
 运行时认知地图采用邻接表，节点是 `(进度元组, 玩家位置)`，
@@ -341,6 +340,19 @@ Package原成对搜索版本的执行与策略支持结果须按单次交互规�
 首目标决定目标房间，第一次成功交互才建立房间承诺。房间当前工作清空后才能换房间；
 区域工作清空后返回顶层。新取件可以重新激活旧房间／旧区域的送件工作。
 
+构造参数 `beam_width=1` 设置束宽；Location 与 Basic／Object 复用 `BaseAgent.search`。
+运行图节点为 `(进度元组, 玩家位置)`，每条边为一次 CollectItem 或 DeliverItem，
+并在建边时保存按当前区域导航规则计算的 SR 单段成本，包含导航和末尾一次交互。
+图只允许区域内的交互目标；区域调用开始时没有房间承诺，首次交互后沿其目标房间展开，
+该房间仍有动态 HasWork 时必须先清空，再选择本区域其他房间。
+实际承诺由首次成功交互建立，导航途中不提前改变房间承诺。
+
+搜索终点为任务目标或当前区域无动态 HasWork；后继进度决定当前可取件与可送件工作，
+取件新启用的区域内送件也必须处理，不能仅把建图起点的候选当作固定完成清单。
+初始物品位置、目的地位置和进度足以推得本次调用内可产生的工作，终点仍用动态 HasWork 表达。
+每次成功交互后从真实状态重新建图与搜索，`planning` 保存完整计划，只执行首边；
+区域未清空时保留当前区域，不重新按 Q 选择。候选日志的 `cost` 是对应单条搜索边的成本。
+
 `region_calls` 保存每次调用的 `[start_step,end_step)` 区间，从接近区域前开始。
 终局按这些区间累计真实反馈，同区域回访先累加、每个使用过的区域只更新一次：
 
@@ -399,9 +411,10 @@ Agent 独立保存 `decisions`、`action_schemas`，学习型 Agent 另存顶层
 
 批量首次顺序仍为 **3→2→4→5→6**，已有任务可直接从 2 开始重算。
 理论图保留全部合法展开，经验图用物理动作与进度变化恢复交互。Object 的经验程序仍按真实完整事件序列辨认。
-Object 按程序分别画进度投影：Package上排Paired为8节点／12边，只在显示时合并同件取送；
-下排Expanded为运行图的单次交互进度投影20节点／24边。
-Batch保持单次取或送的15节点／24边。Expanded与Batch均用蓝色CollectItem（0→1）、橙色DeliverItem（1→2）。
+Object主图只画理论：Package为一行两列，左侧Paired为8节点／12条橙色边，只在显示时合并同件取送；
+右侧Expanded在完整基础规则27节点／54边背景上突出Package的20个活跃节点／24条合法边。
+Batch为单面板，在相同背景上突出15个活跃节点／24条合法边。Expanded与Batch均用蓝色CollectItem（0→1）、橙色DeliverItem（1→2）；
+浅灰节点与边表示基础规则允许、当前程序未启用的部分，不表示观察匹配或缺失。
 Location 从真实调用日志读取区域身份和边界，并用该区间的物理转移与反馈恢复经验边。
 离线理论文件不参与行为采样，也不能填补经验图中的缺失边。
 
@@ -423,18 +436,24 @@ Object 图片分别写入 `figures/object_agent/package/`、`batch/`，每个目
 保存各自完整位置带权图及主 CLI 束宽的真实轨迹；最优性限于对应程序约束。
 默认任务与Basic的不对称示例相同，主束宽默认1；固定程序对照要求beta>0，默认不学习。
 示例数据分别保存在 `data/object_delivery_run/package/`、`batch/`，包括执行日志、比较JSON和 `search_graph.json`。
-第6步只读取 `display_projections.json`，Package画Paired／Expanded两行，Batch保持单行；
-每行均为 Theory／Observed／Difference 三列，观察展开边来自已有真实交互投影，不由理论补出。
-它不读取首题轨迹，也不覆盖第1步的搜索图与轨迹。
-认知图按实际程序汇总批量3,000局；搜索图与轨迹属于单题示例，两种数据范围分开。
-Location 图片目录仍保留 `task_trajectory.png` 与 `cognitive_map.png`，认知图两行分别是完整交互投影与区域调用投影。
+第6步调用 `plot_theory`，仅以 `display_projections.json` 中已保存的 `theoretical_edges` 作为程序图输入；
+不重算训练、真实执行或经验分析，也不覆盖第1步的搜索图与轨迹。
+观察与差异分析数据继续保留，主图不展示。认知图使用批量分析已保存的理论投影；搜索图与轨迹属于单题示例，两种数据范围分开。
+Location 图片目录仍保留 `task_trajectory.png` 与 `cognitive_map.png`。第1步单题认知图为一行三列：
+左列在27节点／54边的浅灰基础背景上突出本题全部合法C／D子图，Collect蓝色、Deliver橙色；
+中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
+右列为完整WorkInRegion区域调用理论图，使用相同区域配色。三列均显示全部合法理论边，不读取实际路径。
+第6步批量认知图仍以两行分别显示完整交互投影与区域调用投影。
+区域调用投影的一条边跨越完整 WorkInRegion，时间尺度不同于当前运行图的一次 C／D 搜索边。
+本轮未重算 Location 批量认知图或重绘批量图片，既有批量图和覆盖数值不作为新搜索实现的验证结果。
 
 研究定义见 `docs/note/normative-agent.md`，其中说明了当前 Python 的谓词、动作绑定及执行上下文对应关系。
 程序选择、SR公式、奖励与学习规则仍按该文档执行。`.pddl` 文件仅保留为形式化参考，不由环境加载。
 
 ## 7. 结果核对
 
-当前配送流程通过257项测试。Object的独立枚举核对了Package的6种取送顺序、
+以下测试数量和批量结果为本次 Location 共用搜索改动前的既有核对记录。
+当时配送流程通过257项测试。Object的独立枚举核对了Package的6种取送顺序、
 Batch 的36种先取后送顺序，以及分段负载成本、部分初态与目标、重新规划边界。
 保持原1,000个任务的布局、配对和起点不变，按新 Object 规则重跑的3,000局全部完成，
 共120,537个物理步；18,000次取送决策的程序约束与策略支持审计全部通过，非法边为0。

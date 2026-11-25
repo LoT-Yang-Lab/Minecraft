@@ -18,7 +18,7 @@ Object 自己管理 Package／Batch 承诺和 Q 更新。
 | `step3_generate_tasks.py` | 生成任务、保存全程参数 | 默认地图、任务种子和执行参数 | `configuration.json`、`tasks.jsonl` |
 | `step4_collect_trials.py` | 真实执行 Agent，保存逐物理步日志 | 配置、任务 | `trials.jsonl.gz` |
 | `step5_reconstruct_map.py` | 从真实序列重建，再与理论图比较 | 配置、任务、日志、理论图 | `empirical_graphs.jsonl.gz`、`comparisons.json`、`summary.json`、`display_projections.json` |
-| `step6_plot.py` | 按程序分别绘制认知图，不运行 Agent | `display_projections.json` | `package/cognitive_map.png`、`batch/cognitive_map.png` |
+| `step6_plot.py` | 调用 `plot_theory`，按程序分别绘制理论认知图 | `display_projections.json` 的 `theoretical_edges` | `package/cognitive_map.png`、`batch/cognitive_map.png` |
 
 步骤2与4互相独立：理论图枚举程序允许的展开，并按当前带权搜索规则计算策略支持；真实执行不读取离线理论图。
 步骤5只根据真实动作与前后 `progress` 差分识别成功的 Pickup / Deliver，并从事件顺序推断程序；内部选择标签只用于另行核对。
@@ -101,16 +101,19 @@ Object 覆盖顶层选择，施加 Package／Batch 约束并完成程序学习�
 
 | 文件 | 生成入口 | 内容 |
 |---|---|---|
-| `cognitive_map.png` | 步骤6 | Package为Paired／Expanded两行，Batch为单行；每行Theory／Observed／Difference三列 |
+| `cognitive_map.png` | 步骤6 | 只画理论：Package为一行两列，左Paired、右Expanded，Batch为单面板 |
 | `example_search_graph.png` | 步骤1 | 本程序在示例任务上的完整位置带权搜索图、SR边成本与最优／B=1／B=10路径 |
 | `task_trajectory.png` | 步骤1 | 同一个任务、CLI主束宽的真实物理轨迹，默认B=1 |
 
-认知图按两种程序独立汇总。Package上排Paired为8节点／12边，仅显示压缩后的完整同件取送；
-下排Expanded才是运行图的进度投影20节点／24边，边为CollectItem（0→1）与DeliverItem（1→2）。
-Paired不代表运行搜索边；观察图中间边来自真实交互，不从理论图补造。
-Batch保持单行15节点／24边，一边完成一次取或送。经验边只来自真实序列，不拼接不同trial的片段。
-Expanded与Batch的理论／观察图用蓝色区分CollectItem、橙色区分DeliverItem；差异列仍用灰色、紫色和红色标注匹配、缺失与额外边。
-步骤6只读取 `data/object_cognitive_map/display_projections.json`，不再读取具体任务、首题首局日志或绘制合并图。
+Package为一行两列：左侧Paired显示压缩8节点／12条橙色边，每边跨越同件取送，不作为运行搜索边。
+右侧Expanded面板在完整基础规则的27节点／54条单次交互边上，突出Package合法的20个活跃节点／24条边。
+Batch为单面板，使用相同27节点／54边背景，突出Batch合法的15个活跃节点／24条边。
+两种单次交互视图均以蓝色表示CollectItem（0→1）、橙色表示DeliverItem（1→2）。
+基础背景枚举三个物品各为0／1／2的全部进度组合，仅连接单个物品的0→1或1→2；
+浅灰节点与边表示基础规则允许、当前程序未启用的部分，不表示观察匹配或缺失。
+步骤6通过 `plot_theory`，仅以 `data/object_cognitive_map/display_projections.json` 中已保存的 `theoretical_edges` 作为程序图输入；
+不重算训练、真实执行或经验分析，输出仍为 `figures/object_agent/{package,batch}/cognitive_map.png`。
+观察图与差异数据继续保存在分析文件中，主图不展示；经验边仍只来自真实序列，不拼接不同trial的片段。
 
 步骤1在同一个不对称任务上分别固定Package与Batch，保持Problem、成本和种子相同；
 各自真实执行B=1、B=10与不剪枝方案，每次宏动作后按程序规则继续或重新规划。
@@ -131,6 +134,6 @@ Expanded与Batch的理论／观察图用蓝色区分CollectItem、橙色区分De
 
 Batch B=1的开局计划为44步、成本4.4，真实闭环执行经重规划为43步、成本4.3，因此图和轨迹使用实际执行结果。
 本例Package的步数与原合并边版本恰好相同，不能据此认为B=1规则不变；搜索图与批量数据仍须按当前单次交互图重新生成。
-两张认知图来自批量3,000局按实际程序分组的汇总；其余四张图来自上述单题，数据范围不同。
+两张认知图读取批量分析中已保存的程序理论投影；其余四张图来自上述单题，数据范围不同。
 
 进度图完整覆盖，不代表每个具体任务的完整状态图完整覆盖。`summary.json` 同时保留逐任务完整状态覆盖、策略支持边覆盖、非法边及真实事件顺序频数。经验图不从理论补边。

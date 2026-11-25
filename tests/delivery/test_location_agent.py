@@ -103,7 +103,8 @@ def test_room_commitment_starts_after_first_interaction_and_clears_new_delivery(
     env, agent = make_env(state), LocationAgent(MAP)
     a, b, c = (state["item_positions"][item] for item in "abc")
     goala = state["target_positions"]["goala"]
-    predicted = {a: 1, b: 2, c: 3}
+    predicted = {position: 20 for position in state["target_positions"].values()}
+    predicted.update({a: 1, b: 2, c: 3})
     forecast = Mock(side_effect=lambda target, region: np.full(90, predicted[target], dtype=float))
     monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
     action = act(agent, env)
@@ -248,9 +249,10 @@ def test_zero_step_navigation_still_charges_both_interactions_using_pre_action_l
     assert [record.cost for record in env.history] == pytest.approx([0.2, 0.5])
 
 
-def test_q_is_frozen_across_region_returns_then_all_used_regions_update_once():
+@pytest.mark.parametrize("beam_width", [1, 10, None])
+def test_q_is_frozen_across_region_returns_then_all_used_regions_update_once(beam_width):
     state = room_task(["L1", "L4", "L7"], ["L4", "L7", "L1"])
-    env, agent = make_env(state, item_cost=0.2), LocationAgent(MAP, alpha=0.25, item_cost=0.2)
+    env, agent = make_env(state, item_cost=0.2), LocationAgent(MAP, alpha=0.25, item_cost=0.2, beam_width=beam_width)
     agent.q[:] = [100, 50, 0]
     before = agent.q.copy()
     run_trial(agent, env)

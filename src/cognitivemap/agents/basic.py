@@ -5,8 +5,6 @@ _start_work 将选定结果展开为基础动作。
 基础动作的逐步执行、真实反馈与完成判断由 BaseAgent 负责。
 """
 
-import numpy as np
-
 from .base import BaseAgent
 
 
@@ -114,8 +112,8 @@ class BasicAgent(BaseAgent):
     def _start_work(self, state, candidates, selected):
         """将已选程序交给基础执行器，同时保存本次取送绑定与决策记录。
 
-        这里不再选择目标，也不再次搜索。Basic/Object 的搜索结果与 Location
-        的受约束选择都从此处进入同一套 Navigate 加交互执行流程。
+        这里不再选择目标，也不再次搜索。三个 Agent 的搜索结果都从此处
+        进入同一套 Navigate 加交互执行流程。
         """
         # 将宏动作绑定到具体位置，再展开为 Navigate 和一次取／送。
         self.program = selected["program"]
@@ -152,7 +150,7 @@ class BasicAgent(BaseAgent):
         interaction = domain.ground(interaction_name, target["item"], destination_cell)
         return [navigation, interaction]
 
-    # 合法候选查询与派生 Agent 复用的局部选择。
+    # 合法候选查询，供细化枚举与派生 Agent 复用。
     def work_targets(self, state):
         """将基础交互候选组织为取送子程序；这些程序从 Basic 层才开始定义。"""
         # Domain 负责给出合法的取／送交互，这里只转换为 Basic 的程序候选。
@@ -170,34 +168,3 @@ class BasicAgent(BaseAgent):
     def refinements(self, state, context=None):
         """返回所有合法取送工作的两个 schema 展开；不按贪心删去理论候选。"""
         return [self.refine(self.representation.domain, state, target) for target in self.work_targets(state)]
-
-    def choose_target(self, state, candidates, region="all"):
-        """供 Location 使用：在它允许的目标中选择并启动一段工作。
-
-        只负责当前候选的 SR 成本比较，并列均匀随机；绑定、展开和记录统一
-        交给 _start_work。Basic/Object 的 _plan 使用完整搜索，不调用此方法。
-        """
-        # 1. 对当前允许的每个候选，估计导航加一次交互的 SR 成本。
-        load = sum(value == 1 for value in state["progress"].values())
-        scored = []
-        for target in candidates:
-            cost = self.representation.mdp.expected_cost(
-                state["player_pos"],
-                target["target"],
-                step_cost=self.step_cost,
-                item_cost=self.item_cost,
-                load=load,
-                region=region,
-                interaction_steps=1,
-            )
-            scored.append({**target, "cost": float(cost)})
-        # 2. 找到成本最小的全部候选，并列时等概率选择一个。
-        costs = np.array([candidate["cost"] for candidate in scored])
-        minimum_cost = costs.min()
-        tied = np.isclose(costs, minimum_cost, rtol=1e-12, atol=0)
-        best_indices = np.flatnonzero(tied)
-        selected_index = int(self.rng.choice(best_indices))
-        selected = scored[selected_index]
-
-        # 3. 复用同一套绑定和记录流程，不在执行阶段再次改变选择。
-        return self._start_work(state, scored, selected)

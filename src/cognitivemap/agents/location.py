@@ -1,4 +1,8 @@
-"""位置导向Agent：区域和房间承诺属于Agent，环境只执行普通物理动作。"""
+"""位置导向 Agent：按 Q 选区域，在受区域和房间约束的图上搜索取送顺序。
+
+搜索图和 Basic/Object 使用相同的节点、单次取送边及通用束搜索。
+区别是只展开选定区域的工作，并以区域清空或整个任务完成为终点。
+"""
 
 from copy import deepcopy
 
@@ -8,15 +12,24 @@ from .basic import BasicAgent
 
 
 class LocationAgent(BasicAgent):
-    """复用 Basic 的取送子程序；按共享 Q 选择区域并逐房间完成当前工作。"""
+    """按共享 Q 选择区域，以受约束的取送搜索逐房间完成当前工作。"""
 
     PROGRAMS = ("R1", "R2", "R3")
 
     def __init__(
-        self, room_map, gamma=0.9, arrival_reward=1.0, alpha=0.1, beta=1.0, seed=0, step_cost=0.1, item_cost=0.0
+        self,
+        room_map,
+        gamma=0.9,
+        arrival_reward=1.0,
+        alpha=0.1,
+        beta=1.0,
+        seed=0,
+        step_cost=0.1,
+        item_cost=0.0,
+        beam_width=1,
     ):
         """复用三基础schema和SR，额外维护三个跨任务区域价值。"""
-        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost)
+        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost, beam_width)
         if not 0 <= alpha <= 1 or not np.isfinite(beta) or beta < 0:
             raise ValueError("alpha须在0到1之间，beta须为有限非负值")
         self.alpha, self.beta = alpha, beta
@@ -83,8 +96,89 @@ class LocationAgent(BasicAgent):
         ]
         return [self.refine(self.representation.domain, state, target) for target in targets]
 
+    def build_cognitive_map(self, state, region=None):
+        """构建一次区域调用的加权图，不选择区域或改变真实执行上下文。
+
+        节点为 (进度元组, 玩家位置)，边为 (程序, 物品, 后继节点, 成本)。
+        起点继承当前有效房间承诺；其余节点的位置就是刚成功交互的房间，
+        可直接推得房间承诺，因此无须把房间重复存入节点。
+        每个假设节点都重新计算工作，取件新开启的本区交付也必须完成。
+        满足整个任务目标或区域已无工作时停止展开，所有叶节点都是终点。
+        """
+        # 1. 区域由顶层选择或调用方显式给出；建图本身不采样、不更新 Q。
+        if region is None:
+            region = self.region
+        if region not in self.PROGRAMS:
+            raise ValueError("建图前须先选择区域，或显式指定 R1、R2、R3")
+        problem = self.representation.problem
+        room_map = self.representation.mdp.map
+        items = sorted(state["progress"])
+        start = (tuple(state["progress"][item] for item in items), state["player_pos"])
+        required = [(items.index(item), stage) for item, stage in problem.goal.items()]
+        initial_room = None
+        if region == self.region:
+            # 实际交互可能刚被 observe 接收、尚未进入下一次 _plan；查询时也
+            # 应使用其生效后的承诺，但不能提前提交上下文或关闭区域调用。
+            _, initial_room, _ = self._normalized_context(self.work_targets(state))
+        graph = {start: []}
+        pending = [start]
+
+        for node in pending:
+            progress, position = node
+            if all(progress[index] == stage for index, stage in required):
+                continue
+
+            # 2. 根据假设进度产生区域内当前能做的工作。区域外尚未取到的
+            # 物品，即使目的地在本区，也不会提前产生送件工作。
+            work = []
+            for index, item in enumerate(items):
+                stage = progress[index]
+                if stage == 2:
+                    continue
+                if stage == 0:
+                    program = "CollectItem"
+                    destination = state["item_positions"][item]
+                else:
+                    program = "DeliverItem"
+                    destination = state["target_positions"][problem.matches[item]]
+                room = room_map.cell_rooms[destination]
+                if room_map.room_regions.get(room) == region:
+                    work.append((index, program, item, destination, room))
+
+            # 3. 首次交互后建立房间承诺；房间清空才允许转到本区域其他房间。
+            # 起点可能仍处于接近区域的途中，不能仅凭当前位置提前承诺房间。
+            if node == start:
+                committed_room = initial_room
+            else:
+                committed_room = room_map.cell_rooms[position]
+            room_work = [target for target in work if target[4] == committed_room]
+            if room_work:
+                work = room_work
+
+            # 4. 区域无工作时不再建边。这既允许区域返回，也保留取件后只携带
+            # 但需到其他区域送达的终点，而不把目标误写成固定的全送达进度。
+            for index, program, item, destination, _ in work:
+                next_progress = list(progress)
+                next_progress[index] += 1
+                successor = (tuple(next_progress), destination)
+                cost = self.representation.mdp.expected_cost(
+                    position,
+                    destination,
+                    step_cost=self.step_cost,
+                    item_cost=self.item_cost,
+                    load=progress.count(1),
+                    region=region,
+                    interaction_steps=1,
+                )
+                graph[node].append((program, item, successor, cost))
+                if successor not in graph:
+                    graph[successor] = []
+                    pending.append(successor)
+        return graph
+
     def _plan(self, state):
-        """交互边界维护房间/区域承诺，再在允许目标中按下一段成本选择。"""
+        """交互后维护承诺，必要时按 Q 选区域，再搜索并执行首条取送边。"""
+        # 1. 仅在实际交互完成后更新房间/区域承诺；查询建图不关闭调用区间。
         if self._trial_q is None:
             self._trial_q = self.q.copy()
         targets = self.work_targets(state)
@@ -95,6 +189,7 @@ class LocationAgent(BasicAgent):
             call = self.region_calls[-1]
             call["end_step"], call["end_state"] = len(self.records), deepcopy(state)
         self.region, self.room, self._previous_region = region, room, previous
+        # 2. 区域返回后才重新选择；局内始终使用开局冻结的 Q。
         if self.region is None:
             available = [
                 region
@@ -122,11 +217,34 @@ class LocationAgent(BasicAgent):
                     end_state=None,
                 )
             )
-        candidates = [
-            t for t in targets if t["region"] == self.region and (self.room is None or t["room"] == self.room)
-        ]
-        plan = self.choose_target(state, candidates, region=self.region)
-        self.decisions[-1].update(region=self.region, room=self.room)
+        # 3. 搜索算法与其他 Agent 完全相同。区域清空或 G 都会停止图展开，
+        # 因此无出边节点就是本次区域调用的终点集合。
+        graph = self.build_cognitive_map(state)
+        items = sorted(state["progress"])
+        start = (tuple(state["progress"][item] for item in items), state["player_pos"])
+        goals = {node for node, edges in graph.items() if not edges}
+        self.planning = self.search(graph, start, goals, beam_width=self.beam_width)
+
+        # 4. 只执行找到的首条边。保留候选的房间/区域信息供执行日志使用；
+        # 下一次真实交互后重新建图，尚未清空的区域与房间仍保持承诺。
+        candidates = []
+        room_map = self.representation.mdp.map
+        for program, item, successor, cost in graph[start]:
+            room = room_map.cell_rooms[successor[1]]
+            candidates.append(
+                dict(program=program, item=item, target=successor[1], cost=cost, room=room, region=self.region)
+            )
+        first_program, first_item, first_node, first_cost = self.planning["path"][0]
+        selected = dict(
+            program=first_program,
+            item=first_item,
+            target=first_node[1],
+            cost=first_cost,
+            room=room_map.cell_rooms[first_node[1]],
+            region=self.region,
+        )
+        plan = self._start_work(state, candidates, selected)
+        self.decisions[-1].update(region=self.region, room=self.room, replanned=True)
         return plan
 
     def finish_trial(self, learn=True):

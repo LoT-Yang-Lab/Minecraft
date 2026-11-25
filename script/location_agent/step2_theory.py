@@ -4,10 +4,11 @@
 每题同时包含逐次交互的完整图和以整次区域调用为边的压缩图。
 完整图保留所有合法细化；B=1、冻结区域 Q 与 softmax 只标注策略概率和可达支持，
 不会把合法但当前贪心不选的分支删掉。因此应先运行3，再运行2。
+批量理论图的策略支持标注只适用于 B=1；单任务区域调用构图不受束宽限制。
 """
 
 import argparse
-from copy import deepcopy
+from copy import copy, deepcopy
 import gzip
 import json
 import numpy as np
@@ -21,6 +22,130 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import Domain, SpatialMDP
 from cognitivemap.environment import Problem, RoomMap
+
+
+def build_regional_call_map(agent, state=None):
+    """枚举当前单题所有完整 WorkInRegion 调用，返回可保存为 JSON 的图。
+
+    默认从绑定任务的初态开始，也可显式指定起始状态。完整节点保留进度和
+    玩家位置；仅在展示投影时合并同进度节点，不为投影边虚构唯一成本或概率。
+    每次区域调用直接读取区域认知图的全部叶节点，不进行搜索、采样或束剪枝，
+    因此不受 Agent 当前 beam_width 的限制；同时保留调用内部所有合法单次取送边。
+    """
+    problem = agent.representation.problem
+    initial = problem.initial_state
+    start_state = initial if state is None else state
+    items = sorted(initial["progress"])
+    start = (tuple(start_state["progress"][item] for item in items), start_state["player_pos"])
+    required = [(items.index(item), stage) for item, stage in problem.goal.items()]
+
+    # 浅拷贝只隔离调用上下文，继续共用原有任务、地图和 SR，不重新计算空间模型。
+    # 即使真实 Agent 正在同一区域工作，理论调用边界也没有任何房间承诺。
+    model = copy(agent)
+    model.region, model.room = None, None
+    regions = sorted(model.representation.mdp.map.region_cells)
+
+    def progress_id(progress):
+        """按固定物品顺序生成展示用进度字符串。"""
+        return "".join(map(str, progress))
+
+    def node_id(node):
+        """完整节点身份同时保留进度与玩家位置。"""
+        return f"{progress_id(node[0])}@{node[1]}"
+
+    nodes, pending, edges = {start}, [start], set()
+    interaction_edges = set()
+    for source in pending:
+        progress, position = source
+        if all(progress[index] == stage for index, stage in required):
+            continue
+
+        # 只从固定任务事实和节点进度恢复假设状态，不沿真实执行状态拼接分支。
+        # 尚未取件留在初始位置；携带物品无地图位置；已送达物品位于配对目标。
+        current = deepcopy(initial)
+        current["player_pos"] = position
+        current["progress"] = dict(zip(items, progress))
+        for item, stage in zip(items, progress):
+            if stage == 0:
+                current["item_positions"][item] = initial["item_positions"][item]
+            elif stage == 1:
+                current["item_positions"][item] = None
+            else:
+                current["item_positions"][item] = initial["target_positions"][problem.matches[item]]
+        for region in regions:
+            graph = model.build_cognitive_map(current, region=region)
+            # 单次取送边来自完整局部图，保留宏调用起点以区分不同调用上下文。
+            for interaction_source, outgoing in graph.items():
+                for program, item, target, _ in outgoing:
+                    interaction_edges.add((source, interaction_source, target, program, item, region))
+            for target, outgoing in graph.items():
+                # 没有本区工作时只有起点本身，不能把空调用画成自环。
+                # 其余叶节点均表示区域已清空或提前满足了任务目标 G。
+                if outgoing or target == source:
+                    continue
+                edges.add((source, target, region))
+                if target not in nodes:
+                    nodes.add(target)
+                    pending.append(target)
+
+    # 保留完整边界状态图，再单独合并进度投影；排序和去重不依赖遍历次序。
+    projected = {(progress_id(source[0]), progress_id(target[0]), region) for source, target, region in edges}
+    interaction_projected = {
+        (progress_id(source[0]), progress_id(target[0]), program, item, region)
+        for _, source, target, program, item, region in interaction_edges
+    }
+    observed = set()
+    for call in getattr(agent, "region_calls", []):
+        before, after = call.get("start_state"), call.get("end_state")
+        if before is None or after is None:
+            continue
+        observed.add(
+            (
+                progress_id(tuple(before["progress"][item] for item in items)),
+                progress_id(tuple(after["progress"][item] for item in items)),
+                call["region"],
+            )
+        )
+    return {
+        "task_id": problem.name,
+        "items": items,
+        "root": node_id(start),
+        "nodes": [
+            {"id": node_id(node), "progress": progress_id(node[0]), "position": node[1]} for node in sorted(nodes)
+        ],
+        "edges": [
+            {"source": node_id(source), "target": node_id(target), "region": region}
+            for source, target, region in sorted(edges)
+        ],
+        "projection": {
+            "nodes": sorted({progress_id(node[0]) for node in nodes}),
+            "edges": [
+                {"source": source, "target": target, "region": region} for source, target, region in sorted(projected)
+            ],
+        },
+        "interaction_projection": {
+            "nodes": sorted({node for source, target, _, _, _ in interaction_projected for node in (source, target)}),
+            "edges": [
+                {"source": source, "target": target, "program": program, "item": item, "region": region}
+                for source, target, program, item, region in sorted(interaction_projected)
+            ],
+        },
+        "interaction_edges": [
+            {
+                "source": node_id(source),
+                "target": node_id(target),
+                "call_source": node_id(call_source),
+                "program": program,
+                "item": item,
+                "region": region,
+            }
+            for call_source, source, target, program, item, region in sorted(interaction_edges)
+        ],
+        # 真实调用仅作独立对照，不参与上方理论节点或边的构造。
+        "observed_edges": [
+            {"source": source, "target": target, "region": region} for source, target, region in sorted(observed)
+        ],
+    }
 
 
 def _work(state, room_map, matches):
@@ -308,6 +433,8 @@ def generate_theory(data_dir):
     """
     shared = json.loads((data_dir / "configuration.json").read_text(encoding="utf-8"))
     settings = shared["configuration"]
+    if settings.get("beam_width", 1) != 1:
+        raise ValueError("Location 理论策略支持仅适用于 beam_width=1；暂不支持更大束宽或不剪枝搜索")
     navigator = SpatialMDP(RoomMap(shared["layout"]), settings["gamma"], settings["arrival_reward"])
     with (
         (data_dir / "tasks.jsonl").open(encoding="utf-8") as tasks,

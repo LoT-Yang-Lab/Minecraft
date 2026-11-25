@@ -68,6 +68,7 @@ Problem不持有地图；地图归属只保存在RoomMap，配对保存在Proble
 Domain 给出基础 Pickup／Deliver 候选；BasicAgent 把候选组织成 CollectItem／DeliverItem 目标，负责搜索图和程序展开。
 BaseAgent 只执行子类提供的基础绑定动作，不定义取送程序，也不自动将 Navigate 与交互组合。
 Object／Location 覆盖顶层选择，分别使用 Package／Batch 和 WorkInRegion 程序；继承内部子程序不增加其顶层可选项。
+三类 Agent 均构建带位置与 SR 边成本的图，调用 BaseAgent 的同一按层束搜索；差异由建图约束和搜索终点表达。
 Representation 不保存执行日志、随机流或 Q；程序 Q 更新仍由 Object／Location 实现。
 
 Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态。`facts(state)` 从观察生成不可变事实集合；
@@ -121,6 +122,9 @@ Batch的B=1实际43步、成本4.3，B=10与策略内最优均33步、成本3.3�
 
 `LocationAgent`按三个共享Q的softmax选择当前有工作的区域，区域内逐房间完成取送，再选择其他区域。
 导航在进入所选区域前使用全图SR，进入后使用该区域SR；房间清空后继续处理本区域，区域清空才返回顶层。
+区域内同样以 `(进度, 玩家位置)` 为搜索节点，每条边为一次 C／D 和已计算的 SR 成本，
+复用 BaseAgent 的按层束搜索，`beam_width` 默认1。调用开始时不承诺房间，首次成功交互后先清空该房间，才可换房间。
+只搜索本区域内的目标，终点为任务目标或区域无动态 HasWork；每次成功交互后重搜并只执行首边，区域未清空不重新选择区域。
 Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相加，各更新一次。
 
 ```bash
@@ -128,8 +132,13 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 /home/zzh/anaconda3/envs/CogMap/bin/python script/location_agent/step1_example.py --learn
 ```
 
-默认复用Object的参考示例任务，三个Q从0开始且不学习。数据保存在`data/location_delivery_run/`，
-任务轨迹图保存在`figures/location_agent/task_trajectory.png`；完整定义见[模块说明](src/cognitivemap/README.md#locationagent)。
+默认使用房间承诺示例：R1 的 L1、L3 开局同时有工作，先完成 L1，再转向 L3；三个 Q 从0开始且不学习。
+数据保存在`data/location_delivery_run/`，包括单任务交互与区域调用图`region_cognitive_map.json`。
+第1步生成同题的`figures/location_agent/task_trajectory.png`和`cognitive_map.png`。
+认知图为一行三列：左列在27节点／54边的浅灰基础进度图上突出本题全部合法区域／房间约束下的C／D子图，Collect为蓝色、Deliver为橙色；
+中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
+右列显示完整WorkInRegion区域调用理论图，使用相同区域配色。合法边均为等宽实线，主图不读取实际路径。
+完整定义见[模块说明](src/cognitivemap/README.md#locationagent)。
 
 ## 三个Agent的认知地图分析
 
@@ -141,7 +150,7 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 | Agent目录 | 默认任务与执行次数 | 共同进度投影理论结构 | 数据目录 |
 |---|---|---|---|
 | [basic_agent](script/basic_agent/README.md) | 1,000题×3次 | 27节点、54边 | `data/basic_cognitive_map/` |
-| [object_agent](script/object_agent/README.md) | 1,000题×3次 | Package显示压缩8/12、运行投影20/24；Batch15/24（节点/边） | `data/object_cognitive_map/` |
+| [object_agent](script/object_agent/README.md) | 1,000题×3次 | Package显示压缩8/12、运行投影20/24；Batch15/24；单次交互视图均有27/54基础背景（节点/边） | `data/object_cognitive_map/` |
 | [location_agent](script/location_agent/README.md) | 100题×10次 | 交互27节点/48边；区域调用17节点/27边 | `data/location_cognitive_map/cyclic/` |
 
 Basic在外围格子随机放置六个不同对象，固定玩家在L0中心，允许同房间。
@@ -150,6 +159,8 @@ Basic搜索图以`(进度, 玩家位置)`为节点，每条边直接保存SR期�
 Object使用相同采样规则和任务种子独立生成任务，不依赖Basic的执行记录；固定两个零Q、不学习。
 Location独立生成循环区域任务`a:R1→R2、b:R2→R3、c:R3→R1`，
 每区随机两个不同格子放物品与目的地；任务与执行种子均为20261119，固定三个零Q、不学习。
+上表 Location 数量来自既有分析：区域调用投影的一边跨越完整 WorkInRegion，
+与当前单次 C／D 搜索图的时间尺度不同。本轮未重新计算 Location 批量认知图或重绘图片。
 
 以Location完整分析为例：
 
@@ -165,7 +176,8 @@ python script/location_agent/step6_plot.py
 经验图只读取真实物理日志，不从理论图补边。不同任务的完整状态分别保存、分别比较；
 图中进度投影汇总同一批任务，不等同于某一个具体任务的完整状态图。
 
-已有Location默认1,000局全部完成，共同投影恢复27节点/48边和17节点/27边，缺失、额外及非法元素均为0。
+既有 Location 默认1,000局全部完成，共同投影恢复27节点/48边和17节点/27边，缺失、额外及非法元素均为0；
+这是本次共用搜索改动前的分析记录，不代表新实现已完成批量重算。
 其逐题策略可达完整状态边覆盖率另为64.46%和62.18%。
 现存Basic 3,000局全部完成，18,000次宏动作的SR成本选择审计全部通过；
 进度投影恢复27/27节点、54/54边。逐题完整位置图观察到8,585/55,000个节点、7,829/102,000条边；
@@ -177,14 +189,15 @@ Batch标准位置图25节点／36边、进度投影15节点／24边，合法完�
 
 Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，绘制进度投影的 Theory／Observed／Diff 三列。
 Basic 第1步更新同题搜索图与主运行轨迹，第6步只更新认知图，两者互不覆盖。
-Object 第6步只读取 `display_projections.json`：Package认知图上排为Paired显示压缩8节点／12边，
-下排Expanded为运行图的进度投影20节点／24边；每排均为 Theory／Observed／Difference 三列。
-展开图使用已有Package真实交互投影，蓝色CollectItem为0→1，橙色DeliverItem为1→2，不由理论补出观察边。
-Batch继续单行三列15节点／24边，同样以蓝色、橙色区分取、送。
+Object 第6步调用 `plot_theory`，只读取 `display_projections.json` 中已保存的 `theoretical_edges` 绘制理论图。
+Package为一行两列：左侧Paired显示压缩8节点／12条橙色边；右侧Expanded面板在27节点／54边的完整基础规则背景上突出20个活跃节点／24条合法边。
+Batch为单面板，在相同基础背景上突出15个活跃节点／24条合法边。单次交互边用蓝色表示CollectItem（0→1）、橙色表示DeliverItem（1→2）。
+浅灰表示基础规则允许、当前程序未启用的节点或边；观察与差异分析数据保留，主图不画，也不重新执行或分析行为。
 Object 第1步为同一任务生成两种程序各自的完整带权搜索图和真实轨迹，第6步不覆盖这些示例图。
 搜索图的最优路径只在对应程序约束内比较；B=1／B=10路径来自真实闭环执行，不以开局计划替代。
-这两张认知图汇总批量3,000局，搜索图和轨迹则来自单题示例，数据范围不同。
-Location 第6步仍绘制汇总认知图与首题首局的真实轨迹；第1步可独立显示固定地图示例。
+这两张认知图使用批量分析已保存的理论投影，搜索图和轨迹则来自单题示例，数据范围不同。
+Location 第1步绘制同题轨迹与单任务交互／区域调用认知图；第6步仍绘制批量汇总图。
+两入口默认图片同名；批量结果可用`--figure-dir figures/location_agent/batch`单独保存，避免覆盖当前例子。
 Location额外覆盖诊断归入`script/bak/`。
 
 当前保留的图片如下；Basic 共三张，Object 每种程序各三张，Location 两张：
