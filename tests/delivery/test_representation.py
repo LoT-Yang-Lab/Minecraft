@@ -25,6 +25,11 @@ from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, Step
 EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
 MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
 INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+START = INITIAL_STATE["player_pos"]
+PICKUP_A = INITIAL_STATE["item_positions"]["a"]
+TARGET_A = INITIAL_STATE["target_positions"]["goala"]
+TARGET_B = INITIAL_STATE["target_positions"]["goalb"]
+TARGET_C = INITIAL_STATE["target_positions"]["goalc"]
 DOMAIN = Domain({"a": "goala", "b": "goalb", "c": "goalc"}, MAP)
 AGENTS = (BasicAgent, ObjectAgent, LocationAgent)
 
@@ -56,19 +61,19 @@ def test_facts_expose_static_topology_pairings_and_mutually_exclusive_item_progr
     """事实是盘面的只读符号视图；背包无地图位置，房间归属具有区域闭包。"""
     initial = deepcopy(INITIAL_STATE)
     initial["progress"].update(b=1, c=2)
-    initial["item_positions"].update(b=None, c=61)
+    initial["item_positions"].update(b=None, c=TARGET_C)
     original = deepcopy(initial)
 
     facts = DOMAIN.facts(initial)
 
     assert isinstance(facts, frozenset)
     expected_locations = {
-        ("At", "agent", "c40"),
-        ("At", "a", "c19"),
-        ("At", "c", "c61"),
-        ("At", "goala", "c4"),
-        ("At", "goalb", "c64"),
-        ("At", "goalc", "c61"),
+        ("At", "agent", f"c{START}"),
+        ("At", "a", f"c{PICKUP_A}"),
+        ("At", "c", f"c{TARGET_C}"),
+        ("At", "goala", f"c{TARGET_A}"),
+        ("At", "goalb", f"c{TARGET_B}"),
+        ("At", "goalc", f"c{TARGET_C}"),
     }
     assert {fact for fact in facts if fact[0] == "At"} == expected_locations
     assert {fact for fact in facts if fact[0] == "Matched"} == {
@@ -88,9 +93,9 @@ def test_facts_expose_static_topology_pairings_and_mutually_exclusive_item_progr
         ("Delivered", "c"),
     }
     assert initial == original
-    initial["player_pos"] = 19
-    assert ("At", "agent", "c40") in facts and ("At", "agent", "c19") not in facts
-    assert ("At", "agent", "c19") in DOMAIN.facts(initial)
+    initial["player_pos"] = PICKUP_A
+    assert ("At", "agent", f"c{START}") in facts and ("At", "agent", f"c{PICKUP_A}") not in facts
+    assert ("At", "agent", f"c{PICKUP_A}") in DOMAIN.facts(initial)
 
 
 def test_action_schema_binds_parameters_and_additional_known_constants():
@@ -103,24 +108,24 @@ def test_action_schema_binds_parameters_and_additional_known_constants():
         delete_effects=frozenset({("Carrying", "?item")}),
     )
 
-    action = schema.ground("a", "c4", destination="goala")
+    action = schema.ground("a", f"c{TARGET_A}", destination="goala")
 
     assert isinstance(action, GroundAction) and not isinstance(action, ActionSchema)
-    assert action.name == "Deliver" and action.args == ("a", "c4")
+    assert action.name == "Deliver" and action.args == ("a", f"c{TARGET_A}")
     assert action.preconditions == frozenset({("Carrying", "a"), ("Matched", "a", "goala")})
-    assert action.add_effects == frozenset({("Delivered", "a"), ("At", "a", "c4")})
+    assert action.add_effects == frozenset({("Delivered", "a"), ("At", "a", f"c{TARGET_A}")})
     assert action.delete_effects == frozenset({("Carrying", "a")})
     assert ("Carrying", "?item") in schema.preconditions
-    assert str(action) == "Deliver(a,c4)"
+    assert str(action) == f"Deliver(a,c{TARGET_A})"
 
 
 def test_domain_binds_all_basic_actions_without_free_variables_and_deliver_checks_matching_destination():
     """Deliver 的隐藏目的地由当前配对确定，且仍显式检验目的地位置。"""
     domain = Domain({"a": "goalb", "b": "goala", "c": "goalc"}, MAP)
     initial = deepcopy(INITIAL_STATE)
-    initial["player_pos"] = 4
+    initial["player_pos"] = TARGET_A
     initial["progress"]["b"], initial["item_positions"]["b"] = 1, None
-    actions = [domain.ground("Navigate", "c4", "c19"), *domain.candidate_interactions(initial)]
+    actions = [domain.ground("Navigate", f"c{TARGET_A}", f"c{PICKUP_A}"), *domain.candidate_interactions(initial)]
     assert set(domain.schemas) == {"Navigate", "Pickup", "Deliver"}
     for action in actions:
         assert isinstance(domain.schemas[action.name], ActionSchema)
@@ -129,8 +134,8 @@ def test_domain_binds_all_basic_actions_without_free_variables_and_deliver_check
             for fact in action.preconditions | action.add_effects | action.delete_effects
             for atom in fact
         )
-    delivery = domain.ground("Deliver", "b", "c4")
-    assert {("Matched", "b", "goala"), ("At", "goala", "c4")} <= delivery.preconditions
+    delivery = domain.ground("Deliver", "b", f"c{TARGET_A}")
+    assert {("Matched", "b", "goala"), ("At", "goala", f"c{TARGET_A}")} <= delivery.preconditions
     assert domain.is_applicable(initial, delivery)
     assert not domain.is_applicable(initial, domain.ground("Deliver", "b", "c64"))
     initial["target_positions"]["goala"] = 61
@@ -143,9 +148,9 @@ def test_schema_rules_are_the_single_source_for_applicability_and_state_effects(
     domain.schemas["Navigate"] = replace(
         domain.schemas["Navigate"],
         preconditions=domain.schemas["Navigate"].preconditions | {("Carrying", "a")},
-        add_effects=frozenset({("At", "agent", "c4")}),
+        add_effects=frozenset({("At", "agent", f"c{TARGET_A}")}),
     )
-    action = domain.ground("Navigate", "c40", "c19")
+    action = domain.ground("Navigate", f"c{START}", f"c{PICKUP_A}")
     state = deepcopy(INITIAL_STATE)
     assert not domain.is_applicable(state, action)
     state["progress"]["a"], state["item_positions"]["a"] = 1, None
@@ -155,7 +160,7 @@ def test_schema_rules_are_the_single_source_for_applicability_and_state_effects(
 
     successor = domain.result(state, action)
 
-    assert successor["player_pos"] == 4 and action.args == ("c40", "c19")
+    assert successor["player_pos"] == TARGET_A and action.args == (f"c{START}", f"c{PICKUP_A}")
     assert domain.facts(successor) == (domain.facts(state) - action.delete_effects) | action.add_effects
     assert state == original and successor is not state
 
@@ -163,14 +168,14 @@ def test_schema_rules_are_the_single_source_for_applicability_and_state_effects(
 def test_zero_distance_navigate_preserves_the_fact_shared_by_delete_and_add():
     """先删除再添加与 Result 公式一致；零距离导航不移除玩家位置事实。"""
     state = deepcopy(INITIAL_STATE)
-    action = DOMAIN.ground("Navigate", "c40", "c40")
-    assert ("At", "agent", "c40") in action.delete_effects & action.add_effects
+    action = DOMAIN.ground("Navigate", f"c{START}", f"c{START}")
+    assert ("At", "agent", f"c{START}") in action.delete_effects & action.add_effects
     assert DOMAIN.is_applicable(state, action)
 
     successor = DOMAIN.result(state, action)
 
     assert successor == state and successor is not state
-    assert ("At", "agent", "c40") in DOMAIN.facts(successor)
+    assert ("At", "agent", f"c{START}") in DOMAIN.facts(successor)
 
 
 def test_representation_initializes_spatial_knowledge_without_binding_a_problem():
@@ -292,17 +297,17 @@ def test_domain_interactions_bind_only_basic_actions_with_current_pairings():
     """候选保留远处取送实例，排除已送物品，不携带任何高层程序名称。"""
     initial = deepcopy(INITIAL_STATE)
     initial["progress"].update(b=1, c=2)
-    initial["item_positions"].update(b=None, c=61)
+    initial["item_positions"].update(b=None, c=TARGET_C)
     domain = Domain({"a": "goalb", "b": "goala", "c": "goalc"})
     original = deepcopy(initial)
 
     interactions = domain.candidate_interactions(initial)
 
-    assert interactions == [domain.ground("Pickup", "a", "c19"), domain.ground("Deliver", "b", "c4")]
+    assert interactions == [domain.ground("Pickup", "a", f"c{PICKUP_A}"), domain.ground("Deliver", "b", f"c{TARGET_A}")]
     assert all(isinstance(schema, GroundAction) and schema.name in ("Pickup", "Deliver") for schema in interactions)
     assert not any(domain.is_applicable(initial, schema) for schema in interactions)
     assert initial == original
-    initial["player_pos"] = 4
+    initial["player_pos"] = TARGET_A
     assert domain.candidate_interactions(initial) == interactions
     assert domain.is_applicable(initial, interactions[1])
 
@@ -335,7 +340,12 @@ def test_reset_binds_a_new_problem_without_replacing_agent_representation(agent_
 def test_explicit_navigation_list_never_inserts_pickup_or_delivery():
     """只给两个导航时可经过物品并继续前往下一格，不会被强制补入取送。"""
     env = make_env()
-    agent = ExplicitPlanAgent([DOMAIN.ground("Navigate", "c40", "c19"), DOMAIN.ground("Navigate", "c19", "c4")])
+    agent = ExplicitPlanAgent(
+        [
+            DOMAIN.ground("Navigate", f"c{START}", f"c{PICKUP_A}"),
+            DOMAIN.ground("Navigate", f"c{PICKUP_A}", f"c{TARGET_A}"),
+        ]
+    )
     agent.reset(env.problem)
     initial = deepcopy(env.state)
     for _ in range(6):
@@ -343,7 +353,7 @@ def test_explicit_navigation_list_never_inserts_pickup_or_delivery():
         assert action.kind in ("UP", "DOWN", "LEFT", "RIGHT")
         _, _, _, info = env.step(action)
         agent.observe(info["record"])
-    assert env.player_pos == 4 and agent.plan_calls == 1
+    assert env.player_pos == TARGET_A and agent.plan_calls == 1
     assert env.state["progress"] == initial["progress"]
     assert env.state["item_positions"] == initial["item_positions"]
     assert env.total_reward == pytest.approx(-0.6)
@@ -359,10 +369,10 @@ def test_domain_prediction_is_a_separate_state_without_real_environment_effects(
     original = deepcopy(env.state)
     predicted = env.state
     for schema in (
-        DOMAIN.ground("Navigate", "c40", "c19"),
-        DOMAIN.ground("Pickup", "a", "c19"),
-        DOMAIN.ground("Navigate", "c19", "c4"),
-        DOMAIN.ground("Deliver", "a", "c4"),
+        DOMAIN.ground("Navigate", f"c{START}", f"c{PICKUP_A}"),
+        DOMAIN.ground("Pickup", "a", f"c{PICKUP_A}"),
+        DOMAIN.ground("Navigate", f"c{PICKUP_A}", f"c{TARGET_A}"),
+        DOMAIN.ground("Deliver", "a", f"c{TARGET_A}"),
     ):
         previous = deepcopy(predicted)
         assert domain.is_applicable(predicted, schema)
@@ -372,7 +382,7 @@ def test_domain_prediction_is_a_separate_state_without_real_environment_effects(
         predicted = successor
         assert env.state == original and not env.history
         assert env.total_cost == env.total_reward == 0
-    assert predicted["progress"]["a"] == 2 and predicted["item_positions"]["a"] == 4
+    assert predicted["progress"]["a"] == 2 and predicted["item_positions"]["a"] == TARGET_A
     predicted["target_positions"]["goala"] = -1
     assert env.state == original and env.problem.initial_state == original
 
@@ -406,7 +416,7 @@ def test_observe_confirms_interaction_from_reported_progress():
     """模拟外部执行未改变进度的反馈，发出取件指令不能充当成功证据。"""
     initial = deepcopy(INITIAL_STATE)
     initial["player_pos"] = initial["item_positions"]["a"]
-    agent = ExplicitPlanAgent([DOMAIN.ground("Pickup", "a", "c19")])
+    agent = ExplicitPlanAgent([DOMAIN.ground("Pickup", "a", f"c{PICKUP_A}")])
     agent.reset(Problem(initial, goal={"a": 1}))
     action = agent.act(initial)
     assert action == Action("PICKUP", "a")
@@ -465,7 +475,7 @@ def test_terminal_feedback_is_recorded_exactly_once_before_settlement():
 def test_refinements_include_more_expensive_legal_candidates_without_sampling(agent_type):
     """合法展开包含远近各个候选；成本偏好和程序价值不会删去理论分支。"""
     initial = deepcopy(INITIAL_STATE)
-    initial["item_positions"] = {"a": 19, "b": 4, "c": 64}
+    initial["item_positions"] = {"a": PICKUP_A, "b": TARGET_A, "c": 64}
     env = make_env(initial)
     agent = agent_type(MAP)
     agent.reset(env.problem)
@@ -473,13 +483,15 @@ def test_refinements_include_more_expensive_legal_candidates_without_sampling(ag
         agent.q[:] = 0
         agent.q[0] = 1000
     context = {"schema": "Batch", "item": None} if agent_type is ObjectAgent else {}
-    costs = [agent.representation.mdp.expected_steps(position)[40] for position in initial["item_positions"].values()]
+    costs = [
+        agent.representation.mdp.expected_steps(position)[START] for position in initial["item_positions"].values()
+    ]
     assert max(costs) > min(costs)
     state, random_state = deepcopy(env.state), deepcopy(agent.rng.bit_generator.state)
     plans = agent.refinements(env.state, context=context)
     assert {plan[-1] for plan in plans} == {
-        DOMAIN.ground("Pickup", "a", "c19"),
-        DOMAIN.ground("Pickup", "b", "c4"),
+        DOMAIN.ground("Pickup", "a", f"c{PICKUP_A}"),
+        DOMAIN.ground("Pickup", "b", f"c{TARGET_A}"),
         DOMAIN.ground("Pickup", "c", "c64"),
     }
     for plan in plans:

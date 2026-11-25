@@ -204,10 +204,11 @@ def test_package_beam_width_changes_choice_using_future_pair_costs(width, item, 
     def expected_steps(target, region):
         assert region == "all"
         steps = np.zeros(90, dtype=float)
-        if target in (19, 43, 79):
-            steps[40] = {19: 0, 43: 1, 79: 100}[target]
-            if target in (43, 79):
-                steps[4] = 100
+        pickups = INITIAL_STATE["item_positions"]
+        if target in pickups.values():
+            steps[INITIAL_STATE["player_pos"]] = {pickups["a"]: 0, pickups["b"]: 1, pickups["c"]: 100}[target]
+            if target in (pickups["b"], pickups["c"]):
+                steps[INITIAL_STATE["target_positions"]["goala"]] = 100
         return steps
 
     monkeypatch.setattr(agent.representation.mdp, "expected_steps", expected_steps)

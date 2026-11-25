@@ -3,7 +3,8 @@
 每种程序分别实际运行三局；最优基线使用不剪枝搜索，并独立核对完整图的
 最小成本。图上的高亮路径从真实交互恢复，不能把开局计划当作已执行路径。
 两种程序都以一次CollectItem或DeliverItem为搜索边，每次交互后重新规划。
-每种程序输出完整搜索图与主运行轨迹，批量进度认知图由步骤6独立生成。
+每种程序输出完整搜索图，以及初始任务、B=1与B=10真实轨迹三列图；
+批量进度认知图由步骤6独立生成。
 """
 
 import argparse
@@ -244,11 +245,11 @@ def compare_program(room_map, problem, schema, args, beam_width):
     for name, payload in payloads.items():
         (data_dir / name).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    # 4. 搜索图画三条真实完成的宏路径，轨迹图画CLI指定束宽的同题物理记录。
+    # 4. 搜索图保留三条完成的宏路径；轨迹图并排比较B=1、B=10的真实步骤。
+    # CLI指定束宽仍决定主日志；展示对照固定读取runs中的两个独立环境。
     label = f"{schema} · {problem.name} · seed {args.seed}"
     plot_search_graph(graph, start, goals, figure_dir, runtime_paths, label)
-    width_label = "all" if beam_width is None else str(beam_width)
-    figure = plot_delivery(primary_env, agent_label=f"{label} · B={width_label}")
+    figure = plot_delivery(runs[1][0], agent_label=label, comparison_env=runs[10][0])
     figure.savefig(
         figure_dir / "task_trajectory.png",
         dpi=300,

@@ -113,7 +113,15 @@ def test_package_beam_one_chooses_next_collect_then_replans_its_required_deliver
     env, agent = make_env(), ObjectAgent(MAP, seed=2)
     agent.reset(env.problem)
     # A 取件最近但配送极远。束宽 1 按独立 C 边剪枝，因此仍应先取 A。
-    predicted = {19: 1, 43: 2, 79: 3, 4: 1000, 64: 0, 61: 0}
+    pickups, targets = INITIAL_STATE["item_positions"], INITIAL_STATE["target_positions"]
+    predicted = {
+        pickups["a"]: 1,
+        pickups["b"]: 2,
+        pickups["c"]: 3,
+        targets["goala"]: 1000,
+        targets["goalb"]: 0,
+        targets["goalc"]: 0,
+    }
     forecast = Mock(side_effect=lambda target, region: np.full(90, predicted[target], dtype=float))
     monkeypatch.setattr(agent.representation.mdp, "expected_steps", forecast)
     search = Mock(wraps=agent.search)
@@ -128,7 +136,7 @@ def test_package_beam_one_chooses_next_collect_then_replans_its_required_deliver
     assert first["selected"]["cost"] == pytest.approx(0.2)
     assert "search_cost" not in first["selected"]
     assert first["replanned"] is True and search.call_count == select.call_count == 1
-    assert {call.args[0] for call in forecast.call_args_list} == {19, 43, 79, 4, 64, 61}
+    assert {call.args[0] for call in forecast.call_args_list} == set(predicted)
 
     # 已取 A 后从真实 Pickup 位置重新搜索；程序规则只允许送 A，顶层不再抽样。
     forecast.reset_mock()
@@ -139,8 +147,8 @@ def test_package_beam_one_chooses_next_collect_then_replans_its_required_deliver
     assert second["selected"]["cost"] == pytest.approx(100.1)
     assert second["replanned"] is True and search.call_count == 2 and select.call_count == 1
     assert len(second["candidates"]) == 1
-    assert agent.target == 4 and agent.interaction.args == ("a", "c4")
-    assert agent.ground_action.args == (f"c{pickup_position}", "c4")
+    assert agent.target == targets["goala"] and agent.interaction.args == ("a", f"c{targets['goala']}")
+    assert agent.ground_action.args == (f"c{pickup_position}", f"c{targets['goala']}")
     assert forecast.call_count > 1
     assert env.state["progress"] == {"a": 1, "b": 0, "c": 0}
     finish_first_interaction(agent, env)

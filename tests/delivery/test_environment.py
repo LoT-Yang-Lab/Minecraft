@@ -83,12 +83,12 @@ def test_reset_and_direct_movement_need_no_started_operation():
     assert len(env.history) == 3
     assert env.progress == (0, 0, 0)
     record = interact(env, "PICKUP", "a")
-    assert record.state["item_positions"]["a"] == 19
+    assert record.state["item_positions"]["a"] == ITEM_POSITIONS["a"]
     assert env.state["item_positions"]["a"] is None
     assert env.progress == (1, 0, 0)
     navigate(env, TARGET_POSITIONS["goala"])
     interact(env, "DELIVER", "a")
-    assert env.state["item_positions"]["a"] == 4
+    assert env.state["item_positions"]["a"] == TARGET_POSITIONS["goala"]
     assert env.progress == (2, 0, 0)
     assert env.problem.initial_state == INITIAL_STATE
 
@@ -199,7 +199,7 @@ def test_illegal_actions_and_wrong_destinations_have_no_effect():
         with pytest.raises(ValueError):
             env.step(action)
         assert snapshot(env) == before
-    navigate(env, 19)
+    navigate(env, ITEM_POSITIONS["a"])
     interact(env, "PICKUP", "a")
     before = snapshot(env)
     with pytest.raises(ValueError):
@@ -290,9 +290,9 @@ def test_observations_records_and_resets_keep_independent_snapshots():
     assert env.problem is next_problem and problem.initial_state == initial
 
 
-@pytest.mark.parametrize("order,steps,cost", [("package", 24, 2.76), ("batch", 42, 6.36)])
+@pytest.mark.parametrize("order,steps,cost", [("package", 30, 3.36), ("batch", 42, 6.36)])
 def test_complete_delivery_and_saved_trace_round_trip(tmp_path, order, steps, cost):
-    """完整配送的步数及费用保持不变，保存动作可以逐步重放。"""
+    """新地图固定顺序的步数与负载费用独立核对，保存动作可以逐步重放。"""
     env = make_env(item_cost=0.03)
     events = run_fixed_order(env, order)
     assert len(events) == 6 and env.terminated and len(env.history) == steps
@@ -373,7 +373,8 @@ def test_progress_tuple_uses_sorted_matches_and_existing_progress():
 def test_door_transfer_is_one_step_and_can_leave_a_region():
     """门传送只计一步，经过区域边界也无需环境上下文。"""
     env = make_env()
-    source = MAP.cell_ids[8, 21]
+    row, col = MAP.layout["rooms"]["L2"]
+    source = MAP.cell_ids[row, col + 1]
     target = MAP.move(source, "RIGHT")
     navigate(env, source)
     assert source in MAP.region_cells["R1"] and target not in MAP.region_cells["R1"]
@@ -403,24 +404,24 @@ def test_detours_and_loaded_movements_charge_actual_steps():
     assert all(record.next_state["item_positions"]["a"] is None for record in env.history[before:])
 
 
-def test_run_task_executes_the_fixed_twenty_four_physical_steps(capsys):
-    """独立示例脚本只提交六种物理动作，维持原有 24 步配送轨迹。"""
+def test_run_task_executes_the_fixed_thirty_physical_steps(capsys):
+    """独立示例脚本只提交六种物理动作，完成当前地图的 30 步配送轨迹。"""
     script = runpy.run_path(str(ROOT / "script/run_task.py"))
     env = make_env(item_cost=0.03)
     script["run_task"](env)
     assert env.terminated and env.progress == (2, 2, 2)
-    assert len(env.history) == 24 and env.total_cost == pytest.approx(2.76)
+    assert len(env.history) == 30 and env.total_cost == pytest.approx(3.36)
     assert [record.action for record in env.history] == list(script["PLAN"])
     assert [
         (record.action.kind, record.action.item, record.next_state["player_pos"])
         for record in env.history
         if record.action.item
     ] == [
-        ("PICKUP", "a", 19),
-        ("DELIVER", "a", 4),
-        ("PICKUP", "b", 43),
-        ("DELIVER", "b", 64),
-        ("PICKUP", "c", 79),
-        ("DELIVER", "c", 61),
+        ("PICKUP", "a", ITEM_POSITIONS["a"]),
+        ("DELIVER", "a", TARGET_POSITIONS["goala"]),
+        ("PICKUP", "b", ITEM_POSITIONS["b"]),
+        ("DELIVER", "b", TARGET_POSITIONS["goalb"]),
+        ("PICKUP", "c", ITEM_POSITIONS["c"]),
+        ("DELIVER", "c", TARGET_POSITIONS["goalc"]),
     ]
     assert "任务完成=True" in capsys.readouterr().out

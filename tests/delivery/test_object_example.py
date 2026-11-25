@@ -58,8 +58,8 @@ def independent_macro_events(steps, schema):
 @pytest.mark.parametrize(
     "schema,nodes,edges,steps",
     [
-        ("Package", 25, 27, {"optimal": 52, "beam_1": 56, "beam_10": 52}),
-        ("Batch", 25, 36, {"optimal": 33, "beam_1": 43, "beam_10": 33}),
+        ("Package", 25, 27, {"optimal": 47, "beam_1": 51, "beam_10": 47}),
+        ("Batch", 25, 36, {"optimal": 41, "beam_1": 45, "beam_10": 41}),
     ],
 )
 def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
@@ -70,9 +70,9 @@ def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
     plot = Mock()
     trajectories = []
 
-    def small_trajectory(env, agent_label):
+    def small_trajectory(env, agent_label, comparison_env=None):
         # 只缩小渲染，不改变真实执行或替换日志；搜索图也仅截获它的真实输入。
-        trajectories.append((env, agent_label))
+        trajectories.append((env, agent_label, comparison_env))
         return plt.figure(figsize=(0.5, 0.5))
 
     monkeypatch.setattr(example, "plot_search_graph", plot)
@@ -146,15 +146,39 @@ def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
     assert len(complete_costs) == (6 if schema == "Package" else 36)
     assert result["minimum_expected_cost"] == pytest.approx(min(complete_costs))
     assert result["paths"]["optimal"]["expected_cost"] == pytest.approx(min(complete_costs))
-    primary_env, primary_label = trajectories[0]
+    primary_env, primary_label, wide_env = trajectories[0]
     assert primary_env.problem.to_dict() == problem.to_dict() and schema in primary_label
     assert len(primary_env.history) == steps["beam_1"]
+    assert wide_env is not primary_env
+    assert wide_env.problem.to_dict() == primary_env.problem.to_dict()
+    assert len(wide_env.history) == steps["beam_10"]
+    wide_run = next(run for run in comparisons["runs"] if run["beam_width"] == 10)
+    assert [record.action.kind for record in wide_env.history] == [
+        record["action"]["kind"] for record in wide_run["steps"]
+    ]
     assert (problem.to_dict(), example.EXAMPLE_STATE, MAP.layout) == original
-    if schema == "Batch":
-        # 该固定例子的开局计划成本 4.4，实际重规划后为 4.3，不能混作同一序列。
-        assert result["paths"]["beam_1"]["initial_expected_cost"] == pytest.approx(4.4)
-        assert result["paths"]["beam_1"]["expected_cost"] == pytest.approx(4.3)
-        assert result["paths"]["beam_1"]["initial_actions"] != result["paths"]["beam_1"]["actions"]
+
+
+def test_batch_exports_replanned_actual_path_instead_of_initial_plan(args, monkeypatch):
+    """独立反例保留开局计划与实际重规划不同的验证，不依赖展示任务恰好发生分歧。"""
+    state = {
+        "player_pos": 34,
+        "item_positions": {"a": 70, "b": 20, "c": 5},
+        "target_positions": {"goala": 11, "goalb": 67, "goalc": 9},
+        "progress": dict.fromkeys("abc", 0),
+    }
+    monkeypatch.setattr(example, "plot_search_graph", Mock())
+    monkeypatch.setattr(example, "plot_delivery", lambda *args, **kwargs: plt.figure(figsize=(0.5, 0.5)))
+    result = example.compare_program(MAP, Problem(state), "Batch", args, beam_width=1)
+    actual = result["paths"]["beam_1"]
+    assert actual["initial_expected_cost"] == pytest.approx(3.8)
+    assert actual["expected_cost"] == pytest.approx(3.7)
+    assert actual["initial_actions"] != actual["actions"]
+    comparisons = json.loads((args.data_dir / "batch/comparison_trials.json").read_text())
+    run = next(run for run in comparisons["runs"] if run["beam_width"] == 1)
+    actions, nodes = independent_macro_events(run["steps"], "Batch")
+    assert actual["actions"] == actions
+    assert actual["nodes"] == [result["start"], *nodes]
 
 
 @pytest.mark.parametrize("schema", ["Package", "Batch"])

@@ -1,7 +1,7 @@
 """手写六种物理动作的执行示例，逐步查看真实状态与奖励。
 
 固定读取 rooms_pddl_001，按取 a、送 a、取 b、送 b、取 c、送 c 的顺序执行。
-PLAN 针对该初态列出 24 个按键；更换地图或位置时需同步修改按键。
+PLAN 针对该初态列出 30 个按键；更换地图或位置时需同步修改按键。
 """
 
 import argparse
@@ -23,25 +23,31 @@ PLAN = (
     Action("UP"),
     Action("UP"),
     Action("PICKUP", "a"),
-    Action("UP"),
-    Action("UP"),
+    Action("RIGHT"),
+    Action("RIGHT"),
     Action("UP"),
     Action("DELIVER", "a"),
     Action("RIGHT"),
     Action("RIGHT"),
     Action("DOWN"),
+    Action("LEFT"),
+    Action("LEFT"),
+    Action("LEFT"),
     Action("PICKUP", "b"),
-    Action("RIGHT"),
-    Action("RIGHT"),
+    Action("DOWN"),
+    Action("DOWN"),
     Action("DOWN"),
     Action("DELIVER", "b"),
     Action("LEFT"),
     Action("LEFT"),
+    Action("UP"),
     Action("LEFT"),
+    Action("UP"),
+    Action("UP"),
     Action("PICKUP", "c"),
     Action("LEFT"),
     Action("LEFT"),
-    Action("UP"),
+    Action("LEFT"),
     Action("DELIVER", "c"),
 )
 

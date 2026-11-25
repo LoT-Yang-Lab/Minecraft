@@ -245,7 +245,9 @@ def test_different_maps_and_layouts_change_position_states_and_costs_but_keep_pr
     other_projected = {(node[0], edge[2][0], edge[0], edge[1]) for node, edges in other.items() for edge in edges}
     assert projected == other_projected and len(projected) == 54
     assert graph != other
-    assert {edge[3] for edge in graph[((0, 0, 0), 40)]} != {edge[3] for edge in other[((0, 0, 0), 4)]}
+    assert {edge[3] for edge in graph[((0, 0, 0), INITIAL_STATE["player_pos"])]} != {
+        edge[3] for edge in other[((0, 0, 0), 4)]
+    }
 
 
 def test_each_edge_cost_uses_its_source_position_and_progress_load():

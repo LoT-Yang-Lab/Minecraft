@@ -115,7 +115,9 @@ def test_default_example_clears_first_room_despite_cheaper_work_elsewhere(tmp_pa
     state, room_map = env.problem.initial_state, env.map
     assert env.problem.name == "room-commitment-example"
     assert state == original_state == example.EXAMPLE_STATE
-    assert state["player_pos"] == 40 and state["progress"] == dict.fromkeys("abc", 0)
+    assert state["player_pos"] == room_map.cell_ids[tuple(room_map.layout["rooms"]["L0"])] and state[
+        "progress"
+    ] == dict.fromkeys("abc", 0)
     item_rooms = {item: room_map.cell_rooms[position] for item, position in state["item_positions"].items()}
     first_room = item_rooms["a"]
     assert first_room == item_rooms["b"] != item_rooms["c"]
@@ -207,7 +209,7 @@ def test_default_example_clears_first_room_despite_cheaper_work_elsewhere(tmp_pa
     saved_map = json.loads((directory / "region_cognitive_map.json").read_text())
     assert saved_map["task_id"] == env.problem.name
     assert saved_map["items"] == list("abc")
-    assert saved_map["root"] == "000@40"
+    assert saved_map["root"] == f"000@{example.EXAMPLE_STATE['player_pos']}"
     assert len(saved_map["projection"]["nodes"]) == len(saved_map["projection"]["edges"]) == 5
     assert set(saved_map["projection"]["nodes"]) == {"000", "211", "221", "212", "222"}
     theoretical = edge_signatures(saved_map["projection"]["edges"])
@@ -244,6 +246,94 @@ def test_default_example_clears_first_room_despite_cheaper_work_elsewhere(tmp_pa
     plot.assert_not_called()
     plot_map.assert_not_called()
     assert not figure_directory.exists()
+    assert not (directory / "comparison_trials.json").exists()
+
+
+@pytest.mark.parametrize("primary_width", [1, 10, 3, None])
+def test_example_exports_independent_beam_comparisons_without_changing_primary_run(
+    primary_width, tmp_path, monkeypatch
+):
+    """主运行可指定其他束宽；三列图仍固定B=1/B=10且各自从同一个开局Q开始。"""
+    directory, figure_directory = tmp_path / "data", tmp_path / "figures"
+    actual_runs, rendered = {}, {}
+    original_run_task = example.run_task
+
+    def capture_run(env, agent, learn=False, verbose=True):
+        # 直接执行真实Agent，只截获输入和完整输出，不用预测路径冒充实际日志。
+        initial = deepcopy(env.state)
+        initial_q = agent.q.tolist()
+        initial_rng = deepcopy(agent.rng.bit_generator.state)
+        settlement, searches = original_run_task(env, agent, learn=learn, verbose=verbose)
+        assert agent.beam_width not in actual_runs
+        actual_runs[agent.beam_width] = (env, agent, settlement, searches, initial, initial_q, initial_rng)
+        return settlement, searches
+
+    def capture_plot(env, agent_label, comparison_env):
+        rendered.update(env=env, comparison_env=comparison_env, label=agent_label)
+        # 用小画布替代高分辨率渲染，但保留前三张地图与后两条时间线的顺序。
+        figure, _ = example.plt.subplots(1, 5, figsize=(1, 0.5))
+        rendered["figure"] = figure
+        return figure
+
+    monkeypatch.setattr(example, "run_task", capture_run)
+    monkeypatch.setattr(example, "plot_delivery", capture_plot)
+    monkeypatch.setattr(example, "plot_cognitive_map", lambda graph: example.plt.figure(figsize=(0.5, 0.5)))
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            str(example.__file__),
+            "--beam-width",
+            "none" if primary_width is None else str(primary_width),
+            "--learn",
+            "--data-dir",
+            str(directory),
+            "--figure-dir",
+            str(figure_directory),
+        ],
+    )
+    example.main()
+
+    assert set(actual_runs) == {primary_width, 1, 10}
+    env1, agent1 = actual_runs[1][:2]
+    env10, agent10 = actual_runs[10][:2]
+    assert rendered["env"] is env1 and rendered["comparison_env"] is env10
+    assert rendered["label"] == "Location"
+    assert env1 is not env10 and agent1 is not agent10
+    assert agent1.rng is not agent10.rng
+    assert env1.history is not env10.history and agent1.decisions is not agent10.decisions
+    assert actual_runs[1][4:] == actual_runs[10][4:]
+    assert actual_runs[1][4] == example.EXAMPLE_STATE
+    assert actual_runs[1][5] == actual_runs[10][5] == [0.0, 0.0, 0.0]
+    # 每个地图按对应运行标注，事件时间线不得被误当成地图叠加房间框。
+    assert [len(axis.patches) for axis in rendered["figure"].axes] == [4, 4, 4, 0, 0]
+
+    saved = json.loads((directory / "comparison_trials.json").read_text())
+    assert saved["primary_beam_width"] == primary_width
+    assert saved["task"] == env1.problem.to_dict() == env10.problem.to_dict()
+    assert saved["parameters"]["initial_q"] == [0.0, 0.0, 0.0]
+    assert saved["parameters"]["learning"] and saved["parameters"]["seed"] == 0
+    assert [run["beam_width"] for run in saved["runs"]] == [1, 10]
+    for run in saved["runs"]:
+        env, agent, settlement, searches = actual_runs[run["beam_width"]][:4]
+        assert run["terminated"] and env.terminated
+        assert run["steps"] == json.loads(json.dumps([asdict(record) for record in env.history]))
+        assert run["total_cost"] == pytest.approx(env.total_cost)
+        assert run["total_reward"] == pytest.approx(env.total_reward)
+        assert run["learning"] == settlement and run["learning"]["q_before"] == [0.0, 0.0, 0.0]
+        assert run["learning"]["updated"] and run["q_after"] == agent.q.tolist()
+        assert run["searches"] == json.loads(json.dumps(searches))
+        for field in ("selections", "decisions", "region_calls", "action_schemas"):
+            assert run[field] == json.loads(json.dumps(getattr(agent, field)))
+
+    # 单独的trace/agent_trace仍由CLI主束宽产生，不会被绘图对照覆盖。
+    primary_env, primary_agent = actual_runs[primary_width][:2]
+    primary_trace = json.loads((directory / "trace.json").read_text())
+    primary_agent_trace = json.loads((directory / "agent_trace.json").read_text())
+    assert primary_trace["steps"] == json.loads(json.dumps([asdict(record) for record in primary_env.history]))
+    assert primary_agent_trace["parameters"]["beam_width"] == primary_width
+    assert primary_agent_trace["q_after"] == primary_agent.q.tolist()
+    assert (figure_directory / "task_trajectory.png").exists()
+    assert (figure_directory / "cognitive_map.png").exists()
 
 
 def test_single_interaction_projection_preserves_all_legal_room_committed_orders(default_cognitive_map):
@@ -434,7 +524,7 @@ def test_regional_call_map_is_pure_query_independent_of_live_context_and_search(
 
     graph = build_regional_call_map(agent)
 
-    assert graph["root"] == "000@40"
+    assert graph["root"] == f"000@{example.EXAMPLE_STATE['player_pos']}"
     assert edge_signatures(graph["projection"]["edges"]) == {
         ("000", "211", "R1"),
         ("211", "221", "R2"),

@@ -2,7 +2,8 @@
 
 本文件可以独立运行：默认使用下方内置的不对称单例，也可通过 --problem
 读取其他任务。创建环境与 Agent，执行到全部送达，保存真实日志，
-绘制同一任务的完整带权搜索图、初始布局与真实轨迹；不依赖步骤2至步骤6。
+绘制同一任务的完整带权搜索图，以及初始布局、B=1和B=10真实轨迹三列图；
+不依赖步骤2至步骤6。
 Basic 没有程序 Q，也不学习参数。每次交互前先构建带 SR 成本的位置状态
 邻接表，按累计成本搜索到目标，再只执行计划首段；交互后重新规划。
 主运行默认束宽 B=1，可用 --beam-width all 关闭剪枝；同时在同一任务上
@@ -32,10 +33,12 @@ from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
 from cognitivemap.environment.visualization import plot_delivery
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
+# 新固定地图中的不对称示例：取件位于 L9/L3/L8，目的地位于 L7/L6/L4。
+# 两种束宽共享同一个盘面；每次更换地图后都应重新核对位置与搜索差异。
 EXAMPLE_STATE = {
-    "player_pos": 40,
-    "item_positions": {"a": 87, "b": 63, "c": 45},
-    "target_positions": {"goala": 62, "goalb": 20, "goalc": 17},
+    "player_pos": 34,
+    "item_positions": {"a": 80, "b": 2, "c": 40},
+    "target_positions": {"goala": 52, "goalb": 47, "goalc": 56},
     "progress": {"a": 0, "b": 0, "c": 0},
 }
 
@@ -342,9 +345,10 @@ def main():
         + "\n",
         encoding="utf-8",
     )
-    # 图独立保存在 figures，data 只保存地图、任务与数值执行记录。
+    # 图固定比较同一任务的两种束宽；CLI主运行仍单独保存在环境日志中。
+    # 两列轨迹直接读取各自已执行的环境，不用开局计划重建物理路线。
     task_label = f"Basic · {problem.name} · seed {args.seed}"
-    figure = plot_delivery(env, agent_label=f"{task_label} · B={args.beam_width}")
+    figure = plot_delivery(runs[1][0], agent_label=task_label, comparison_env=runs[10][0])
     args.figure_dir.mkdir(parents=True, exist_ok=True)
     figure.savefig(args.figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(figure)

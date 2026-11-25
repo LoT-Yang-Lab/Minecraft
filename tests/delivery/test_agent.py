@@ -137,14 +137,14 @@ def test_argmax_ties_use_relative_tolerance_at_first_arrival_scale(monkeypatch, 
 
 def test_small_discount_preserves_distant_first_arrival_differences():
     mdp = SpatialMDP(MAP, gamma=0.1)
-    source, target = 27, 0
+    source, target = 0, 75
     down, right = (MAP.move(source, action) for action in ("DOWN", "RIGHT"))
     h_down = mdp.sr_matrix[down, target] / mdp.sr_matrix[target, target]
     h_right = mdp.sr_matrix[right, target] / mdp.sr_matrix[target, target]
     assert 0 < h_right < h_down < 1e-12
     assert h_down > 100 * h_right
     np.testing.assert_array_equal(mdp.action_probabilities(source, target), [0, 1, 0, 0])
-    assert mdp.expected_steps(target)[source] == pytest.approx(11, abs=1e-12)
+    assert mdp.expected_steps(target)[source] == pytest.approx(9, abs=1e-12)
 
 
 def test_expected_steps_follow_sr_greedy_policy_instead_of_map_shortest_paths():
@@ -184,7 +184,9 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
     agent = BasicAgent(MAP, seed=0, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
-    estimates = {4: 8.0, 43: 2.0, 64: 3.0}
+    target_a = initial["target_positions"]["goala"]
+    target_b = initial["target_positions"]["goalb"]
+    estimates = {target_a: 8.0, 43: 2.0, target_b: 3.0}
 
     def expected_steps(target, region):
         assert region == "all"
@@ -195,17 +197,17 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     action = agent.act(env.state)
     assert action.kind in MAP.actions(env.player_pos)
     decision = agent.decisions[0]
-    assert decision["step"] == 0 and decision["player_pos"] == 40
+    assert decision["step"] == 0 and decision["player_pos"] == initial["player_pos"]
     assert decision["progress"] == {"a": 1, "b": 0, "c": 2} and decision["load"] == 1
     candidates = {candidate["item"]: candidate for candidate in decision["candidates"]}
     assert set(candidates) == {"a", "b"}
-    assert candidates["a"] == {"program": "DeliverItem", "item": "a", "target": 4, "cost": 4.5}
+    assert candidates["a"] == {"program": "DeliverItem", "item": "a", "target": target_a, "cost": 4.5}
     assert candidates["b"] == {"program": "CollectItem", "item": "b", "target": 43, "cost": 1.5}
     assert decision["selected"] == candidates["b"]
     assert agent.program == "CollectItem" and agent.target == 43 and agent.phase == "navigate"
     assert agent.interaction.name == "Pickup" and agent.interaction.args == ("b", "c43")
     assert forecast.call_count > 2 and not env.history
-    assert {call.args[0] for call in forecast.call_args_list} == {4, 43, 64}
+    assert {call.args[0] for call in forecast.call_args_list} == {target_a, 43, target_b}
 
 
 def test_tiny_action_costs_preserve_strict_candidate_cost_order():
@@ -247,7 +249,7 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
     initial["progress"]["a"] = progress
     initial["item_positions"]["a"] = 19 if progress == 0 else None
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
-    target = 19 if progress == 0 else 4
+    target = 19 if progress == 0 else initial["target_positions"]["goala"]
     env.state["player_pos"] = target
     agent = BasicAgent(MAP, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)

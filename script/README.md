@@ -80,12 +80,13 @@ python script/location_agent/step6_plot.py
 
 Basic 的第1步另生成同一 Problem 的 `example_search_graph.png` 与 `task_trajectory.png`：
 搜索图显示默认任务完整的55节点、102条加权边及最优／B=1／B=10路径，标题包含任务名称；
-轨迹使用 CLI 主束宽的真实执行，默认 B=1 为49步。
+任务轨迹图固定为三列：初始任务、B=1真实轨迹、B=10真实轨迹，下方分别显示两次执行的事件时间线。
+两种束宽使用同一任务、种子与成本；CLI主束宽仍控制主日志，具体步数读取各自保存的记录。
 Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，生成一排三列 Theory／Observed／Diff 的进度认知图。
 更新这张认知图只运行第6步，更新同题搜索图与轨迹则运行第1步；两入口互不覆盖。
 
 Object 第1步在同一个不对称任务上分别固定 Package、Batch，使用相同成本和种子真实执行 B=1、B=10及不剪枝方案。
-每种程序保存独立的比较日志、完整带权搜索图和 CLI 主束宽的真实轨迹；最优路径在各自程序约束内比较。
+每种程序保存独立的比较日志、完整带权搜索图和三列任务轨迹图；最优路径在各自程序约束内比较。
 默认任务与Basic相同，`--problem`可覆盖；`--beam-width`默认为1，`--verbose`显示步骤，默认不学习。
 第6步调用 `plot_theory`，只读取 `display_projections.json` 中已保存的 `theoretical_edges`，不重新执行或分析行为。
 Package为一行两列：左侧Paired保持8节点／12条橙色边；右侧Expanded在完整基础规则27节点／54边背景上突出20个活跃节点／24条合法边。
@@ -98,15 +99,22 @@ Batch为单面板，使用相同基础背景并突出15个活跃节点／24条�
 
 `script/`只保存代码及中文说明；任务和数值结果仍保存在`data/`，图片保存在`figures/`。
 当前流程使用`data/maps/rooms_pddl_001/`中的配送地图与任务示例。
+固定地图为29×35展示网格中的十个3×3房间，共90个可行走格子。L0中心为(row=14,col=17)、格子34；
+每区内部三房间互连，L0连接L1／L4／L7，跨区连接为L2—L6、L3—L8、L5—L9，每个房间恰有三个邻居。
+十五对门一步传送，图中用同色外侧门边线配对，细虚线不代表走廊。
+格子编号随房间坐标排序改变；旧地图下保存的位置数字和成本不能直接用在新图。
+更换地图时，三个目录均须从第3步开始重跑3→2→4→5→6，再运行第1步更新独立示例。
 `figures/basic_agent/` 只保留 `cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png` 三张PNG；
 Object 在 `figures/object_agent/package/`、`batch/` 各保留同名三张PNG：`cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png`。
 Location 仍保留认知图与轨迹图两张PNG。原始执行日志、`comparison_trials.json` 与 `search_graph.json` 继续保留在数据目录；
 Object 示例数据按程序写入 `data/object_delivery_run/package/`、`batch/`。
+三个 Agent 的第1步任务轨迹图统一显示初始任务、B=1和B=10，轨迹与时间线分别读取各自真实执行。
+Location额外保存同题的`comparison_trials.json`，两种束宽使用相同Q初值且随机流独立；`--no-plot`只执行CLI主运行。
 Location 第1步认知图为一行三列：左列以27节点／54边的共同基础进度图为浅灰背景，突出本题全部合法区域／房间约束下的单次C／D子图，Collect蓝色、Deliver橙色；
 中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
 右列显示完整WorkInRegion区域调用理论图，使用相同区域配色。合法边均为等宽实线，主图不读取实际路径。
 图数据保存在`data/location_delivery_run/region_cognitive_map.json`，交互与区域调用投影同时保存，实际调用边保留用于诊断。
-Location 批量认知图仍由第6步生成，既有覆盖结果属于此前实现；建议用`--figure-dir figures/location_agent/batch`保存批量图，避免覆盖单任务图片。
+Location 批量认知图仍由第6步生成；建议用`--figure-dir figures/location_agent/batch`保存批量图，避免覆盖单任务图片。
 
 ## 历史方法与额外诊断
 

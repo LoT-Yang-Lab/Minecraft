@@ -1,11 +1,55 @@
 """核对房间地图的房内移动、配对门、静态区域归属与路线连通性。"""
 
+from collections import Counter
+from itertools import combinations
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from cognitivemap.environment import RoomMap
 
 from tests.delivery.navigation import shortest_directions
+
+
+def test_official_map_has_balanced_portals_central_start_and_ninety_connected_cells():
+    """正式地图每房三条门连接，九间外围房分工一致，全部真实格子互通。"""
+    directory = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
+    official = json.loads((directory / "grid_layout.json").read_text())
+    room_map = RoomMap(official)
+    assert official["size"] == [29, 35]
+    assert official["rooms"]["L0"] == [14, 17]
+    assert len(room_map.cells) == 90
+    assert all(len(cells) == 9 for cells in room_map.room_cells.values())
+
+    expected = {frozenset(pair) for rooms in official["regions"].values() for pair in combinations(rooms, 2)}
+    expected.update(
+        frozenset(pair) for pair in (("L0", "L1"), ("L0", "L4"), ("L0", "L7"), ("L2", "L6"), ("L3", "L8"), ("L5", "L9"))
+    )
+    edges, endpoints, degrees = set(), set(), Counter()
+    for door in official["doors"]:
+        source = room_map.cell_ids[tuple(door["from"])]
+        target = room_map.cell_ids[tuple(door["to"])]
+        rooms = (room_map.cell_rooms[source], room_map.cell_rooms[target])
+        edges.add(frozenset(rooms))
+        degrees.update(rooms)
+        endpoints.update((source, target))
+        assert room_map.move(source, door["action"]) == target
+        assert room_map.move(target, door["reverse_action"]) == source
+    assert len(official["doors"]) == len(edges) == 15
+    assert len(endpoints) == 30
+    assert edges == expected
+    assert degrees == Counter({room: 3 for room in official["rooms"]})
+
+    start = room_map.cell_ids[tuple(official["rooms"]["L0"])]
+    problem = json.loads((directory / "problem.json").read_text())
+    assert problem["initial_state"]["player_pos"] == start
+    for target in range(90):
+        current = start
+        for direction in shortest_directions(room_map, start, target):
+            current = room_map.move(current, direction)
+        assert current == target
 
 
 @pytest.fixture(scope="module")

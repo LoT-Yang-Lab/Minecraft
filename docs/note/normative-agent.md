@@ -46,6 +46,13 @@ $$
 
 **Spatial organization.** Each grid cell belongs to one room. Regions R1, R2 and R3 contain rooms L1–L3, L4–L6 and L7–L9, respectively; L0 belongs to no region. The fixed map supplies the cell–room and room–region In facts. Before any trial, also add $\mathrm{In}(z,R)$ whenever $\mathrm{In}(z,L)\land\mathrm{In}(L,R)$ holds. Rooms are connected by paired doorways that teleport the agent directly to the paired doorway's landing cell in the other room; there are no corridor cells.
 
+**当前固定地图。** 二维展示网格为29行×35列，十个3×3房间合计90个可行走格子，其余位置不可通行。
+L0中心坐标为`(row=14, col=17)`，按当前地图行列排序的格子编号为34，实验玩家固定从此开始。
+每区三个房间两两相连；L0分别连接L1、L4、L7；跨区连接为L2—L6、L3—L8、L5—L9。
+共15对门，每个房间恰有三个相邻房间；朝门外按一次方向键到达配对门格，展示距离不计入步数。
+图中同色外侧门边线表示配对，细虚线只显示传送关系。具体门格与触发方向以`data/maps/rooms_pddl_001/grid_layout.json`为准。
+旧布局的格子编号不能直接套用：固定任务按房间及房内相对位置迁移，批量任务、理论成本与真实执行结果使用新图重新生成。
+
 **Interaction and completion.** The agent can carry all three items. Pickup and delivery follow the action schemas below, and the trial ends when all three items have been delivered.
 
 The fixed Matched and In facts are implicitly included in every state $s$. Init specifies the trial's starting positions and item progress under these shared rules.
@@ -102,14 +109,14 @@ For example, $\mathsf{Pickup}(A,\mathrm{c1})$ is a ground action, applicable onl
 
 **当前 Python 实现与上述定义的对应关系。** 基础动作统一命名为 Navigate、Pickup、Deliver；CollectItem、CollectAll 等高层程序名保持不变。环境只接受上下左右、PICKUP、DELIVER 六种物理动作；PDDL 表征属于 Agent，符号后继不直接修改环境。
 
-- **谓词与状态：** 每个事实用元组表示，如 `("At", "agent", "c40")`、`("Matched", "a", "goala")`、`("Carrying", "a")`。`Domain.facts(state)` 从当前观察生成不可变 `frozenset`，加入任务配对与地图的静态 In 事实，包括格子到区域的包含关系。它是状态的符号视图，不另外维护可变状态。L0 不属于任何区域；省略地图独立构造 Domain 时不生成 In 事实。
+- **谓词与状态：** 每个事实用元组表示，如 `("At", "agent", "c34")`、`("Matched", "a", "goala")`、`("Carrying", "a")`。`Domain.facts(state)` 从当前观察生成不可变 `frozenset`，加入任务配对与地图的静态 In 事实，包括格子到区域的包含关系。它是状态的符号视图，不另外维护可变状态。L0 不属于任何区域；省略地图独立构造 Domain 时不生成 In 事实。
 - **规则模板：** `ActionSchema(name, parameters, preconditions, add_effects, delete_effects)` 保存含变量的规则；`Domain.schemas` 保存三个模板。`Domain.ground(name, *args)` 代入对象常量后生成 `GroundAction(name, args, preconditions, add_effects, delete_effects)`，前提与效果均已绑定。模板与绑定动作是两个不同概念。
 - **检查与推演：** `is_applicable(state, action)` 检查绑定前提；`result(state, action)` 按上述 Result 公式应用删除／添加效果，再返回独立状态字典供规划与理论图使用。二者读取同一份规则。调用方在动作开始时检查一次前提；result 不重复检查。真实执行由环境反馈确认完成，不调用 result 更新盘面。
 - **候选：** `candidate_interactions(state)` 给出 Pickup／Deliver 的绑定候选，候选可以在远处，仍需先导航；它们不等同于当前可执行的交互。高层 CollectItem／DeliverItem 目标由 Agent 执行层组织。
 - **Deliver 的任务特化：** 本文数学定义与参考 `.pddl` 保留 `Deliver(i,h,z)`。Python 使用 `ground("Deliver", i, z)`，按 `matches[i]` 确定 h，再把 `Matched(i,h)` 与 `At(h,z)` 绑定进前提；最终动作参数记录为 `(i,z)`。这省去确定性重复参数，不省略配对检查，也不进行变量搜索。
 - **Navigate 的上下文：** Python 仅绑定起点与终点；R 和 I 从程序与状态读取。区域候选约束保证目标属于 R，区域 SR 在进入区域后限制方向。它们属于执行上下文，不引入额外谓词或动作参数。负载参与空间成本及环境逐步成本。
 
-例如，`domain.schemas["Pickup"]` 是含变量模板，`domain.ground("Pickup", "a", "c19")` 是具体绑定动作。配对来自本局 Problem，地图来自 RoomMap；Representation 组合二者，环境与表征各自使用同一任务配置。
+例如，`domain.schemas["Pickup"]` 是含变量模板，`domain.ground("Pickup", "a", "c22")` 是具体绑定动作。配对来自本局 Problem，地图来自 RoomMap；Representation 组合二者，环境与表征各自使用同一任务配置。
 
 **Agent 的代码组织。** 继承关系是 BaseAgent → BasicAgent → ObjectAgent／LocationAgent。
 BaseAgent 创建各实例自己的 Representation，保存成本、随机流、绑定动作队列和执行记录，
@@ -475,7 +482,8 @@ Object-oriented 的两个运行图及 Location-oriented 的区域内运行图均
 Package／Batch 每边均完成一次取或送，分别通过上述程序约束限定完整事件顺序。
 Location-oriented 每边也只完成一次取或送，通过区域内目标及房间承诺限定合法顺序，
 搜索到区域无动态 HasWork 或任务目标。下表区分运行图与用于汇总的进度显示投影；
-既有 Location 区域调用显示图不等同于当前单次交互搜索图，本轮未重新生成该图或批量分析。
+既有 Location 区域调用显示图不等同于当前单次交互搜索图；其规模对应原图注的任务族。
+当前固定地图下的单题图与批量结果分别由Location第1步和第3→2→4→5→6步生成，覆盖数值以新批次摘要为准。
 
 | Agent | Cognitive-map structure in the delivery task |
 |---|---|

@@ -4,6 +4,7 @@
 三个区域 Q 从零开始，演示不学习；--problem 可读取其他任务。
 --learn开启成功终局的区域收益更新；所有实际动作、区域调用与内部选择分别保存。
 --beam-width控制区域内搜索的束宽，默认1，none表示不剪枝；--no-plot仅保存数据。
+绘图时额外独立执行同题B=1和B=10，三列显示初始任务与两条真实轨迹。
 
 输入为地图 JSON、单题 Problem JSON 和命令行参数；输出为逐步打印、真实执行日志、
 Agent 内部记录、task_trajectory.png 和当前任务的双尺度认知图 cognitive_map.png。
@@ -11,6 +12,7 @@ Agent 内部记录、task_trajectory.png 和当前任务的双尺度认知图 co
 """
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -33,20 +35,23 @@ from script.location_agent.step3_generate_tasks import parse_beam_width
 from script.object_agent.step6_plot import BACKGROUND, _basic_graph, _draw_graph
 
 EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
+# 保持房间承诺示例的语义：a、b 和 goala 在 L1，c 在同区的 L3。
+# 这里的格子编号对应新的固定布局，玩家从 L0 中心开始。
 EXAMPLE_STATE = {
-    "player_pos": 40,
-    "item_positions": {"a": 18, "b": 14, "c": 17},
-    "target_positions": {"goala": 20, "goalb": 64, "goalc": 61},
+    "player_pos": 34,
+    "item_positions": {"a": 24, "b": 19, "c": 13},
+    "target_positions": {"goala": 20, "goalb": 82, "goalc": 40},
     "progress": {"a": 0, "b": 0, "c": 0},
 }
 
 
-def run_task(env, agent, learn=False):
+def run_task(env, agent, learn=False, verbose=True):
     """执行到任务完成，返回终局结算与逐次搜索记录，并打印三个尺度的执行过程。
 
     agent.act 负责决定下一次物理动作，env.step 才真正改变环境并计算奖励。
     区域/房间的内部选择记录只用来解释行为，不代替环境的实际执行记录。
     reset 清空上一局的执行上下文；是否更新已有 Q 由最终的 learn 参数控制。
+    verbose只控制打印，对照运行关闭打印后仍保存同样的真实执行和搜索记录。
     """
     agent.reset(env.problem)
     searches = []
@@ -55,7 +60,7 @@ def run_task(env, agent, learn=False):
         # 比较记录长度，只在发生新选择时打印，避免每个移动步重复输出相同决策。
         previous_selections, previous_decisions = len(agent.selections), len(agent.decisions)
         action = agent.act(env.state)
-        if len(agent.selections) != previous_selections:
+        if verbose and len(agent.selections) != previous_selections:
             selection = agent.selections[-1]
             probabilities = "，".join(
                 f"{region}={probability:.3f}" for region, probability in zip(agent.PROGRAMS, selection["probabilities"])
@@ -64,56 +69,63 @@ def run_task(env, agent, learn=False):
             print(f"区域概率：{probabilities}；选择：{selection['selected']}")
         if len(agent.decisions) != previous_decisions:
             searches.append(dict(step=len(env.history), region=agent.region, room=agent.room, **agent.planning))
-            decision = agent.decisions[-1]
-            selected = decision["selected"]
-            candidates = "；".join(
-                f"{candidate['room']}:{candidate['program']}({candidate['item']})={candidate['cost']:.3f}"
-                for candidate in decision["candidates"]
-            )
-            print(f"候选期望成本：{candidates}")
-            print(
-                f"选择：{selected['program']}({selected['item']})，"
-                f"目标{selected['room']}:c{selected['target']}；当前区域={agent.region}"
-            )
-            print(
-                "区域内计划：",
-                " → ".join(f"{program}({item})" for program, item, _, _ in agent.planning["path"]),
-                f"；累计期望成本={agent.planning['cost']:.3f}",
-            )
+            if verbose:
+                decision = agent.decisions[-1]
+                selected = decision["selected"]
+                candidates = "；".join(
+                    f"{candidate['room']}:{candidate['program']}({candidate['item']})={candidate['cost']:.3f}"
+                    for candidate in decision["candidates"]
+                )
+                print(f"候选期望成本：{candidates}")
+                print(
+                    f"选择：{selected['program']}({selected['item']})，"
+                    f"目标{selected['room']}:c{selected['target']}；当前区域={agent.region}"
+                )
+                print(
+                    "区域内计划：",
+                    " → ".join(f"{program}({item})" for program, item, _, _ in agent.planning["path"]),
+                    f"；累计期望成本={agent.planning['cost']:.3f}",
+                )
         # 环境每次只推进一个物理步。即使 Navigate 尚未完成，本步成本也立即计入 reward。
         _, reward, _, info = env.step(action)
         record = info["record"]
         agent.observe(record)
-        position, next_position = record.state["player_pos"], record.next_state["player_pos"]
-        before_room, after_room = env.map.cell_rooms[position], env.map.cell_rooms[next_position]
-        completed = (
-            f"；完成{action.kind}({action.item})" if record.state["progress"] != record.next_state["progress"] else ""
-        )
-        print(
-            f"t={record.index + 1:02d}  {before_room}:c{position} "
-            f"--{action.kind}--> {after_room}:c{next_position}  "
-            f"进度={''.join(map(str, env.progress))}，当前区域={agent.region}，"
-            f"reward={reward:+.3f}{completed}"
-        )
+        if verbose:
+            position, next_position = record.state["player_pos"], record.next_state["player_pos"]
+            before_room, after_room = env.map.cell_rooms[position], env.map.cell_rooms[next_position]
+            completed = (
+                f"；完成{action.kind}({action.item})"
+                if record.state["progress"] != record.next_state["progress"]
+                else ""
+            )
+            print(
+                f"t={record.index + 1:02d}  {before_room}:c{position} "
+                f"--{action.kind}--> {after_room}:c{next_position}  "
+                f"进度={''.join(map(str, env.progress))}，当前区域={agent.region}，"
+                f"reward={reward:+.3f}{completed}"
+            )
     # 最终step后显式结算，关闭最后一次区域调用并保留其完整步骤区间。
     settlement = agent.finish_trial(learn=learn)
     return settlement, searches
 
 
-def plot_example(env, agent):
-    """复用真实轨迹图，仅补充区域轮廓和首次工作房间，不重算路径。
+def plot_example(env, agent, comparison_env, comparison_agent):
+    """在初始任务、B=1与B=10三列上分别标注首次区域和房间，不重算路径。
 
     轮廓来自固定地图，首次区域和房间来自本次真实记录，读取其他任务时
     也不会硬编码为 R1/L1。首次房间以成功交互为准，不把途经房间算作承诺。
+    env与comparison_env分别来自B=1、B=10，初态面板沿用B=1的首次工作标注。
     """
-    figure = plot_delivery(env, agent_label=f"Location · B={agent.beam_width}")
-    first_region = agent.region_calls[0]["region"]
-    first_interaction = next(record for record in env.history if record.action.kind in ("PICKUP", "DELIVER"))
-    first_room = env.map.cell_rooms[first_interaction.next_state["player_pos"]]
-    for ax in figure.axes[:2]:
+    figure = plot_delivery(env, agent_label="Location", comparison_env=comparison_env)
+    # 只处理前三个地图面板；后面的事件时间线不能叠加房间与区域边框。
+    trials = ((env, agent), (env, agent), (comparison_env, comparison_agent))
+    for ax, (run_env, run_agent) in zip(figure.axes[:3], trials):
+        first_region = run_agent.region_calls[0]["region"]
+        first_interaction = next(record for record in run_env.history if record.action.kind in ("PICKUP", "DELIVER"))
+        first_room = run_env.map.cell_rooms[first_interaction.next_state["player_pos"]]
         # 给三个房间组成的区域画轻量外框，突出开局选中的区域。
-        for region, rooms in env.map.layout["regions"].items():
-            rows, cols = zip(*(env.map.layout["rooms"][room] for room in rooms))
+        for region, rooms in run_env.map.layout["regions"].items():
+            rows, cols = zip(*(run_env.map.layout["rooms"][room] for room in rooms))
             color = "#009E73" if region == first_region else "#a5adb2"
             ax.add_patch(
                 Rectangle(
@@ -130,7 +142,7 @@ def plot_example(env, agent):
             ax.text(max(cols) + 1.5, min(rows) - 2.45, region, color=color, fontsize=7.5, ha="right")
 
         # 只强调第一个真正执行取送的房间；房间标签复用原位置，避免增加说明框。
-        row, col = env.map.layout["rooms"][first_room]
+        row, col = run_env.map.layout["rooms"][first_room]
         ax.add_patch(
             Rectangle(
                 (col - 1.5, row - 1.5),
@@ -301,17 +313,17 @@ def main():
     else:
         problem = Problem.from_file(args.problem)
     env.reset(problem)
-    agent = LocationAgent(
-        room_map,
-        gamma=args.gamma,
-        arrival_reward=args.arrival_reward,
-        alpha=args.alpha,
-        beta=args.beta,
-        seed=args.seed,
-        step_cost=args.step_cost,
-        item_cost=args.item_cost,
-        beam_width=args.beam_width,
-    )
+    # 两种束宽使用同一份参数，但各自创建 Agent、随机流和空间缓存。
+    agent_parameters = {
+        "gamma": args.gamma,
+        "arrival_reward": args.arrival_reward,
+        "alpha": args.alpha,
+        "beta": args.beta,
+        "seed": args.seed,
+        "step_cost": args.step_cost,
+        "item_cost": args.item_cost,
+    }
+    agent = LocationAgent(room_map, beam_width=args.beam_width, **agent_parameters)
     # 同时保存默认值和实际使用值，后续看图或复查日志时无需猜测当时的运行参数。
     parameters = {
         "alpha": args.alpha,
@@ -356,9 +368,50 @@ def main():
     (args.data_dir / "region_cognitive_map.json").write_text(
         json.dumps(cognitive_map, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    # 两张图都对应本题：轨迹读取真实 history，认知图显示全部合法区域连接。
+    # 三列轨迹只比较固定B=1/B=10；CLI主束宽仍决定前面单独保存的日志与认知图。
+    # --no-plot仅运行主束宽，不为未请求的图额外执行对照。
     if not args.no_plot:
-        figure = plot_example(env, agent)
+        runs = {args.beam_width: (env, agent, learning, searches)}
+        for width in (1, 10):
+            if width in runs:
+                continue
+            comparison_env = DeliveryEnv(room_map, step_cost=args.step_cost, item_cost=args.item_cost)
+            comparison_env.reset(problem)
+            comparison_agent = LocationAgent(room_map, beam_width=width, **agent_parameters)
+            # 对照从主运行开局的Q开始，绝不继承主运行终局学习后的Q。
+            comparison_agent.q[:] = parameters["initial_q"]
+            settlement, comparison_searches = run_task(
+                comparison_env, comparison_agent, learn=args.learn, verbose=False
+            )
+            runs[width] = (comparison_env, comparison_agent, settlement, comparison_searches)
+
+        # 保存真实物理步骤及各自搜索、区域调用；后续重画不需要再执行Agent。
+        comparison_trials = {
+            "task": problem.to_dict(),
+            "parameters": {key: value for key, value in parameters.items() if key != "beam_width"},
+            "primary_beam_width": args.beam_width,
+            "runs": [
+                {
+                    "beam_width": width,
+                    "terminated": runs[width][0].terminated,
+                    "total_cost": runs[width][0].total_cost,
+                    "total_reward": runs[width][0].total_reward,
+                    "steps": [asdict(record) for record in runs[width][0].history],
+                    "selections": runs[width][1].selections,
+                    "decisions": runs[width][1].decisions,
+                    "region_calls": runs[width][1].region_calls,
+                    "action_schemas": runs[width][1].action_schemas,
+                    "learning": runs[width][2],
+                    "searches": runs[width][3],
+                    "q_after": runs[width][1].q.tolist(),
+                }
+                for width in (1, 10)
+            ],
+        }
+        (args.data_dir / "comparison_trials.json").write_text(
+            json.dumps(comparison_trials, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        figure = plot_example(runs[1][0], runs[1][1], runs[10][0], runs[10][1])
         args.figure_dir.mkdir(parents=True, exist_ok=True)
         figure.savefig(args.figure_dir / "task_trajectory.png", dpi=300, bbox_inches="tight", facecolor="white")
         plt.close(figure)

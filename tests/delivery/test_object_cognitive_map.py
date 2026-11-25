@@ -327,9 +327,9 @@ def test_comparison_uses_schema_constraints_for_real_and_legal_non_greedy_paths(
 def test_package_support_uses_current_interaction_cost_and_replans_after_every_event(analysis, mdp):
     """B=1先选当前取件成本最低的a，后续送件成本属于下一条独立边。"""
     initial = {
-        "player_pos": 40,
-        "item_positions": {"a": 86, "b": 14, "c": 46},
-        "target_positions": {"goala": 28, "goalb": 33, "goalc": 80},
+        "player_pos": 34,
+        "item_positions": {"a": 22, "b": 46, "c": 8},
+        "target_positions": {"goala": 79, "goalb": 82, "goalc": 40},
         "progress": {"a": 0, "b": 0, "c": 0},
     }
     problem = Problem(initial, name="single-interaction-package-cost")
@@ -339,7 +339,7 @@ def test_package_support_uses_current_interaction_cost_and_replans_after_every_e
     assert min(root_edges, key=lambda item: root_edges[item]["cost"]) == "a"
     assert {item for item, edge in root_edges.items() if edge["selection_probability"] > 0} == {"a"}
     assert root_edges["a"]["cost"] == pytest.approx(0.4)
-    assert root_edges["c"]["cost"] == pytest.approx(0.6)
+    assert root_edges["c"]["cost"] == pytest.approx(0.8)
 
     # 每条边只按自己源状态的负载计算导航和一次交互，不把后续送件加到C上。
     nodes = {node["id"]: node["state"] for node in package["nodes"]}
