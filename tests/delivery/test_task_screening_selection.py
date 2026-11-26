@@ -41,6 +41,13 @@ def test_zero_room_threshold_allows_distinct_tasks_with_identical_features():
     np.testing.assert_array_equal(select_tasks(features, features, 4, 0), [0, 1, 2, 3])
 
 
+def test_equal_template_quota_applies_to_initial_pair_and_later_choices():
+    features = np.repeat(np.array([0, 1, 2, 8, 10])[:, None], 21, axis=1)
+    templates = ["Double", "Matched", "Matched", "Double", "Double"]
+    np.testing.assert_array_equal(select_tasks(features, features, 2, 0, equal_groups=templates), [1, 4])
+    np.testing.assert_array_equal(select_tasks(features, features, 4, 0, equal_groups=templates), [0, 4, 2, 1])
+
+
 @pytest.mark.parametrize("n,r", [(0, 0), (3, 0), (1, -0.1), (1, math.nan), (1, math.inf)])
 def test_invalid_parameters(n, r):
     features = np.ones((2, 21), dtype=int)

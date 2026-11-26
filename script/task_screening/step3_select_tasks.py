@@ -30,7 +30,7 @@ def squared_sums(left, right):
     return np.rint(squared_distances(left, right) * left.shape[1]).astype(np.int32)
 
 
-def farthest_pair(room, cell, min_room_sum):
+def farthest_pair(room, cell, min_room_sum, distinct_groups=None):
     """分块检查全部合格任务对，返回格子距离最大的起始两题。并列取最小行号对。"""
     best_score = -1
     best_pair = None
@@ -42,6 +42,8 @@ def farthest_pair(room, cell, min_room_sum):
             if j == i:
                 lower = np.tril_indices(len(cell[left]), m=scores.shape[1])
                 scores[lower] = -1
+            if distinct_groups is not None:
+                scores[distinct_groups[left, None] == distinct_groups[None, right]] = -1
             if scores.max() < best_score:
                 continue
             scores[squared_sums(room[left], room[right]) < min_room_sum] = -1
@@ -55,14 +57,23 @@ def farthest_pair(room, cell, min_room_sum):
     return best_pair
 
 
-def select_tasks(room, cell, n=30, min_room_distance=DEFAULT_MIN_ROOM_DISTANCE):
-    """按任务编号顺序输入。取合格的最远起始对，随后逐题最大化最近格子距离。"""
+def select_tasks(room, cell, n=30, min_room_distance=DEFAULT_MIN_ROOM_DISTANCE, *, equal_groups=None):
+    """按题号输入，逐题最大化最近格子距离。传入分组时，各组在入选名单中占相同数量。"""
     if not isinstance(n, (int, np.integer)) or n < 1:
         raise ValueError("每类选样数 n 必须是正整数")
     if not math.isfinite(min_room_distance) or min_room_distance < 0:
         raise ValueError("最小房间距离必须为非负有限数")
     if len(room) < n:
         raise ValueError(f"只有 {len(room)} 道候选题，无法选出 {n} 题")
+    # 未指定分组时，所有题共用一个配额，与原来的无配额选样相同。
+    if equal_groups is None:
+        equal_groups = np.zeros(len(room), dtype=int)
+    if np.shape(equal_groups) != (len(room),):
+        raise ValueError("每道候选题须有一个分组标签")
+    _, group, sizes = np.unique(equal_groups, return_inverse=True, return_counts=True)
+    quota, remainder = divmod(n, len(sizes))
+    if remainder or sizes.min() < quota:
+        raise ValueError("题数无法在各组均分，或某组候选少于其配额")
     if n == 1:
         return np.array([0])
     if min_room_distance > int(room.max()) - int(room.min()):
@@ -71,17 +82,19 @@ def select_tasks(room, cell, n=30, min_room_distance=DEFAULT_MIN_ROOM_DISTANCE):
     dimensions = room.shape[1]
     lower = math.floor(min_room_distance**2 * dimensions)
     min_room_sum = lower + (math.sqrt(lower / dimensions) < min_room_distance)
-    selected = list(farthest_pair(room, cell, min_room_sum))
+    selected = list(farthest_pair(room, cell, min_room_sum, distinct_groups=group if quota == 1 else None))
+    taken = np.bincount(group[selected], minlength=len(sizes))
     nearest_room = squared_sums(room, room[selected]).min(axis=1)
     nearest_cell = squared_sums(cell, cell[selected]).min(axis=1)
     # 已选行设为 -1，使门槛为零时也只会挑选新的任务编号。
     nearest_room[selected] = -1
     while len(selected) < n:
-        candidates = np.flatnonzero(nearest_room >= min_room_sum)
+        candidates = np.flatnonzero((nearest_room >= min_room_sum) & (taken[group] < quota))
         if not len(candidates):
             raise ValueError(f"当前贪心序列在 {len(selected)} 题时用尽合格候选，目标为 {n} 题")
         chosen = candidates[np.argmax(nearest_cell[candidates])]
         selected.append(chosen)
+        taken[group[chosen]] += 1
         nearest_room = np.minimum(nearest_room, squared_sums(room, room[[chosen]])[:, 0])
         nearest_room[chosen] = -1
         nearest_cell = np.minimum(nearest_cell, squared_sums(cell, cell[[chosen]])[:, 0])

@@ -65,6 +65,25 @@ def canonical_vectors(vectors):
     return best
 
 
+def task_distance_features(room_map, start_cell, positions):
+    """每行按 A1、A2、A3、B1、B2、B3 给定格子，返回含起点的 21 对房间跳数和格子步数。"""
+    # 格子尺度保留每一步移动。房间尺度将同一房间内的所有格子合为一个点。
+    cells = cell_distances(room_map)
+    if not np.array_equal(cells, cells.T):
+        raise ValueError("21 维表示要求格子间的距离对称")
+    cell_rooms = np.array([int(room_map.cell_rooms[i][1:]) for i in range(len(cells))])
+    adjacent = np.zeros((cell_rooms.max() + 1, cell_rooms.max() + 1), dtype=bool)
+    origin, target = np.nonzero(cells == 1)
+    adjacent[cell_rooms[origin], cell_rooms[target]] = True
+    hops = shortest_path(adjacent, directed=False, unweighted=True).astype(int)
+
+    points = np.column_stack((np.full(len(positions), start_cell), positions))
+    rooms = cell_rooms[points]
+    room_hops = hops[rooms[:, ORIGINS], rooms[:, TARGETS]]
+    cell_steps = cells[points[:, ORIGINS], points[:, TARGETS]]
+    return room_hops, cell_steps
+
+
 def extract_features(data_dir, advantage):
     """只读取母表；每类保存该优势的全部候选，空类也保存相同列结构。"""
     from cognitivemap.environment import RoomMap
@@ -78,16 +97,6 @@ def extract_features(data_dir, advantage):
         raise ValueError("当前地图与生成任务时的地图不一致")
     room_map = RoomMap(json.loads(map_bytes))
 
-    # 格子尺度保留每一步移动。房间尺度将同一房间内的所有格子合为一个点。
-    cells = cell_distances(room_map)
-    if not np.array_equal(cells, cells.T):
-        raise ValueError("21 维表示要求格子间的距离对称")
-    cell_rooms = np.array([int(room_map.cell_rooms[i][1:]) for i in range(len(cells))])
-    adjacent = np.zeros((cell_rooms.max() + 1, cell_rooms.max() + 1), dtype=bool)
-    origin, target = np.nonzero(cells == 1)
-    adjacent[cell_rooms[origin], cell_rooms[target]] = True
-    hops = shortest_path(adjacent, directed=False, unweighted=True).astype(int)
-
     # 保留母表的原始行号与配对顺序，可用原始位置直接还原每一道任务。
     with np.load(data_dir / "tasks.npz") as table:
         task_ids = np.flatnonzero(table["steps_saved"] == advantage)
@@ -95,10 +104,7 @@ def extract_features(data_dir, advantage):
         labels = table["labels"][task_ids]
         layout_ids = table["layout_ids"][task_ids]
         minima = table["min_actions"][task_ids]
-    points = np.column_stack((np.full(len(task_ids), manifest["start_cell"]), positions))
-    rooms = cell_rooms[points]
-    cell_steps = cells[points[:, ORIGINS], points[:, TARGETS]]
-    room_hops = hops[rooms[:, ORIGINS], rooms[:, TARGETS]]
+    room_hops, cell_steps = task_distance_features(room_map, manifest["start_cell"], positions)
     column_names = np.array([f"{POINTS[i]}-{POINTS[j]}" for i, j in PAIRS])
 
     destination = data_dir / f"advantage_{advantage}"
