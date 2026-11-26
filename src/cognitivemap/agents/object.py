@@ -26,9 +26,11 @@ class ObjectAgent(BasicAgent):
         step_cost=0.1,
         item_cost=0.0,
         beam_width=1,
+        *,
+        fixed_ties=False,
     ):
         """独立持有表征与随机流，程序Q跨任务共享。"""
-        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost, beam_width)
+        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost, beam_width, fixed_ties=fixed_ties)
         if not 0 <= alpha <= 1 or not np.isfinite(beta) or beta < 0:
             raise ValueError("alpha须在0到1之间，beta须为有限非负值")
         self.alpha = alpha

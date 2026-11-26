@@ -202,13 +202,14 @@ class SpatialMDP:
     目标的折扣值，再选择分数最高的方向；实际执行策略与参考随机游走分别计算。
     """
 
-    def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0):
+    def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0, *, fixed_ties=False):
         """按固定地图构造全图 T、M；区域矩阵和目标步数在首次查询时缓存。"""
         if not 0 < gamma < 1:
             raise ValueError("gamma 必须在 0 与 1 之间")
         if not arrival_reward > 0:
             raise ValueError("到达奖励必须大于 0")
         self.map = room_map
+        self._fixed_ties = fixed_ties
         self.gamma = gamma
         self.arrival_reward = arrival_reward
 
@@ -226,6 +227,11 @@ class SpatialMDP:
         self._regional_matrices = {}
         self._regional_indices = {}
         self._expected_steps_cache = {}
+
+    @property
+    def fixed_ties(self):
+        """静态筛选固定并列顺序；同一 MDP 始终使用相同策略以保证成本缓存有效。"""
+        return self._fixed_ties
 
     def _actions(self, position, region):
         """在物理合法方向上施加程序的区域约束，不修改地图本身的通路。"""
@@ -290,11 +296,11 @@ class SpatialMDP:
         return values
 
     def action_probabilities(self, position, target, region="all"):
-        """返回四方向的实际选择概率：最大值并列时均分，其余方向概率为0。
+        """返回四方向的实际选择概率。并列时默认均分，静态筛选取方向表中的首项。
 
         到达目标时返回全零数组，调用者应转入交互阶段，而不是继续抽样移动。
         在正到达奖励、非负成本下，最大 Q 与最大 h 的方向相同，因此不接收
-        成本或负载参数。这里只在最大值之间均分，不对四方向做 softmax。
+        成本或负载参数。只有最大值方向能被选中。
         """
         probabilities = np.zeros(4, dtype=np.float64)
         if position == target:
@@ -303,7 +309,11 @@ class SpatialMDP:
         # q = [r_* + cost*gamma/(1-gamma)]*h - cost/(1-gamma)，系数为正。
         # 在 h 的相对尺度上找最大项，避免共同成本偏置淹没远目标的微小差异。
         best = np.isclose(h, h.max(), rtol=1e-12, atol=0)
-        probabilities[actions[best]] = 1.0 / np.count_nonzero(best)
+        if self.fixed_ties:
+            # 方向编号与 DIRECTIONS 顺序一致，区域和全图使用相同的并列规则。
+            probabilities[actions[best].min()] = 1.0
+        else:
+            probabilities[actions[best]] = 1.0 / np.count_nonzero(best)
         return probabilities
 
     def expected_steps(self, target, region="all"):
@@ -354,11 +364,11 @@ class Representation:
     由调用者传入查询，不在这里维护另一份环境盘面。
     """
 
-    def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0):
+    def __init__(self, room_map: RoomMap, gamma=0.9, arrival_reward=1.0, *, fixed_ties=False):
         """建立可跨任务复用的空间知识；首次 reset 时再绑定具体任务事实。"""
         self.problem = None
         self.domain = None
-        self.mdp = SpatialMDP(room_map, gamma, arrival_reward)
+        self.mdp = SpatialMDP(room_map, gamma, arrival_reward, fixed_ties=fixed_ties)
 
     def set_problem(self, problem):
         """绑定本局任务与独立配对副本，保留原有 MDP、SR 和空间查询缓存。

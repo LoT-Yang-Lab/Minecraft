@@ -12,4 +12,6 @@ Object 只有 Package／Batch 两个整局程序，图中 Mixed 严格为零。B
 
 本图用于检查时间对齐及读出形式；Mixed 块的成本优势、候选间差异及其可重复性仍须通过实际执行验证。它与图 2 是两条分别初始化的独立序列。全部数值均为作图设置，尚不是实验参数。
 
-[正文设计](../task-design.md#62-时间对齐的图表) · [构造与复现记录](../../archive/task-design/two-sequence-illustrations/logistics/README.md)
+本图记录早期三块展示方案。当前取送训练包含 Package 和 Batch 两块。筛选 Object-oriented 布局时，要求 Basic 和六种区域优先级都产生 Mixed。[当前筛选判据](../task-design.md#31-pattern-based-classification)
+
+[当前训练序列](../task-design.md#4-block-design) · [本图的构造与复现记录](../../archive/task-design/two-sequence-illustrations/logistics/README.md)

@@ -13,6 +13,10 @@ python script/run_task.py
 逐步打印位置、物品进度、reward和完成状态，日志保存到`data/task_example/`。
 没有Agent、SR或学习；`PLAN`中的按键仅对应这份固定任务。
 
+## 配送任务筛选与顺序学习
+
+每区恰好两个端点，按每房容量分别保存实验。流程涵盖九条件执行、四库筛选、布局可视化及 Package → Batch 逐局学习。[完整流程与运行命令](world_executions/README.md) · [每房最多一个端点](world_executions/results_per_region_2_max_per_room_1.md) · [允许同房且六点不同格](world_executions/results_per_region_2_max_per_room_2.md)
+
 ## Agent目录
 
 三个 Agent 各使用一个目录，目录内采用相同的六个编号脚本：

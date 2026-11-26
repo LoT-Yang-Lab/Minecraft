@@ -11,9 +11,9 @@ from .base import BaseAgent
 class BasicAgent(BaseAgent):
     """以 CollectItem/DeliverItem 为程序，按 SR 期望成本搜索并在交互后重规划。"""
 
-    def __init__(self, room_map, gamma=0.9, arrival_reward=1.0, seed=0, step_cost=0.1, item_cost=0.0, beam_width=1):
+    def __init__(self, room_map, gamma=0.9, arrival_reward=1.0, seed=0, step_cost=0.1, item_cost=0.0, beam_width=1, *, fixed_ties=False):
         """束宽指定每层保留的候选数；默认 1，None 表示逐层均不剪枝。"""
-        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost)
+        super().__init__(room_map, gamma, arrival_reward, seed, step_cost, item_cost, fixed_ties=fixed_ties)
         self.beam_width = beam_width
 
     def reset(self, problem):

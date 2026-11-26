@@ -268,3 +268,7 @@ docs/build/
 # 生成的数值结果
 *.npz
 /results/
+*.png
+*.svg
+*.pdf
+

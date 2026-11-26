@@ -24,8 +24,8 @@ Constants name objects; predicates describe spatial relations, task pairing and 
 
 | Category                       | Representation and examples                                                                          | Meaning                                                                                                       |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Constants: objects             | Agent: agent; items: A–C; destinations: goalA–goalC; cells: c0, c1, …; rooms: L0–L9; regions: R1–R3. | The entities referenced by states and action schemas.                                                         |
-| Predicate: spatial containment | $\mathrm{In}(\mathrm{c1},\mathrm{L1})$, $\mathrm{In}(\mathrm{L1},\mathrm{R1})$                       | Fixed membership of cells in rooms and rooms in regions.                                                      |
+| Constants: objects             | Agent: agent; items: A–C; destinations: goalA–goalC; cells: c0, c1, …; rooms: L0–L9; regions: $\Lambda_1$, $\Lambda_2$, $\Lambda_3$. | The entities referenced by states and action schemas.                                                         |
+| Predicate: spatial containment | $\mathrm{In}(\mathrm{c1},\mathrm{L1})$, $\mathrm{In}(\mathrm{L1},\Lambda_1)$                       | Fixed membership of cells in rooms and rooms in regions.                                                      |
 | Predicate: location            | $\mathrm{At}(A,\mathrm{c1})$                                                                         | An object's location. Agent and item locations can change; destination locations remain fixed within a trial. |
 | Predicate: pairing             | $\mathrm{Matched}(A,\mathrm{goalA})$                                                                 | The destination assigned to an item, fixed across trials.                                                     |
 | Predicates: delivery progress  | $\mathrm{Uncollected}(A)$, $\mathrm{Carrying}(A)$, $\mathrm{Delivered}(A)$                           | Three mutually exclusive stages of one dynamic item property; exactly one holds for each item.                |
@@ -44,7 +44,7 @@ $$
 \land\mathrm{Matched}(C,\mathrm{goalC}).
 $$
 
-**Spatial organization.** Each grid cell belongs to one room. Regions R1, R2 and R3 contain rooms L1–L3, L4–L6 and L7–L9, respectively; L0 belongs to no region. The fixed map supplies the cell–room and room–region In facts. Before any trial, also add $\mathrm{In}(z,R)$ whenever $\mathrm{In}(z,L)\land\mathrm{In}(L,R)$ holds. Rooms are connected by paired doorways that teleport the agent directly to the paired doorway's landing cell in the other room; there are no corridor cells.
+**Spatial organization.** Write $L_i$ for room $i$ and $\Lambda_j$ for the set of rooms in region $j$: $\Lambda_1=\{L_1,L_2,L_3\}$, $\Lambda_2=\{L_4,L_5,L_6\}$ and $\Lambda_3=\{L_7,L_8,L_9\}$. The start room $L_0$ lies outside all three sets. The map supplies $\mathrm{In}(z,L)$ for the unique room containing each cell $z$, and $\mathrm{In}(L,\Lambda_j)$ when $L\in\Lambda_j$. Before any trial, derive $\mathrm{In}(z,\Lambda_j)$ when both facts hold. Rooms are connected by paired doorways that teleport the agent directly to the paired doorway's landing cell in the other room; there are no corridor cells.
 
 **Interaction and completion.** The agent can carry all three items. Pickup and delivery follow the action schemas below, and the trial ends when all three items have been delivered.
 
@@ -66,13 +66,13 @@ $\operatorname{Del}(u)$ contains the atoms negated in the effect; $\operatorname
 
 **Delivery action schemas.** Parameters $i$ and $h$ range over items and destinations, respectively; position parameters range over traversable grid cells $\mathcal Z$.
 
-Navigate also receives execution inputs $R$ and $I=\{i:\mathrm{Carrying}(i)\in s\}$, read from the caller and the starting state. $R=\mathrm{all}$ is the default. A regional call requires its target to lie in $R$; its start may lie outside, allowing approach navigation. The semicolon separates these inputs from the grounded position parameters. $I$ includes every carried item and may be empty.
+Navigate also receives execution inputs $\Lambda$ and $I=\{i:\mathrm{Carrying}(i)\in s\}$, read from the caller and the starting state. $\Lambda=\mathrm{all}$ is the default. A regional call supplies one of the three room sets, $\Lambda=\Lambda_j$. Its target cell must belong to a room in this set. Its starting cell may lie outside those rooms. The semicolon separates these inputs from the grounded position parameters. $I$ includes every carried item and may be empty.
 
 $$
 \begin{aligned}
-\operatorname{Action}\bigl(&\mathsf{Navigate}(z_{\rm from},z_{\rm to};R,I),\\
+\operatorname{Action}\bigl(&\mathsf{Navigate}(z_{\rm from},z_{\rm to};\Lambda,I),\\
 &\text{Precond: }\mathrm{At}(\mathrm{agent},z_{\rm from})\\
-&\qquad\land\bigl(R=\mathrm{all}\lor\mathrm{In}(z_{\rm to},R)\bigr),\\
+&\qquad\land\bigl(\Lambda=\mathrm{all}\lor\mathrm{In}(z_{\rm to},\Lambda)\bigr),\\
 &\text{Effect: }\neg\mathrm{At}(\mathrm{agent},z_{\rm from})
  \land\mathrm{At}(\mathrm{agent},z_{\rm to})\bigr).
 \end{aligned}
@@ -131,9 +131,9 @@ The trial ends at the first state satisfying $s\models G$.
 
 Executing Navigate requires step-by-step interaction with the environment. For its supplied inputs, this is a spatial MDP $(\mathcal Z,\mathcal A,P,r_{\rm nav},\gamma)$. The state is the current traversable cell $z\in\mathcal Z$ on the map given by $\mathcal T$, starting at $z_{\rm from}$ and terminating on first arrival at $z_{\rm to}$.
 
-$R$ determines the movement range. With $R=\mathrm{all}$, all traversable directions are available. A regional call uses the whole map until entering $R$, then permits only directions whose successor cells satisfy $\mathrm{In}(z',R)$; a call starting inside $R$ is restricted immediately. Write $R_t$ for this active domain and $\mathcal A_{\rm nav}(z;R_t)$ for its available directions. Door transfers are checked by their landing cell; room returns retain the regional restriction, and regional returns release it. Program selection and logical returns take no physical steps.
+$\Lambda$ determines the movement range. With $\Lambda=\mathrm{all}$, all traversable directions are available. A regional call uses the whole map until entering $\Lambda$, then permits only directions whose successor cells satisfy $\mathrm{In}(z',\Lambda)$; a call starting inside $\Lambda$ is restricted immediately. Write $\Lambda_t$ for this active domain and $\mathcal A_{\rm nav}(z;\Lambda_t)$ for its available directions. Door transfers are checked by their landing cell; room returns retain the regional restriction, and regional returns release it. Program selection and logical returns take no physical steps.
 
-$\mathcal A$ contains up, down, left and right. Each permitted action follows the map's physical transition $P(z'\mid z,a;\mathcal T)$: movement within a room or direct transfer to a paired doorway's landing cell. Either takes one step. Thus $R$ restricts available moves while preserving their physical transitions.
+$\mathcal A$ contains up, down, left and right. Each permitted action follows the map's physical transition $P(z'\mid z,a;\mathcal T)$: movement within a room or direct transfer to a paired doorway's landing cell. Either takes one step. Thus $\Lambda$ restricts available moves while preserving their physical transitions.
 
 $I$ determines the carrying cost through its size $|I|$. The one-step reward is
 
@@ -147,19 +147,34 @@ $$
 
 Here $r_*>0$ is the arrival reward, $c_{\rm step}>0$ is the step cost, $c_{\rm item}\ge0$ is the per-item carrying cost, and $\gamma$ is the discount factor.
 
-**Task feedback.** The environment supplies a separate task feedback signal. Each successful Collect or Deliver earns one point. Every physical step incurs a fixed step cost and a cost proportional to the number of carried items:
+### 1.4 Task reward
+
+Each successful Collect or Deliver earns one point. Every physical step, including an interaction or a door transfer, incurs the fixed cost $c_{\rm step}>0$ and a carrying cost $c_{\rm item}\geq 0$ per item held immediately before the action. The environment applies the same reward rule to every agent. In trial $n$,
 
 $$
 r_{n,t}
 =
-\mathbf1\{\text{successful Collect or Deliver}\}
+\mathbf{1}\{\text{successful Collect or Deliver at step }t\}
 -c_{\rm step}
--c_{\rm item}\operatorname{load}(s_{n,t}).
+-c_{\rm item}\operatorname{load}(s_{n,t}),
+\qquad
+\operatorname{load}(s_{n,t})
+=\#\{i:\mathrm{Carrying}(i)\in s_{n,t}\}.
 $$
 
-Load is the number of carried items before the action. Navigation's local arrival reward is excluded.
+For a single trial record $D_n$ with $T_n$ physical steps, the undiscounted task return is
 
-### 1.4 Data structure
+$$
+R(D_n)=R_n=\sum_{t=0}^{T_n-1}r_{n,t}.
+$$
+
+A completed trial earns six interaction points. Writing $J_n$ for its accumulated step and carrying costs gives $R(D_n)=6-J_n$. Reward parameters are fixed across layouts and blocks. The arrival reward $r_*$ enters the local navigation calculation in [Section 1.3](#13-mdp) only.
+
+![Task reward during collection, a loaded move, and delivery](figures/task-reward-three-steps.png)
+
+**Task reward over three physical steps.** Suppose A is collected, carried one step and delivered. The two interactions earn two points. All three actions incur the step cost and the last two incur the one-item carrying cost. The return over this illustrative fragment is $2-3c_{\rm step}-2c_{\rm item}$.
+
+### 1.5 Data structure
 
 Each physical step $t$ in trial $n$ records two aligned descriptions of the same transition:
 
@@ -177,9 +192,9 @@ $$
 
 $T_n$ counts physical steps through the final delivery. The annotation $u_t$ retains the action schema name and its bound inputs. Preconditions are checked when that action starts. The same Navigate instance labels all its movements until arrival; Collect and Deliver each label one interaction step.
 
-Execution logs retain full action inputs. Behavioral inference uses only observed fields and annotations derived from them; internal inputs such as $R$ remain part of the candidate model's interpretation.
+Execution logs retain full action inputs. Behavioral inference uses only observed fields and annotations derived from them; internal inputs such as $\Lambda$ remain part of the candidate model's interpretation.
 
-**A trial example.** The agent completes each item's collection and delivery in the order A–B–C, using whole-map navigation. Each row aggregates the physical-step records of one ground action from $t$ to completion at $t'$; its successor is $s_{t'}=\operatorname{Result}(s_t,u)$. The state columns show selected facts; omitted facts are retained unless changed by the action. With $R=\mathrm{all}$ and $I$ read from the current state, Navigate to any $z_{\rm to}\in\mathcal Z$ is applicable; the candidate column lists only applicable interactions. The trial stops at $G$ even though navigation remains applicable.
+**A trial example.** The agent completes each item's collection and delivery in the order A–B–C, using whole-map navigation. Each row aggregates the physical-step records of one ground action from $t$ to completion at $t'$; its successor is $s_{t'}=\operatorname{Result}(s_t,u)$. The state columns show selected facts; omitted facts are retained unless changed by the action. With $\Lambda=\mathrm{all}$ and $I$ read from the current state, Navigate to any $z_{\rm to}\in\mathcal Z$ is applicable; the candidate column lists only applicable interactions. The trial stops at $G$ even though navigation remains applicable.
 
 | Current state: $s_t$ | Applicable interactions | Executed action: $u$ | Successor state: $s_{t'}$ |
 |---|---|---|---|
@@ -211,11 +226,11 @@ The three agents have different program libraries:
 |---|---|---|
 | **Basic** | CollectItem, DeliverItem. | Choose a feasible bound instance at trial onset and after each interaction. |
 | **Object-oriented** | Package, Batch. | Choose once at trial onset; return at $G$. |
-| **Location-oriented** | WorkInRegion$(\mathrm{R1})$, WorkInRegion$(\mathrm{R2})$, WorkInRegion$(\mathrm{R3})$. | Choose at trial onset and after a regional return. |
+| **Location-oriented** | WorkInRegion$(\Lambda_1)$, WorkInRegion$(\Lambda_2)$, WorkInRegion$(\Lambda_3)$. | Choose at trial onset and after a regional return. |
 
 Binding an item does not add a program type. Named subtasks inside another program's refinement are internal steps, not additional entries in that agent's library. In particular, CollectAll, DeliverAll and WorkInRoom are internal HLAs.
 
-Each subtask is refined in its starting state, during both execution and search. Navigate inherits $R$ from the caller and reads $I$ from that subtask's starting state; neither input creates an additional choice. Empty Steps return; internal returns resume the parent.
+Each subtask is refined in its starting state, during both execution and search. Navigate inherits $\Lambda$ from the caller and reads $I$ from that subtask's starting state; neither input creates an additional choice. Empty Steps return; internal returns resume the parent.
 
 #### 2.1.1 Basic agent
 
@@ -226,8 +241,8 @@ $$
 \operatorname{Refinement}\bigl(&\mathsf{CollectItem}(i),\\
 &\text{Precond: }\mathrm{Uncollected}(i)\land\mathrm{At}(i,z_1)
 \land\mathrm{At}(\mathrm{agent},z_0)\\
-&\qquad\land\bigl(R=\mathrm{all}\lor\mathrm{In}(z_1,R)\bigr),\\
-&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;R,I),\ \mathsf{Collect}(i,z_1)]\bigr).
+&\qquad\land\bigl(\Lambda=\mathrm{all}\lor\mathrm{In}(z_1,\Lambda)\bigr),\\
+&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;\Lambda,I),\ \mathsf{Collect}(i,z_1)]\bigr).
 \end{aligned}
 $$
 
@@ -236,8 +251,8 @@ $$
 \operatorname{Refinement}\bigl(&\mathsf{DeliverItem}(i),\\
 &\text{Precond: }\mathrm{Carrying}(i)\land\mathrm{Matched}(i,h)\\
 &\qquad\land\mathrm{At}(h,z_1)\land\mathrm{At}(\mathrm{agent},z_0)\\
-&\qquad\land\bigl(R=\mathrm{all}\lor\mathrm{In}(z_1,R)\bigr),\\
-&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;R,I),\ \mathsf{Deliver}(i,h,z_1)]\bigr).
+&\qquad\land\bigl(\Lambda=\mathrm{all}\lor\mathrm{In}(z_1,\Lambda)\bigr),\\
+&\text{Steps: }[\mathsf{Navigate}(z_0,z_1;\Lambda,I),\ \mathsf{Deliver}(i,h,z_1)]\bigr).
 \end{aligned}
 $$
 
@@ -297,9 +312,9 @@ Item order is resolved within each stage. CollectAll returns to Batch, which con
 
 #### 2.1.3 Location-oriented agent
 
-Location-oriented selects among WorkInRegion(R1), WorkInRegion(R2) and WorkInRegion(R3). Each regional program uses WorkInRoom as an internal subtask.
+Location-oriented selects among $\mathsf{WorkInRegion}(\Lambda_1)$, $\mathsf{WorkInRegion}(\Lambda_2)$ and $\mathsf{WorkInRegion}(\Lambda_3)$. Each regional program uses WorkInRoom as an internal subtask.
 
-Let $L$ and $R$ denote a room and a region. The derived predicate HasWork states whether a room contains an uncollected item or a destination for a currently carried item:
+Let $L$ and $\Lambda$ denote a room and a region. The derived predicate HasWork states whether a room contains an uncollected item or a destination for a currently carried item:
 
 $$
 \begin{aligned}
@@ -342,21 +357,21 @@ $$
 
 The selected subtask determines the target room; its first successful interaction establishes the room commitment. Subsequent subtasks remain in that room until no work remains, including newly enabled deliveries. WorkInRoom then returns to its parent WorkInRegion. Room membership restricts interaction targets; Navigate inherits the parent's regional constraint.
 
-**WorkInRegion$(R)$.** Clear one room at a time until the region has no work:
+**WorkInRegion$(\Lambda)$.** Clear one room at a time until the region has no work:
 
 $$
 \begin{aligned}
-\operatorname{Refinement}\bigl(&\mathsf{WorkInRegion}(R),\\
+\operatorname{Refinement}\bigl(&\mathsf{WorkInRegion}(\Lambda),\\
 &\text{Precond: }\mathrm{HasWork}(L)
-\land\mathrm{In}(L,R),\\
+\land\mathrm{In}(L,\Lambda),\\
 &\text{Steps: }[
-\mathsf{WorkInRoom}(L),\ \mathsf{WorkInRegion}(R)]\bigr).
+\mathsf{WorkInRoom}(L),\ \mathsf{WorkInRegion}(\Lambda)]\bigr).
 \end{aligned}
 $$
 
 $$
-\operatorname{Refinement}\bigl(\mathsf{WorkInRegion}(R),\
-\text{Precond: }\neg\exists L\,(\mathrm{In}(L,R)\land\mathrm{HasWork}(L)),\
+\operatorname{Refinement}\bigl(\mathsf{WorkInRegion}(\Lambda),\
+\text{Precond: }\neg\exists L\,(\mathrm{In}(L,\Lambda)\land\mathrm{HasWork}(L)),\
 \text{Steps: }[]\bigr).
 $$
 
@@ -364,31 +379,31 @@ The region binding remains fixed until no room in the region has current work. R
 
 ### 2.2 Successor representation
 
-SR summarizes future multistep state visits within a navigation domain $R$: the whole map ($R=\mathrm{all}$) or a task region. Here $R$ indexes the active domain; a regional approach uses the whole-map SR until entry, as specified by $R_t$ in [Section 1.3](#13-mdp). Let $\mathcal A_{\rm nav}(z;R)$ contain the traversable directions that keep movement within this domain, and let $\mu_R$ choose uniformly among them. On the domain's tiles,
+SR summarizes future multistep state visits within a navigation domain $\Lambda$: the whole map ($\Lambda=\mathrm{all}$) or a task region. Here $\Lambda$ indexes the active domain; a regional approach uses the whole-map SR until entry, as specified by $\Lambda_t$ in [Section 1.3](#13-mdp). Let $\mathcal A_{\rm nav}(z;\Lambda)$ contain the traversable directions that keep movement within this domain, and let $\mu_\Lambda$ choose uniformly among them. On the domain's tiles,
 
 $$
-P_R^\mu(z,z')=\sum_{a\in\mathcal A_{\rm nav}(z;R)}
-\mu_R(a\mid z)P(z'\mid z,a),
+P_\Lambda^\mu(z,z')=\sum_{a\in\mathcal A_{\rm nav}(z;\Lambda)}
+\mu_\Lambda(a\mid z)P(z'\mid z,a),
 \qquad
-\Psi_R=(\mathrm{Id}-\gamma P_R^\mu)^{-1}
-=\sum_{k=0}^{\infty}\gamma^k(P_R^\mu)^k,
+\Psi_\Lambda=(\mathrm{Id}-\gamma P_\Lambda^\mu)^{-1}
+=\sum_{k=0}^{\infty}\gamma^k(P_\Lambda^\mu)^k,
 \quad 0<\gamma<1.
 $$
 
-$\mathrm{Id}$ is the identity matrix. $\Psi_R(z,z')$ is the expected discounted number of visits to tile $z'$ starting at $z$ under $\mu_R$; different targets share this representation. [Dayan (1993), §3](https://www.gatsby.ucl.ac.uk/~dayan/papers/d93b.pdf#page=4)
+$\mathrm{Id}$ is the identity matrix. $\Psi_\Lambda(z,z')$ is the expected discounted number of visits to tile $z'$ starting at $z$ under $\mu_\Lambda$; different targets share this representation. [Dayan (1993), §3](https://www.gatsby.ucl.ac.uk/~dayan/papers/d93b.pdf#page=4)
 
 **Navigation policy.** A ground Navigate action $u$ supplies its target $z_{\rm to}$ and carried-item set $I$. The shared SR gives the first-arrival readout
 
 $$
 h_u(z,a)=
 \sum_{z'}P(z'\mid z,a)
-\frac{\Psi_R(z',z_{\rm to})}{\Psi_R(z_{\rm to},z_{\rm to})},
+\frac{\Psi_\Lambda(z',z_{\rm to})}{\Psi_\Lambda(z_{\rm to},z_{\rm to})},
 $$
 
 for $z\ne z_{\rm to}$. Combining it with the reward in Section 1.3 gives
 
 $$
-q(z,a\mid u,R)=
+q(z,a\mid u,\Lambda)=
 r_*h_u(z,a)
 -\left(c_{\rm step}+c_{\rm item}|I|\right)
 \frac{1-\gamma h_u(z,a)}{1-\gamma}.
@@ -399,11 +414,11 @@ Here $h_u$ discounts first arrival from the successor cell; the second term sums
 The navigation policy $\pi_{\rm nav}$ selects a maximum-scoring permitted direction:
 
 $$
-a\in\operatorname*{arg\,max}_{a'\in\mathcal A_{\rm nav}(z;R)}
-q(z,a'\mid u,R).
+a\in\operatorname*{arg\,max}_{a'\in\mathcal A_{\rm nav}(z;\Lambda)}
+q(z,a'\mid u,\Lambda).
 $$
 
-Ties are selected uniformly; all other directions have probability zero. Recompute scores at each cell using the active domain $R_t$ from Section 1.3. The SR predicts the reference policy in that domain; actual movement follows this greedy policy. Shared navigation parameters are $\theta_O=(r_*,\gamma)$, with task costs supplied by the environment.
+Ties are selected uniformly; all other directions have probability zero. Recompute scores at each cell using the active domain $\Lambda_t$ from Section 1.3. The SR predicts the reference policy in that domain; actual movement follows this greedy policy. Shared navigation parameters are $\theta_O=(r_*,\gamma)$, with task costs supplied by the environment.
 
 Navigate returns on arrival, after which the program executes its specified Collect or Deliver. If already at the target, navigation takes no step; interaction still takes one. Passing another interaction cell does not change the bound target.
 
@@ -427,7 +442,7 @@ In the Basic view, each collection/delivery edge expands into navigation and one
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
+**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. The figure labels R1, R2 and R3 denote $\Lambda_1$, $\Lambda_2$ and $\Lambda_3$, respectively. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
 
 ## 3. Agent computation
 
@@ -446,7 +461,7 @@ Learning changes program-selection preferences across trials. Basic does not lea
 **Program selection.** For the two learning agents, let $k=1,\ldots,K_n$ index program calls and $\mathcal A_{n,k}$ denote the currently available programs. Object-oriented always chooses between Package and Batch. Location-oriented chooses among regions satisfying
 
 $$
-\exists L\,\bigl(\mathrm{In}(L,R)\land\mathrm{HasWork}(L)\bigr),
+\exists L\,\bigl(\mathrm{In}(L,\Lambda)\land\mathrm{HasWork}(L)\bigr),
 $$
 
 excluding the just-ended region. No region is excluded at trial onset; earlier regions may become available again after new collections. Selection follows
@@ -461,7 +476,7 @@ $$
 
 where finite $\beta_M\ge0$ controls selection sensitivity. Within a trial, probabilities can change as the available set changes, although $Q_n$ remains fixed. Internal item, room and phase completions only advance the active program.
 
-**Return attribution.** The environment supplies the feedback defined in [Section 1.3](#13-mdp). $R_n(g)$ is the sum of this feedback over all physical steps executed under program $g$ during trial $n$. Package or Batch receives the entire trial return. A regional program receives the feedback from its approach navigation and within-region execution; repeated visits are added together. Each step is credited once, without averaging by duration or number of calls.
+**Return attribution.** The environment supplies the feedback defined in [Section 1.4](#14-task-reward). $R_n(g)$ is the sum of this feedback over all physical steps executed under program $g$ during trial $n$. Package or Batch receives the entire trial return. A regional program receives the feedback from its approach navigation and within-region execution; repeated visits are added together. Each step is credited once, without averaging by duration or number of calls.
 
 **Trial-end update.** Let $\mathcal U_n=\{g_{n,k}:1\le k\le K_n\}$ contain the programs used during trial $n$. After successful completion, each used program receives one Rescorla–Wagner update, with learning rate $0\le\alpha_M\le1$. [Rescorla & Wagner (1972)](https://www.columbia.edu/~rk566/Session4/Theory%20of%20Pavlovian%20Conditioning.pdf)
 
@@ -476,9 +491,9 @@ $$
 
 All updates use the same frozen $Q_n$, with no successor-value bootstrap. A regional return triggers reselection but no value update.
 
-For example, a trial may call R1 → R2 → R3 → R1. The returns from both R1 calls are added to form $R_n(\mathsf{WorkInRegion}(R1))$; its Q is updated once at trial end. R2 and R3 are also each updated once. Regional Q therefore learns the total net return attributed to that region in a trial in which it was used.
+For example, a trial may visit $\Lambda_1\to\Lambda_2\to\Lambda_3\to\Lambda_1$. The returns from both calls to the first region are added to form $R_n(\mathsf{WorkInRegion}(\Lambda_1))$; its Q is updated once at trial end. The programs for $\Lambda_2$ and $\Lambda_3$ are also updated once each. Regional Q therefore learns the total net return attributed to that region in a trial in which it was used.
 
-Values start at $Q_1(g)=0$ and persist across trials and blocks within a training sequence. The two task-design sequences initialize separately. Interrupted trials do not trigger an update. Planning tests do not update Q. Likelihoods are specified in [system identification](system-identification.md#32-把行为生成与学习更新绑定起来); behavioral predictions are given in [task design](task-design.md#32-连续学习与外部预测).
+Values start at $Q_1(g)=0$ and persist across trials and blocks within a training sequence. The two training sequences initialize separately. Interrupted trials skip the update. Planning tests hold Q fixed. [Training sequences](task-design.md#4-block-design) · [Likelihood](system-identification.md#31-likelihood)
 
 ### 3.2 Planning
 
@@ -495,3 +510,5 @@ $$
 After each expansion, retain the $B$ lowest-cost frontier nodes; break ties uniformly. Basic and Object-oriented search to $G$; Location-oriented searches to its current regional return or $G$. Execute the recovered path's first edge, then replan after its interaction.
 
 The shared default $B=1$ gives local greedy selection. With no pruning ($B=\infty$), the algorithm is uniform-cost search; finite width does not guarantee a minimum-cost plan.
+
+Static layout simulations use a common deterministic order for tied navigation directions and tied search paths. Edge costs in those simulations follow the same deterministic navigation rule. Learning trials use the uniform tie rules above. [Static execution conditions](task-design.md#21-behavior-generation)

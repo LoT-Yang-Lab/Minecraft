@@ -16,4 +16,4 @@ $$
 
 这只是在手设回报上执行 RW 算术递推，并非 Minecraft、SR 导航或完整候选的执行仿真。回报能否由布局轮转产生、是否符合实际访问历史，以及两块的 Package／Batch 绝对收益能否近似匹配，均未验证。图中反转形状用于表达待检验的预期，不能据此认定空间收益操纵已实现。训练数量、检查点间隔、probe 池、回报、学习率及逆温度均为作图设置，尚不是实验参数。
 
-[正文设计](../task-design.md#62-时间对齐的图表) · [构造与复现记录](../../archive/task-design/two-sequence-illustrations/logistics/README.md)
+[当前训练序列](../task-design.md#4-block-design) · [本图的构造与复现记录](../../archive/task-design/two-sequence-illustrations/logistics/README.md)

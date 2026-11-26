@@ -18,9 +18,9 @@ from ..environment import Action
 class BaseAgent:
     """持有表征、搜索器与基础执行状态；子类用 _plan 决定下一段工作。"""
 
-    def __init__(self, room_map, gamma=0.9, arrival_reward=1.0, seed=0, step_cost=0.1, item_cost=0.0):
+    def __init__(self, room_map, gamma=0.9, arrival_reward=1.0, seed=0, step_cost=0.1, item_cost=0.0, *, fixed_ties=False):
         """每个实例拥有独立表征与随机流，空间知识可跨该实例的多局任务复用。"""
-        self.representation = Representation(room_map, gamma, arrival_reward)
+        self.representation = Representation(room_map, gamma, arrival_reward, fixed_ties=fixed_ties)
         self.step_cost = step_cost
         self.item_cost = item_cost
         self.rng = np.random.default_rng(seed)
@@ -57,7 +57,8 @@ class BaseAgent:
 
         每轮先展开当前层的全部非目标候选，再从下一层候选中保留累计
         成本最低的 B 条；不同深度从不混合剪枝。堆只用于同层成本筛选，
-        单调序号避免比较节点；相对误差 1e-12 内的边界并列均匀随机。
+        单调序号避免比较节点。相对误差 1e-12 内视为并列，默认均匀抽样；
+        静态筛选使用 fixed_ties，按出边的生成顺序取最先的候选。
 
         已保留的目标路径单独收集且不再扩展，所有层结束后择优返回。
         None 表示每层均不剪枝，穷举当前有限任务图并取得全局最小成本。
@@ -113,7 +114,9 @@ class BaseAgent:
                 # 抽样前按生成序号排序，以保证同一随机种子可复现同一选择。
                 boundary.sort(key=lambda entry: entry[1])
                 slots = beam_width - len(below)
-                if len(boundary) > slots:
+                if self.representation.mdp.fixed_ties:
+                    boundary = boundary[:slots]
+                elif len(boundary) > slots:
                     selected_indices = self.rng.choice(len(boundary), size=slots, replace=False)
                     boundary = [boundary[index] for index in selected_indices]
                 layer = below + boundary
@@ -130,7 +133,7 @@ class BaseAgent:
             tied.append(heappop(completed))
         if len(tied) > 1:
             tied.sort(key=lambda entry: entry[1])
-            selected_index = int(self.rng.choice(len(tied)))
+            selected_index = 0 if self.representation.mdp.fixed_ties else int(self.rng.choice(len(tied)))
             best = tied[selected_index]
         return dict(path=best[3], cost=best[0])
 
