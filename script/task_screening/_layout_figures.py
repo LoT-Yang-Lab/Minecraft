@@ -11,11 +11,12 @@ START = "#263540"
 REGION_FILLS = {"R1": "#DAECE3", "R2": "#E8E0F1", "R3": "#F4E1D3"}
 
 
-def draw_task_layout(ax, room_map, start_cell, task, show_regions=False):
+def draw_task_layout(ax, room_map, start_cell, task, show_regions=False, *, door_links=None):
     """按正式地图坐标标出六个取送格。区域任务另标房间分区与本题模板。"""
     # 先画门两端的连接，再用白底房间盖住室内线段，空白处只留下中性的细虚线。
-    links = [[door["from"][::-1], door["to"][::-1]] for door in room_map.layout["doors"]]
-    ax.add_collection(LineCollection(links, colors="#AEB9BF", linewidths=0.65,
+    if door_links is None:
+        door_links = [[door["from"][::-1], door["to"][::-1]] for door in room_map.layout["doors"]]
+    ax.add_collection(LineCollection(door_links, colors="#AEB9BF", linewidths=0.65,
                                      linestyles=(0, (2, 2)), zorder=0))
     grid_lines = []
     for room, (row, col) in room_map.layout["rooms"].items():

@@ -1,0 +1,253 @@
+{
+  "description": "十个3×3房间，共90格。十五对门按动作一步传送至配对门落点，无走廊格。坐标仅用于展示。",
+  "size": [
+    29,
+    35
+  ],
+  "room_size": [
+    3,
+    3
+  ],
+  "player_room": "L0",
+  "rooms": {
+    "L0": [
+      20,
+      17
+    ],
+    "L1": [
+      8,
+      20
+    ],
+    "L2": [
+      2,
+      17
+    ],
+    "L3": [
+      8,
+      14
+    ],
+    "L4": [
+      20,
+      26
+    ],
+    "L5": [
+      23,
+      32
+    ],
+    "L6": [
+      26,
+      26
+    ],
+    "L7": [
+      26,
+      8
+    ],
+    "L8": [
+      23,
+      2
+    ],
+    "L9": [
+      20,
+      8
+    ]
+  },
+  "regions": {
+    "R1": [
+      "L1",
+      "L2",
+      "L3"
+    ],
+    "R2": [
+      "L4",
+      "L5",
+      "L6"
+    ],
+    "R3": [
+      "L7",
+      "L8",
+      "L9"
+    ]
+  },
+  "doors": [
+    {
+      "from": [
+        7,
+        20
+      ],
+      "action": "UP",
+      "to": [
+        3,
+        17
+      ],
+      "reverse_action": "DOWN"
+    },
+    {
+      "from": [
+        2,
+        16
+      ],
+      "action": "LEFT",
+      "to": [
+        7,
+        14
+      ],
+      "reverse_action": "UP"
+    },
+    {
+      "from": [
+        8,
+        15
+      ],
+      "action": "RIGHT",
+      "to": [
+        8,
+        19
+      ],
+      "reverse_action": "LEFT"
+    },
+    {
+      "from": [
+        20,
+        27
+      ],
+      "action": "RIGHT",
+      "to": [
+        22,
+        32
+      ],
+      "reverse_action": "UP"
+    },
+    {
+      "from": [
+        24,
+        32
+      ],
+      "action": "DOWN",
+      "to": [
+        26,
+        27
+      ],
+      "reverse_action": "RIGHT"
+    },
+    {
+      "from": [
+        25,
+        26
+      ],
+      "action": "UP",
+      "to": [
+        21,
+        26
+      ],
+      "reverse_action": "DOWN"
+    },
+    {
+      "from": [
+        26,
+        7
+      ],
+      "action": "LEFT",
+      "to": [
+        24,
+        2
+      ],
+      "reverse_action": "DOWN"
+    },
+    {
+      "from": [
+        22,
+        2
+      ],
+      "action": "UP",
+      "to": [
+        20,
+        7
+      ],
+      "reverse_action": "LEFT"
+    },
+    {
+      "from": [
+        21,
+        8
+      ],
+      "action": "DOWN",
+      "to": [
+        25,
+        8
+      ],
+      "reverse_action": "UP"
+    },
+    {
+      "from": [
+        2,
+        18
+      ],
+      "action": "RIGHT",
+      "to": [
+        19,
+        26
+      ],
+      "reverse_action": "UP"
+    },
+    {
+      "from": [
+        23,
+        31
+      ],
+      "action": "LEFT",
+      "to": [
+        26,
+        9
+      ],
+      "reverse_action": "RIGHT"
+    },
+    {
+      "from": [
+        23,
+        3
+      ],
+      "action": "RIGHT",
+      "to": [
+        8,
+        21
+      ],
+      "reverse_action": "RIGHT"
+    },
+    {
+      "from": [
+        19,
+        17
+      ],
+      "action": "UP",
+      "to": [
+        9,
+        20
+      ],
+      "reverse_action": "DOWN"
+    },
+    {
+      "from": [
+        20,
+        18
+      ],
+      "action": "RIGHT",
+      "to": [
+        20,
+        25
+      ],
+      "reverse_action": "LEFT"
+    },
+    {
+      "from": [
+        20,
+        16
+      ],
+      "action": "LEFT",
+      "to": [
+        27,
+        8
+      ],
+      "reverse_action": "DOWN"
+    }
+  ]
+}

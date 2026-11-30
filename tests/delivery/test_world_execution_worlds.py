@@ -1,6 +1,7 @@
 """规范筛选中的布局总数、标签身份与固定格子。"""
 
 from collections import Counter
+from itertools import permutations
 
 import pytest
 
@@ -55,3 +56,21 @@ def test_shared_pickup_delivery_cell_is_rejected():
         make_problem(World(0, rooms, centers), room_map)
     with pytest.raises(ValueError, match="六个不同格子"):
         make_problem(World(0, rooms), room_map)
+
+
+def test_worlds_with_three_two_one_region_counts_are_distinct_and_balanced_across_rotations():
+    room_map = load_map()
+    counts = Counter()
+    last_rooms = ()
+    for i, world in enumerate(enumerate_worlds(room_map, max_per_room=2, region_counts=(3, 2, 1))):
+        assert world.world_id == i and world.rooms > last_rooms
+        last_rooms = world.rooms
+        regions = [room_map.room_regions[r] for r in world.rooms]
+        counts[tuple(regions.count(r) for r in ("R1", "R2", "R3"))] += 1
+        assert max(Counter(world.rooms).values()) <= 2
+        assert len(set(world.cells)) == 6
+        for room, cell in zip(world.rooms, world.cells, strict=True):
+            assert room_map.cell_rooms[cell] == room
+            if world.rooms.count(room) == 1:
+                assert cell == room_map.room_cells[room][4]
+    assert counts == {order: 38_880 for order in permutations((3, 2, 1))}

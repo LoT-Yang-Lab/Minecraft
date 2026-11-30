@@ -17,7 +17,6 @@ We use PDDL to describe objects, properties, relations, action preconditions and
 ### 1.2 PDDL
 
 PDDL (Planning Domain Definition Language) defines a planning domain through a set of action schemas. An initial state and a goal specify a problem within that domain. We use AIMA's mathematical notation, with Init, Goal and Action. [AIMA §11.1, Figs.11.1–11.2, pp.363–365](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
-
 #### 1.2.1 State
 
 Constants name objects; predicates describe spatial relations, task pairing and delivery progress. Distinct constants denote distinct objects. [AIMA §10.2–10.3, pp.335–341](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 10 - Knowledge Representation.pdf>)
@@ -178,9 +177,9 @@ A completed trial earns six interaction points. Writing $J_n$ for its accumulate
 
 Each physical step $t$ in trial $n$ records two aligned descriptions of the same transition:
 
-| Fields | Contents |
-|---|---|
-| $(z_t,a_t,z_{t+1})$ | Physical record: the movement or interaction $a_t$ and the positions before and after it. |
+| Fields              | Contents                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| $(z_t,a_t,z_{t+1})$ | Physical record: the movement or interaction $a_t$ and the positions before and after it.                   |
 | $(s_t,u_t,s_{t+1})$ | Logical record: states before and after that physical step, annotated by the executing ground action $u_t$. |
 
 For $N$ completed trials, each linked to its task configuration,
@@ -218,19 +217,19 @@ Building on the task definition, this section introduces three forms of knowledg
 
 ### 2.1 Programs and program libraries
 
-A **program** is a high-level action (HLA) whose **refinements** specify how it can be carried out using action schemas or other HLAs. Each refinement gives a precondition and an ordered list of subtasks. A **program library** stores the programs an agent can independently select and their refinements. Internal subtasks specify the execution of the selected program. Task rules follow Section 1.2. [AIMA §11.4.1, Fig. 11.7](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
+A **program** is a high-level action (HLA) whose refinements specify how it can be carried out using action schemas or other HLAs. Each refinement specifies a precondition and an ordered list of subtasks. [AIMA §11.4.1, Fig. 11.7](</Users/qianliyang/Library/CloudStorage/OneDrive-个人/ScienceBooks/AI/4th-Artificial Intelligence A Modern Approach/Chapter 11 - Automated Planning.pdf>)
 
-The three agents have different program libraries:
+A **program library** contains the programs that an agent can independently select. Internal HLAs organize the execution of these programs.
 
-| Agent | Program library | Call boundary |
-|---|---|---|
-| **Basic** | CollectItem, DeliverItem. | Choose a feasible bound instance at trial onset and after each interaction. |
-| **Object-oriented** | Package, Batch. | Choose once at trial onset; return at $G$. |
-| **Location-oriented** | WorkInRegion$(\Lambda_1)$, WorkInRegion$(\Lambda_2)$, WorkInRegion$(\Lambda_3)$. | Choose at trial onset and after a regional return. |
+| Agent | Program library | Organizing HLAs used internally | Selection boundary |
+|---|---|---|---|
+| **Basic** | CollectItem, DeliverItem | — | Trial onset and after each interaction |
+| **Object-oriented** | Package, Batch | CollectDeliverItem, CollectAll, DeliverAll | Trial onset |
+| **Location-oriented** | PrioritizeRegion($\Lambda_1$), PrioritizeRegion($\Lambda_2$), PrioritizeRegion($\Lambda_3$) | WorkInRegion, WorkInRoom | Trial onset |
 
-Binding an item does not add a program type. Named subtasks inside another program's refinement are internal steps, not additional entries in that agent's library. In particular, CollectAll, DeliverAll and WorkInRoom are internal HLAs.
+Object-oriented and Location-oriented agents share CollectItem and DeliverItem as lower-level HLAs. Both select one program at trial onset and retain it until the task goal is satisfied.
 
-Each subtask is refined in its starting state, during both execution and search. Navigate inherits $\Lambda$ from the caller and reads $I$ from that subtask's starting state; neither input creates an additional choice. Empty Steps return; internal returns resume the parent.
+Binding an object or location within a selected program does not constitute a new program selection. Each subtask is refined in its starting state during execution and search. Navigate inherits $\Lambda$ from its caller and reads $I$ from its starting state. Empty Steps return control to the parent program.
 
 #### 2.1.1 Basic agent
 
@@ -260,22 +259,42 @@ Here $z_0$ is the agent's current cell; $z_1$ is the item's cell or its matched 
 
 #### 2.1.2 Object-oriented agent
 
-Object-oriented selects Package or Batch once at trial onset and executes it until the trial goal holds.
+The Object-oriented agent selects Package or Batch at trial onset. Package groups interactions by object identity, whereas Batch groups interactions by action type.
 
-**Package.** Collect and deliver one item before proceeding to another. Each repetition binds an uncollected item $i$ and retains that binding through both steps:
-
-$$
-\operatorname{Refinement}\bigl(\mathsf{Package},\
-\text{Precond: }\mathrm{Uncollected}(i),\
-\text{Steps: }[\mathsf{CollectItem}(i),\ \mathsf{DeliverItem}(i),\ \mathsf{Package}]\bigr).
-$$
+**CollectDeliverItem$(i)$.** Collect and deliver item $i$.
 
 $$
-\operatorname{Refinement}\bigl(\mathsf{Package},\
-\text{Precond: }G,\ \text{Steps: }[]\bigr).
+\begin{aligned}
+\operatorname{Refinement}\bigl(
+&\mathsf{CollectDeliverItem}(i),\\
+&\text{Precond: }\mathrm{Uncollected}(i),\\
+&\text{Steps: }[
+\mathsf{CollectItem}(i),
+\mathsf{DeliverItem}(i)]\bigr).
+\end{aligned}
 $$
 
-DeliverItem is refined after CollectItem completes, using the updated state and carried-item set. Package returns when $G$ holds.
+Both subtasks share the same object binding $i$. DeliverItem is refined after CollectItem completes, using the updated state.
+
+**Package.** Repeatedly call CollectDeliverItem until $G$ holds.
+
+$$
+\operatorname{Refinement}\bigl(
+\mathsf{Package},
+\text{Precond: }\mathrm{Uncollected}(i),
+\text{Steps: }[
+\mathsf{CollectDeliverItem}(i),
+\mathsf{Package}]\bigr).
+$$
+
+$$
+\operatorname{Refinement}\bigl(
+\mathsf{Package},
+\text{Precond: }G,
+\text{Steps: }[]\bigr).
+$$
+
+Each iteration binds a new item after the preceding delivery.
 
 **Batch.** Collect every item, then deliver every item. CollectAll and DeliverAll are internal stages of this program:
 
@@ -312,7 +331,20 @@ Item order is resolved within each stage. CollectAll returns to Batch, which con
 
 #### 2.1.3 Location-oriented agent
 
-Location-oriented selects among $\mathsf{WorkInRegion}(\Lambda_1)$, $\mathsf{WorkInRegion}(\Lambda_2)$ and $\mathsf{WorkInRegion}(\Lambda_3)$. Each regional program uses WorkInRoom as an internal subtask.
+The Location-oriented agent groups interactions by spatial membership. Its program library contains three programs, each giving one region priority and tying the other two.
+
+$$
+\begin{aligned}
+\mathsf{PrioritizeRegion}(\Lambda_1)&:
+\Lambda_1\succ\Lambda_2\sim\Lambda_3,\\
+\mathsf{PrioritizeRegion}(\Lambda_2)&:
+\Lambda_2\succ\Lambda_1\sim\Lambda_3,\\
+\mathsf{PrioritizeRegion}(\Lambda_3)&:
+\Lambda_3\succ\Lambda_1\sim\Lambda_2.
+\end{aligned}
+$$
+
+The selected priority remains fixed throughout the trial. Each program uses WorkInRegion and WorkInRoom as internal HLAs.
 
 Let $L$ and $\Lambda$ denote a room and a region. The derived predicate HasWork states whether a room contains an uncollected item or a destination for a currently carried item:
 
@@ -375,7 +407,51 @@ $$
 \text{Steps: }[]\bigr).
 $$
 
-The region binding remains fixed until no room in the region has current work. Regional return permits another program selection unless the trial goal already holds. A destination whose item is still uncollected contributes no current delivery work; collecting that item later may require revisiting a previously cleared room or region. Navigation within a regional call follows [Section 1.3](#13-mdp).
+The region binding remains fixed until no room in the region has available work. WorkInRegion then returns to its parent PrioritizeRegion. A previously cleared region may become available again after an item is collected elsewhere. Navigation within a regional call follows [Section 1.3](#13-mdp).
+
+**PrioritizeRegion($\Lambda_j$).** Prioritize one region throughout the trial.
+
+Let
+
+$$
+\mathcal E(s)=
+\{\Lambda_k:
+\exists L\in\Lambda_k,\ \mathrm{HasWork}(L;s)\}
+$$
+
+denote the regions with available work, where $\mathrm{HasWork}(L;s)$ evaluates HasWork$(L)$ in state $s$. Under PrioritizeRegion($\Lambda_j$), the admissible regions are
+
+$$
+\mathcal E_j(s)=
+\begin{cases}
+\{\Lambda_j\}, & \Lambda_j\in\mathcal E(s),\\
+\mathcal E(s), & \text{otherwise}.
+\end{cases}
+$$
+
+$$
+\begin{aligned}
+\operatorname{Refinement}\bigl(
+&\mathsf{PrioritizeRegion}(\Lambda_j),\\
+&\text{Precond: }\Lambda_k\in\mathcal E_j(s),\\
+&\text{Steps: }[
+\mathsf{WorkInRegion}(\Lambda_k),
+\mathsf{PrioritizeRegion}(\Lambda_j)]\bigr).
+\end{aligned}
+$$
+
+$$
+\operatorname{Refinement}\bigl(
+\mathsf{PrioritizeRegion}(\Lambda_j),
+\text{Precond: }G,
+\text{Steps: }[]\bigr).
+$$
+
+The program checks priority at trial onset and after each WorkInRegion return. Each active regional call runs to completion.
+
+In interactive delivery, choose uniformly among admissible regions. In interactive planning, each admissible region defines a search branch.
+
+PrioritizeRegion returns only when $G$ holds.
 
 ### 2.2 Successor representation
 
@@ -424,25 +500,46 @@ Navigate returns on arrival, after which the program executes its specified Coll
 
 ### 2.3 Cognitive map
 
-**A cognitive graph is the search graph induced by PDDL states, action schemas and the agent's program library.** Each node records a PDDL state $s$ together with the active program and its unfinished refinement, including bound objects and rooms. Each search edge applies a ground Navigate action followed by a ground Collect or Deliver action permitted by that refinement. Their effects determine the next PDDL state through Result and advance the program. Basic expands feasible CollectItem and DeliverItem instances; the other agents expand their selected program.
+The program library and the PDDL action schemas induce a cognitive graph. Each node records a PDDL state $s$, the selected program and its unfinished refinement, including bound objects, rooms and regions.
 
-Identical ground-action sequences with the same remaining refinement are counted once; different object bindings remain distinct. The graphs below are display projections of this graph.
+Basic expands feasible CollectItem and DeliverItem instances. Object-oriented expands refinements of the selected Package or Batch program. Location-oriented expands refinements of the selected PrioritizeRegion program, retaining its regional priority throughout the trial.
+
+Internal HLAs define the temporal units of the cognitive graph. A search edge may correspond to one interaction or a sequence of interactions, depending on the program and the search representation.
+
+The three-item illustrations below project this graph onto progress labels. Their counts combine identical ground-action sequences with the same remaining refinement and distinguish different object bindings.
 
 | Agent | Cognitive-map structure in the delivery task |
 |---|---|
 | **Basic** | **27 progress nodes and 54 collection/delivery edges**, retaining all legal item orders. |
 | **Object-oriented** | **15 displayed progress nodes and 24 colored edges** within Package or Batch executions. The 12 intermediate nodes with exactly one carried item are compressed. |
-| **Location-oriented** | **17 displayed call-boundary progress nodes and 27 regional-call edges** for the cyclic layout illustrated below. Each edge completes one WorkInRegion call. |
+| **Location-oriented** | **17 displayed call-boundary progress nodes and 27 regional-call edges** for the illustrated cyclic layout *before imposing a fixed priority*. Each edge completes one WorkInRegion call. |
 
 In the Basic view, each collection/delivery edge expands into navigation and one interaction; a compressed Object-oriented edge may span two such steps. Progress digits for A/B/C use 0, 1 and 2 for Uncollected, Carrying and Delivered. These diagrams are projections: actual search retains the PDDL state and the active program's refinement; compressed steps remain part of execution. Costs are defined in [Section 3.2](#32-planning).
 
-**Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The counts apply to the illustrated layout. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
+**Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The illustrated graph admits every eligible regional call. Counts for the three fixed PrioritizeRegion graphs require separate enumeration. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
+
+**Four-item interactive search in Task 2.** The label on each node gives the delivery progress $\boldsymbol p(s)=(p_A,p_B,p_C,p_D)$. Each revealed path endpoint retains its own node ID, grid cell, program context and accumulated cost.
+
+| Program | Search edge | Next expansion boundary |
+|---|---|---|
+| Basic | CollectItem or DeliverItem | After each interaction |
+| Package | CollectDeliverItem | After each completed item |
+| Batch | CollectItem within CollectAll, or DeliverItem within DeliverAll | After each interaction |
+| PrioritizeRegion | CollectItem or DeliverItem within WorkInRoom and WorkInRegion | After each interaction |
+
+A Package edge includes both navigation segments and both interactions for its bound item.
+
+Within PrioritizeRegion, room and regional returns determine the next admissible refinement without changing the selected priority.
+
+Program entry, phase transitions and internal returns introduce no additional physical steps or search nodes.
+
+Each edge retains all constituent actions and their execution costs. Distinct paths with the same progress label may have different positions, unfinished refinements and accumulated costs. The Task 2 builder also supports participant-defined programs, including callable WorkInRegion. [Task 2 successor rules](Task-design-exp2.md#42-program-induced-successors)
 
 **Action schemas alone.** Without program refinements, applicable ground Navigate, Collect and Deliver actions directly connect task states. Position remains explicit: Navigate changes the agent's cell while preserving item progress; Collect and Deliver change progress only at their required interaction cells. This defines a transition graph without imposing a choice policy or compulsory interaction.
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, progress projections under the three program libraries, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; Location-oriented edges each span a complete WorkInRegion call. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. The figure labels R1, R2 and R3 denote $\Lambda_1$, $\Lambda_2$ and $\Lambda_3$, respectively. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
+**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, three-item progress projections, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; the illustrated regional edges each span one WorkInRegion call with unrestricted choice among eligible regions. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. The figure labels R1, R2 and R3 denote $\Lambda_1$, $\Lambda_2$ and $\Lambda_3$, respectively. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
 
 ## 3. Agent computation
 
@@ -450,65 +547,61 @@ Learning updates program values for Object-oriented and Location-oriented; Basic
 
 ### 3.1 Learning
 
-Learning changes program-selection preferences across trials. Basic does not learn program values. Object-oriented and Location-oriented agents maintain one scalar value $Q_n(g)$ per selectable program, held fixed throughout trial $n$.
+Object-oriented and Location-oriented agents learn program values as in a multi-armed bandit task. Basic does not learn program values.
 
-| Agent | Program selection | Learned values |
-|---|---|---|
-| **Basic** | Choose feasible CollectItem or DeliverItem instances using the cost-based search in Section 3.2. | None. |
-| **Object-oriented** | Choose Package or Batch once at trial onset and retain it until completion. | Two program values. |
-| **Location-oriented** | Choose WorkInRegion at trial onset and after each regional return, until the trial ends. | Three regional values. |
+Let $\mathcal G_M$ denote the program library of agent $M$. Each learning agent maintains one scalar value $Q_n(g)$ for each program $g\in\mathcal G_M$.
 
-**Program selection.** For the two learning agents, let $k=1,\ldots,K_n$ index program calls and $\mathcal A_{n,k}$ denote the currently available programs. Object-oriented always chooses between Package and Batch. Location-oriented chooses among regions satisfying
+At the beginning of trial $n$, the agent selects a program $g_n$ according to
 
 $$
-\exists L\,\bigl(\mathrm{In}(L,\Lambda)\land\mathrm{HasWork}(L)\bigr),
-$$
-
-excluding the just-ended region. No region is excluded at trial onset; earlier regions may become available again after new collections. Selection follows
-
-$$
-\pi_M(g\mid Q_n,\mathcal A_{n,k})
+\pi_M(g\mid Q_n)
 =
-\frac{\exp\{\beta_M Q_n(g)\}}
-{\sum_{h\in\mathcal A_{n,k}}\exp\{\beta_M Q_n(h)\}},
-\qquad g\in\mathcal A_{n,k},
+\frac{\exp[\beta_M Q_n(g)]}
+{\sum_{h\in\mathcal G_M}\exp[\beta_M Q_n(h)]},
 $$
 
-where finite $\beta_M\ge0$ controls selection sensitivity. Within a trial, probabilities can change as the available set changes, although $Q_n$ remains fixed. Internal item, room and phase completions only advance the active program.
+where $\beta_M\geq0$ is the inverse temperature.
 
-**Return attribution.** The environment supplies the feedback defined in [Section 1.4](#14-task-reward). $R_n(g)$ is the sum of this feedback over all physical steps executed under program $g$ during trial $n$. Package or Batch receives the entire trial return. A regional program receives the feedback from its approach navigation and within-region execution; repeated visits are added together. Each step is credited once, without averaging by duration or number of calls.
-
-**Trial-end update.** Let $\mathcal U_n=\{g_{n,k}:1\le k\le K_n\}$ contain the programs used during trial $n$. After successful completion, each used program receives one Rescorla–Wagner update, with learning rate $0\le\alpha_M\le1$. [Rescorla & Wagner (1972)](https://www.columbia.edu/~rk566/Session4/Theory%20of%20Pavlovian%20Conditioning.pdf)
+The selected program governs execution throughout the trial. Upon successful completion, its value is updated using the total trial return $R_n$ from [Section 1.4](#14-task-reward) and the Rescorla–Wagner rule. [Rescorla & Wagner (1972)](https://www.columbia.edu/~rk566/Session4/Theory%20of%20Pavlovian%20Conditioning.pdf)
 
 $$
-Q_{n+1}(g)=
-\begin{cases}
-Q_n(g)+\alpha_M\bigl[R_n(g)-Q_n(g)\bigr],
-&g\in\mathcal U_n,\\
-Q_n(g),&g\notin\mathcal U_n.
-\end{cases}
+Q_{n+1}(g_n)
+=
+Q_n(g_n)+\alpha_M[R_n-Q_n(g_n)],
 $$
 
-All updates use the same frozen $Q_n$, with no successor-value bootstrap. A regional return triggers reselection but no value update.
+where $\alpha_M\in[0,1]$ is the learning rate. Values of unselected programs remain unchanged.
 
-For example, a trial may visit $\Lambda_1\to\Lambda_2\to\Lambda_3\to\Lambda_1$. The returns from both calls to the first region are added to form $R_n(\mathsf{WorkInRegion}(\Lambda_1))$; its Q is updated once at trial end. The programs for $\Lambda_2$ and $\Lambda_3$ are also updated once each. Regional Q therefore learns the total net return attributed to that region in a trial in which it was used.
-
-Values start at $Q_1(g)=0$ and persist across trials and blocks within a training sequence. The two training sequences initialize separately. Interrupted trials skip the update. Planning tests hold Q fixed. [Training sequences](task-design.md#4-block-design) · [Likelihood](system-identification.md#31-likelihood)
+Program values are initialized at zero and retained across trials and training blocks. Completed common probe trials follow the same update rule. Values stay fixed on interrupted trials and during planning tests. [Common probe trials](Task-design-exp1.md#43-common-probe-trials)
 
 ### 3.2 Planning
 
-All agents search the [cognitive map](#23-cognitive-map) using **cost-ordered beam search**.
+All agents search their cognitive graphs using cost-ordered beam search. The selected program determines admissible refinements. Accumulated execution cost orders the frontier.
 
-**Search cost.** For an edge $e$, predict its navigation and final Collect or Deliver in the task model using the policy in Section 2.2, and sum the environment's step and carrying costs. This defines $c(e)$; if maximum-scoring moves tie, use the mean over the policy's tie choices. The target and carried-item set are supplied by the ground Navigate action, with regional switching as in Section 1.3. Rewards do not enter this cost.
+**Search cost.** Let $e$ denote a search edge containing one or more navigation–interaction pairs. Sum the predicted step and carrying costs $c(u)$ of its ground actions in execution order, counting each navigation and each interaction once.
 
-**Search algorithm.** Initialize $C(v_0)=0$. Repeatedly remove the frontier node with lowest accumulated cost. If it satisfies the search endpoint, recover its path; otherwise expand its permitted edges and assign
+$$
+c(e)=\sum_{u\in e}c(u).
+$$
+
+Evaluate navigation under the [policy in Section 2.2](#22-successor-representation), taking the expected execution cost over tied movements. The cost includes step and carrying charges only.
+
+**Search algorithm.** Initialize $C(v_0)=0$. Repeatedly remove the frontier node with the lowest accumulated cost. If the node satisfies the search endpoint, recover its path. Otherwise expand its admissible successors and assign
 
 $$
 C(v')=C(v)+c(e).
 $$
 
-After each expansion, retain the $B$ lowest-cost frontier nodes; break ties uniformly. Basic and Object-oriented search to $G$; Location-oriented searches to its current regional return or $G$. Execute the recovered path's first edge, then replan after its interaction.
+After each expansion, retain the $B$ lowest-cost frontier nodes, breaking ties uniformly.
 
-The shared default $B=1$ gives local greedy selection. With no pruning ($B=\infty$), the algorithm is uniform-cost search; finite width does not guarantee a minimum-cost plan.
+**Interactive delivery (Task 1).** Search uses elementary navigation–interaction edges. Basic and Object-oriented search to $G$. Location-oriented searches to the current WorkInRegion return or $G$, with regional dispatch determined by the selected PrioritizeRegion program. Execute the first navigation–interaction pair of the recovered path, then replan.
 
-Static layout simulations use a common deterministic order for tied navigation directions and tied search paths. Edge costs in those simulations follow the same deterministic navigation rule. Learning trials use the uniform tie rules above. [Static execution conditions](task-design.md#21-behavior-generation)
+**Interactive planning (Task 2).** Search uses the program-specific edges defined in Section 2.3. Package therefore expands CollectDeliverItem as one edge, whereas Basic, Batch and the internal regional refinements expand individual interactions.
+
+Insert every generated endpoint into the frontier, including states with only one admissible successor. For example, the unfinished Package state `2220` competes with other open paths at its current accumulated cost. The cost of collecting and delivering the final item enters the search only when that node is expanded.
+
+Participants choose which revealed node to expand and may revisit earlier branches before submitting a root-to-goal path. Offline models compare global and within-call search using the same successor definitions. [Search operations and plan submission](Task-design-exp2.md#43-search-operations-and-plan-submission)
+
+The default beam width is $B=1$, yielding greedy selection at the current search-edge scale. With no pruning ($B=\infty$), the algorithm is uniform-cost search to the specified endpoint. Finite beam widths do not guarantee minimum-cost solutions.
+
+Static layout simulations use a common deterministic order for tied navigation directions and tied search paths. Evaluate edge costs in those simulations under the same deterministic navigation rule. Learning trials use the uniform tie rules above.

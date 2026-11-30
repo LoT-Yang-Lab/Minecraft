@@ -1,6 +1,6 @@
 # 允许同房、六个端点各占一格
 
-本页的训练结果数值对应先 Package 后 Batch、α=0.1。链接中的学习图还包含两个训练顺序与 α=0.1、0.2、0.3 的结果。[逐局对照图与结果](learning_rate_comparison.md)
+取送组织和区域组织分别使用各自的题库。两项实验均比较正反两种训练顺序及 α=0.1、0.2、0.3。[取送组织学习结果](learning_rate_comparison.md) · [区域顺序学习](#区域顺序学习)
 
 三个取件点和三个送达点在开局分别占六个不同的格子。R1、R2、R3 每区恰好两个端点，玩家从 L0 中心出发。六个端点互不共房时，各取所在房间的中心格。同房的两个端点从房间九格中无放回抽两个，按端点身份保存。每种有编号的房间分配只采样一次，摆放种子为 20261126。各执行条件共用坐标，后续学习、21 维格距和布局图也读取这些坐标。[静态数据库](../../data/world_executions/per_region_2_max_per_room_2/runs.sqlite3) · [图目录](../../figures/world_executions/per_region_2_max_per_room_2/)
 
@@ -61,6 +61,38 @@ Package 和 Batch 分别用本程序收益减去 Basic 与另一程序收益的�
 | 60 | 71.5%（70.5–72.6%） | 61.8%（61.6–62.1%） | 66.3% | 51.1% | [程序概率](../../figures/world_executions/per_region_2_max_per_room_2/advantage_gt_0p4/object_learning_60_with_replacement/program_preferences.png) · [实际行为](../../figures/world_executions/per_region_2_max_per_room_2/advantage_gt_0p4/object_learning_60_with_replacement/training_behaviors.png) |
 
 在相同的 60+60 局有放回设计下，原题库的两个块末概率分别为 64.6% 和 56.7%。高优势子集的两个概率都更高。筛选也大幅缩小了题库，所有概率都由训练排程得到，区间反映固定题库下各重复之间的差异。原 30+30 实验采用无放回抽样，与本轮的抽样设计不同。逐局数据目录还包含排程、训练参数和六种区域优先级的回报核验。[30+30 数据](../../data/world_executions/per_region_2_max_per_room_2/advantage_gt_0p4/object_learning_30_with_replacement/) · [60+60 数据](../../data/world_executions/per_region_2_max_per_room_2/advantage_gt_0p4/object_learning_60_with_replacement/)
+
+## 区域顺序学习
+
+要求目标区在六种固定优先级下的最小归属收益优势 ≥ 0.1，同时要求目标区排第一的两种优先级中，最好的整局收益比 Basic 至少高 0.1。原区域题库的全部 30 道题均入选。R1 有 17 题、9 种占房布局，R2 有 13 题、6 种布局。两项优势取较小值后恰好等于 0.1 的分别有 9 题和 3 题。[布局图册](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/layouts/) · [优势分布](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_advantage_density.png)
+
+每个训练块有放回均匀抽取占房布局，每次在布局内均匀抽取一道具体题。每种组合独立重复 200 次，每次从零 Q 开始，两块间保留 Q。三类 agent 共用题序，反序条件交换同一重复的两个整块。全部 12 种组合共有 648,000 次 agent 执行。以下为 α=0.1 时的阶段末结果。每个数均为对当前阶段目标区的偏好，在三个区域均可选的条件下对更新后的 Q 取 softmax，再对 200 次重复求平均。
+
+| 每块题数 | 顺序 | 第一块结束 | 第二块结束 |
+|---:|---|---:|---:|
+| 30 | R1 → R2 | 40.83% | 40.98% |
+| 30 | R2 → R1 | 41.22% | 40.63% |
+| 60 | R1 → R2 | 41.04% | 41.50% |
+| 60 | R2 → R1 | 41.48% | 41.07% |
+
+各条件的三区初始偏好均为 33.33%。以 30+30、α=0.1、R1 → R2 为例，R2 偏好从第一块结束时的 29.42% 升到第二块结束时的 40.98%。三种学习率、两种长度下，当期目标区的块末偏好均在 40.6%–41.6%。[30+30 区域偏好](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_30_with_replacement/program_preferences.png) · [60+60 区域偏好](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_60_with_replacement/program_preferences.png)
+
+实际题目开局恰有两个区域可以取件。上述 30+30 正序训练的两个阶段中，Location 首次取件落在当期有利区的比例分别为 56.32% 和 54.75%。在全部实验中，Basic 和 Object 每局也都先在当期有利区取件，但之后每局恰有一次在该区仍有可做的工作时离开。Location 每局的提前离区次数均为零。这些比例衡量训练题上的表现，置信区间反映同一题库内独立重复的差异。[30+30 实际首次取件](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_30_with_replacement/training_behaviors.png) · [60+60 实际首次取件](../../figures/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_60_with_replacement/training_behaviors.png)
+
+固定程序的整局收益也随题库变化。以 60+60 的实际排程为例，固定 Package 在 R1、R2 题库的平均收益分别为 2.055 和 2.286，固定 Batch 分别为 2.755 和 2.883。因此区域训练块还伴随取送程序收益的差异。两个训练顺序及各学习率复用了相同的块内题目，完整收益分布按块长各保存一份。[30+30 收益分布](../../data/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_30_with_replacement/object_reward_audit.csv) · [60+60 收益分布](../../data/world_executions/per_region_2_max_per_room_2/region_advantage_ge_0p1/region_learning_60_with_replacement/object_reward_audit.csv)
+
+在仓库根目录运行以下命令即可复现区域实验。
+
+```bash
+python -m script.world_executions.prepare_region_subset
+python -m script.world_executions.train_region_learning
+python -m script.world_executions.plot_region_learning
+condition_dir=data/world_executions/per_region_2_max_per_room_2
+for n in 30 60; do
+  run_dir="$condition_dir/region_advantage_ge_0p1/region_learning_${n}_with_replacement"
+  python -m script.world_executions.audit_region_blocks --schedule "$run_dir/schedule.csv" --database "$condition_dir/runs.sqlite3"
+done
+```
 
 ## 复现
 

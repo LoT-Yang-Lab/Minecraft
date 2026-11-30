@@ -41,27 +41,35 @@ def cells_from_record(row, centers) -> tuple[int, ...]:
     return cells
 
 
-def enumerate_worlds(room_map: RoomMap, max_per_room: int = 1) -> Iterator[World]:
-    """按六个房间编号的字典序枚举全部合法布局，编号从零开始。"""
+def enumerate_worlds(
+    room_map: RoomMap, max_per_room: int = 1, *, region_counts: tuple[int, int, int] = (2, 2, 2)
+) -> Iterator[World]:
+    """按六个房间编号的字典序枚举。三区端点数只规定组合，不指定哪一区多或少。"""
     if max_per_room not in (1, 2):
         raise ValueError("每房容量应为 1 或 2")
-    # 每区总共两个端点；允许重复选房时，这个约束也保证每房最多两个。
+    if sorted(region_counts) not in ([2, 2, 2], [1, 2, 3]):
+        raise ValueError("三区端点数须为 2–2–2 或 3–2–1")
+    allowed_region_counts = set(permutations(region_counts))
     outside = sorted(room_map.room_regions, key=lambda room: int(room[1:]))
+    centers = {room: room_map.cell_ids[tuple(room_map.layout["rooms"][room])] for room in outside}
     world_id = 0
     assignments = permutations(outside, 6) if max_per_room == 1 else product(outside, repeat=6)
     for rooms in assignments:
         regions = tuple(room_map.room_regions[room] for room in rooms)
-        if regions.count("R1") == regions.count("R2") == regions.count("R3") == 2:
-            cells = [room_map.cell_ids[tuple(room_map.layout["rooms"][r])] for r in rooms]
-            if len(set(rooms)) < 6:
-                # 每种有编号房间分配独立采样一次。两个端点无放回取格，包含取件与送达的任意组合。
-                rng = Random((PLACEMENT_SEED << 32) + world_id)
-                for room in dict.fromkeys(rooms):
-                    indices = [i for i, r in enumerate(rooms) if r == room]
-                    if len(indices) == 2:
-                        cells[indices[0]], cells[indices[1]] = rng.sample(sorted(room_map.room_cells[room]), 2)
-            yield World(world_id, rooms, tuple(cells))
-            world_id += 1
+        if (regions.count("R1"), regions.count("R2"), regions.count("R3")) not in allowed_region_counts:
+            continue
+        if max_per_room == 2 and any(rooms.count(r) > 2 for r in rooms):
+            continue
+        cells = [centers[r] for r in rooms]
+        if len(set(rooms)) < 6:
+            # 每种有编号房间分配独立采样一次。两个端点无放回取格，包含取件与送达的任意组合。
+            rng = Random((PLACEMENT_SEED << 32) + world_id)
+            for room in dict.fromkeys(rooms):
+                indices = [i for i, r in enumerate(rooms) if r == room]
+                if len(indices) == 2:
+                    cells[indices[0]], cells[indices[1]] = rng.sample(sorted(room_map.room_cells[room]), 2)
+        yield World(world_id, rooms, tuple(cells))
+        world_id += 1
 
 
 def make_problem(world: World, room_map: RoomMap) -> Problem:

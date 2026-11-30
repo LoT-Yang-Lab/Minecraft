@@ -20,6 +20,7 @@ from cognitivemap.environment import DeliveryEnv
 from script.organization_experiment.common import pattern
 from script.world_executions.worlds import CELL_FIELDS, World, cells_from_record, load_map, make_problem
 from script.world_executions.step1_run import DATA, PARAMS
+from script.world_executions.step4_select_region_tasks import ITEMS, premature_switches
 from script.world_executions.step8_plot_structure_members import occupancy_groups
 
 BLOCKS = ("Package", "Batch")
@@ -30,13 +31,14 @@ AGENTS = {"Basic": BasicAgent, "Object": ObjectAgent, "Location": LocationAgent}
 ROOM_FIELDS = ("p_a", "p_b", "p_c", "d_a", "d_b", "d_c")
 
 
-def sample_schedules(data_dir, repeats, per_block, seed, *, with_replacement=False):
+def sample_schedules(data_dir, repeats, per_block, seed, *, with_replacement=False,
+                     blocks=BLOCKS, bank_name="object_tasks"):
     """先均匀抽取占房布局，再均匀抽取该布局中的一题。布局编号与第八步图一致。"""
     room_map = load_map()
     centers = {room: room_map.cell_ids[tuple(xy)] for room, xy in room_map.layout["rooms"].items()}
     pools = {}
-    for block in BLOCKS:
-        candidates = pd.read_csv(data_dir / "object_tasks" / f"{block.lower()}_tasks.csv")
+    for block in blocks:
+        candidates = pd.read_csv(data_dir / bank_name / f"{block.lower()}_tasks.csv")
         # 旧版单端点题单只记房间，交互格固定在中心。同房任务必须使用筛选时记录的格子。
         if candidates.empty:
             raise ValueError(f"{block} 题库为空")
@@ -47,7 +49,7 @@ def sample_schedules(data_dir, repeats, per_block, seed, *, with_replacement=Fal
     records = []
     for repeat in range(1, repeats + 1):
         rng = np.random.default_rng([seed, repeat, 0])
-        for block_index, block in enumerate(BLOCKS):
+        for block_index, block in enumerate(blocks):
             groups = pools[block]
             draws = rng.choice(len(groups), size=per_block, replace=with_replacement)
             for block_trial, i in enumerate(draws, 1):
@@ -60,13 +62,19 @@ def sample_schedules(data_dir, repeats, per_block, seed, *, with_replacement=Fal
     return pd.DataFrame(records)
 
 
-def batch_first_schedule(schedule, per_block):
+def reverse_schedule(schedule, per_block, blocks):
     """交换两个完整训练块，保留每个块内的题目、坐标与先后顺序。"""
-    expected = schedule["block_trial"] + per_block * schedule["block"].eq("Batch")
+    first, second = blocks
+    expected = schedule["block_trial"] + per_block * schedule["block"].eq(second)
     if not schedule["trial"].eq(expected).all():
-        raise ValueError("反序实验需要以 Package → Batch 的原始排程为输入")
-    new_trial = schedule["block_trial"] + per_block * schedule["block"].eq("Package")
+        raise ValueError(f"反序实验需要以 {first} → {second} 的原始排程为输入")
+    new_trial = schedule["block_trial"] + per_block * schedule["block"].eq(first)
     return schedule.assign(trial=new_trial).sort_values(["repeat", "trial"]).reset_index(drop=True)
+
+
+def batch_first_schedule(schedule, per_block):
+    """由 Package → Batch 的原始排程生成反序排程。"""
+    return reverse_schedule(schedule, per_block, BLOCKS)
 
 
 def problem_from_row(row, room_map):
@@ -76,7 +84,7 @@ def problem_from_row(row, room_map):
     return make_problem(World(row["world_id"], rooms, cells), room_map)
 
 
-def run_repeat(schedule, seed, alpha=DEFAULT_ALPHA, problem_factory=problem_from_row):
+def run_repeat(schedule, seed, alpha=DEFAULT_ALPHA, problem_factory=problem_from_row, region_measures=False):
     """每个重复重新创建三个 Agent，各自拥有随机流；试次只重置盘面，保留学习状态。"""
     room_map = load_map()
     repeat = schedule[0]["repeat"]
@@ -107,31 +115,45 @@ def run_repeat(schedule, seed, alpha=DEFAULT_ALPHA, problem_factory=problem_from
             elif name == "Location":
                 result["programs"] = json.dumps([c["region"] for c in agent.region_calls])
                 result["region_returns"] = json.dumps(settlement["returns"])
+            if region_measures:
+                pickups = {i: room_map.room_regions[row[f"p_{i}"]] for i in ITEMS}
+                destinations = {i: room_map.room_regions[row[f"d_{i}"]] for i in ITEMS}
+                interactions = [
+                    dict(action=action, item=item, region=(pickups if action == "PICKUP" else destinations)[item])
+                    for action, item in events
+                ]
+                result["first_region"] = interactions[0]["region"]
+                result["n_premature"] = premature_switches(interactions, pickups, destinations)
+                result["available_regions"] = "|".join(sorted(set(pickups.values())))
+                if name == "Location":
+                    result["opening_probabilities"] = json.dumps(agent.selections[0]["probabilities"])
             results.append(result)
     return results
 
 
 def train(data_dir, output, repeats, per_block, seed, workers, *, with_replacement=False,
-          alpha=DEFAULT_ALPHA, baseline_schedule=None, problem_factory=problem_from_row, reverse_blocks=False):
+          alpha=DEFAULT_ALPHA, baseline_schedule=None, problem_factory=problem_from_row, reverse_blocks=False,
+          blocks=BLOCKS, bank_name="object_tasks", region_measures=False):
     if min(repeats, per_block, workers) < 1 or seed < 0:
         raise ValueError("重复数、每块题数和并行数须为正数，随机种子须为非负整数")
     if not 0 <= alpha <= 1:
         raise ValueError("学习率须在 0 到 1 之间")
     if baseline_schedule is None:
-        schedule = sample_schedules(data_dir, repeats, per_block, seed, with_replacement=with_replacement)
+        schedule = sample_schedules(data_dir, repeats, per_block, seed, with_replacement=with_replacement,
+                                    blocks=blocks, bank_name=bank_name)
     else:
         # 使用基准实验的原始题序和实际坐标，保证两个学习率逐题配对。
         schedule = pd.read_csv(baseline_schedule)
         sizes = schedule.groupby(["repeat", "block"]).size().unstack()
-        if (len(sizes) != repeats or set(sizes.columns) != set(BLOCKS)
+        if (len(sizes) != repeats or set(sizes.columns) != set(blocks)
                 or not sizes.eq(per_block).all().all() or schedule.duplicated(["repeat", "trial"]).any()):
             raise ValueError("基准排程与请求的重复数或阶段长度不符")
         schedule = schedule.sort_values(["repeat", "trial"])
     if reverse_blocks:
-        schedule = batch_first_schedule(schedule, per_block)
+        schedule = reverse_schedule(schedule, per_block, blocks)
     output.mkdir(parents=True, exist_ok=True)
     batches = [g.to_dict("records") for _, g in schedule.groupby("repeat")]
-    worker = partial(run_repeat, seed=seed, alpha=alpha, problem_factory=problem_factory)
+    worker = partial(run_repeat, seed=seed, alpha=alpha, problem_factory=problem_factory, region_measures=region_measures)
     # 仅独立重复间并行，每个重复内部始终按 trial 顺序更新。
     with TemporaryDirectory(dir=output) as temp, threadpool_limits(limits=1, user_api="blas"):
         temp = Path(temp)
@@ -143,7 +165,7 @@ def train(data_dir, output, repeats, per_block, seed, workers, *, with_replaceme
                     print(f"已完成 {i}/{repeats} 次重复", flush=True)
         schedule.to_csv(temp / "schedule.csv", index=False)
         pd.DataFrame(all_rows).to_csv(temp / "trials.csv", index=False)
-        params = dict(blocks=BLOCKS[::-1] if reverse_blocks else BLOCKS, repeats=repeats, trials_per_block=per_block, seed=seed,
+        params = dict(blocks=blocks[::-1] if reverse_blocks else blocks, repeats=repeats, trials_per_block=per_block, seed=seed,
                       layout_sampling_with_replacement=with_replacement,
                       **PARAMS, alpha=alpha, beta=BETA, fixed_ties=True, beam_width=1, initial_q=0)
         (temp / "settings.json").write_text(json.dumps(params, indent=2) + "\n")

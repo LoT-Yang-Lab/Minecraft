@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import matplotlib as mpl
@@ -23,25 +24,29 @@ if TYPE_CHECKING:
 
 
 def plot_delivery(env: DeliveryEnv, agent_label: str = "", comparison_env: DeliveryEnv | None = None) -> Figure:
-    """返回初始任务、真实执行路线和交互时间线组成的 Figure。
+    """绘制单次执行，或并列展示同题在 B=1 和 B=10 下的实际轨迹。"""
+    if comparison_env is None:
+        return plot_delivery_routes([("", env)], agent_label)
+    return plot_delivery_routes([("B=1", env), ("B=10", comparison_env)], agent_label)
 
-    只读取 problem.initial_state 与 history；每支路线箭头都直接使用一次
-    真实移动的起点和落点。门之间的展示空白不表示可行走的走廊。
-    comparison_env给定时，env为B=1、comparison_env为同题B=10的真实执行；
-    三列依次为任务、B=1轨迹、B=10轨迹，两次执行各有独立时间线。省略时保留双列。
-    agent_label用于标记Agent或样本范围。返回Figure由调用者决定文件路径、
-    分辨率以及何时关闭；本函数本身不写入data或figures目录。
+
+def plot_delivery_routes(routes: Sequence[tuple[str, DeliveryEnv]], agent_label: str = "") -> Figure:
+    """首列是初始盘面，后续每列是一个有名称的环境回放，并配一条取送时间线。
+
+    箭头端点取自实际动作前后的格子。展示坐标间的空白不增加跨门步数。
+    此处只读各局的初态与历史，不调用 Agent 或规划算法。
     """
+    if not routes:
+        raise ValueError("至少需要一条轨迹")
+    labels, runs = zip(*routes)
+    env = runs[0]
     room_map = env.map
     initial = env.problem.initial_state
-    if comparison_env is not None:
-        if comparison_env.map.layout != room_map.layout:
+    for trial in runs[1:]:
+        if trial.map.layout != room_map.layout:
             raise ValueError("对照轨迹必须使用同一张地图")
-        if comparison_env.problem.to_dict() != env.problem.to_dict():
+        if trial.problem.to_dict() != env.problem.to_dict():
             raise ValueError("对照轨迹必须使用同一个任务")
-        runs = [env, comparison_env]
-    else:
-        runs = [env]
     pickup, dropoff, path, ink = "#0072B2", "#E69F00", "#4d4d4d", "#262626"
     # 门颜色只标识配对，不表示区域或取送类型；顺序与固定地图的 doors 一致。
     portal_colors = (
@@ -223,13 +228,14 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "", comparison_env: Deliv
 
     with mpl.rc_context({"font.family": "DejaVu Sans", "font.size": 8, "axes.unicode_minus": False}):
         # 局部绘图样式只在这个with内生效，避免修改Notebook其他图片的全局字体设置。
-        compare = comparison_env is not None
-        columns = 3 if compare else 2
-        fig = plt.figure(figsize=(13.8, 6.8) if compare else (9.2, 5.6), facecolor="white")
+        compare = len(runs) > 1
+        columns = 1 + len(runs)
+        height = 6.8 + 0.75 * (len(runs) - 2) if compare else 5.6
+        fig = plt.figure(figsize=(4.6 * columns, height), facecolor="white")
         grid = fig.add_gridspec(
             1 + len(runs),
             columns,
-            height_ratios=(5.4, 0.7, 0.7) if compare else (5.4, 0.8),
+            height_ratios=(5.4, *([0.7] * len(runs))) if compare else (5.4, 0.8),
             left=0.035,
             right=0.965,
             top=0.86,
@@ -241,29 +247,15 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "", comparison_env: Deliv
         for ax in axes:
             draw_map(ax)
         axes[0].set_title("a  Task", loc="left", fontsize=9, weight="bold", color=ink, pad=8)
-        axes[1].set_title(
-            f"b  Trajectory · B=1 · {len(env.history)} steps" if compare else "b  Trajectory",
-            loc="left",
-            fontsize=9,
-            weight="bold",
-            color=ink,
-            pad=8,
-        )
-        if compare:
-            axes[2].set_title(
-                f"c  Trajectory · B=10 · {len(comparison_env.history)} steps",
-                loc="left",
-                fontsize=9,
-                weight="bold",
-                color=ink,
-                pad=8,
-            )
-
-        # 每个轨迹面板只读对应束宽自己的日志，物品初态在所有面板上保持一致。
+        # 每个轨迹面板只读该次执行的记录，物品初态在所有面板上保持一致。
         for ax in axes:
             draw_initial_symbols(ax)
         events_by_run = []
         for index, trial in enumerate(runs, start=1):
+            title = f"{chr(ord('a') + index)}  Trajectory"
+            if labels[index - 1]:
+                title += f" · {labels[index - 1]} · {len(trial.history)} steps"
+            axes[index].set_title(title, loc="left", fontsize=9, weight="bold", color=ink, pad=8)
             events_by_run.append(draw_trajectory(axes[index], trial))
 
         if agent_label:
@@ -312,7 +304,7 @@ def plot_delivery(env: DeliveryEnv, agent_label: str = "", comparison_env: Deliv
             timeline.set_ylim(-0.05, 1.0)
             timeline.set_axis_off()
             timeline.set_title(
-                f"Events · B={1 if index == 1 else 10}" if compare else "Events",
+                f"Events · {labels[index - 1]}" if labels[index - 1] else "Events",
                 loc="left",
                 fontsize=8,
                 weight="bold",

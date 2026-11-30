@@ -14,19 +14,32 @@ REGIONS = ("R1", "R2", "R3")
 PRIORITIES = tuple("".join(order) for order in permutations("123"))
 
 
-def audit_blocks(schedule_path, database, output_path):
-    """先在 repeat 内求 block 均值，再对独立 repeat 的配对统计量给出逐项 95% t 区间。"""
-    schedule = pd.read_csv(schedule_path, usecols=["repeat", "trial", "block", "world_id"])
-    if schedule.empty or schedule.isna().any().any() or schedule.duplicated(["repeat", "trial"]).any():
-        raise ValueError("排程须包含唯一且完整的 repeat、trial 键")
-    sizes = schedule.groupby(["repeat", "block"]).size().unstack()
-    if set(sizes.columns) != {"Package", "Batch"} or sizes.isna().any().any() or not sizes.eq(sizes.iloc[0, 0]).all().all():
-        raise ValueError("各 repeat 均应有 Package、Batch 两个等长 block")
+def read_summary(path, world_ids, conditions, extra_columns=()):
+    """从 3–2–1 执行摘要读取训练排程中每道题对应的完整固定执行。"""
+    columns = ["world_id", "condition", "completed", "total_reward", *extra_columns]
+    selected = []
+    for chunk in pd.read_csv(path, usecols=columns, dtype={"condition": str}, chunksize=200_000):
+        selected.append(chunk[chunk.world_id.isin(world_ids) & chunk.condition.isin(conditions)])
+    rows = pd.concat(selected, ignore_index=True)
+    if (len(rows) != len(world_ids) * len(conditions) or not rows.completed.all()
+            or rows.duplicated(["world_id", "condition"]).any()):
+        raise ValueError("训练题对应的固定执行缺失、重复或未完成")
+    return rows
 
-    # 只查实际抽中的世界；同一题在不同 repeat 出现的次数，按真实排程计入统计。
+
+def read_regional_returns(world_ids, database):
+    if Path(database).suffix == ".gz":
+        columns = [f"attributed_{region}" for region in REGIONS]
+        rows = read_summary(database, world_ids, PRIORITIES, columns)
+        if rows[columns].isna().any().any() or not np.allclose(rows[columns].sum(axis=1), rows.total_reward):
+            raise ValueError("区域归属回报缺失或加总与整局收益不符")
+        return rows.rename(columns=dict(zip(columns, REGIONS)) | {"condition": "priority"})[
+            ["world_id", "priority", *REGIONS]
+        ]
+
     returns = []
     with sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True) as db:
-        for world_id in schedule.world_id.unique():
+        for world_id in world_ids:
             rows = db.execute("""
                 SELECT condition, completed, total_reward, json_extract(trace, '$.region_returns.R1'),
                        json_extract(trace, '$.region_returns.R2'), json_extract(trace, '$.region_returns.R3')
@@ -40,7 +53,18 @@ def audit_blocks(schedule_path, database, output_path):
                     raise ValueError(f"布局 {world_id} 的优先级 {priority} 记录不完整或归属回报和不符")
                 returns.append((world_id, priority, *regional))
 
-    rewards = pd.DataFrame(returns, columns=["world_id", "priority", *REGIONS])
+    return pd.DataFrame(returns, columns=["world_id", "priority", *REGIONS])
+
+def audit_blocks(schedule_path, database, output_path):
+    """先在 repeat 内求 block 均值，再对独立 repeat 的配对统计量给出逐项 95% t 区间。"""
+    schedule = pd.read_csv(schedule_path, usecols=["repeat", "trial", "block", "world_id"])
+    if schedule.empty or schedule.isna().any().any() or schedule.duplicated(["repeat", "trial"]).any():
+        raise ValueError("排程须包含唯一且完整的 repeat、trial 键")
+    sizes = schedule.groupby(["repeat", "block"]).size().unstack()
+    if set(sizes.columns) != {"Package", "Batch"} or sizes.isna().any().any() or not sizes.eq(sizes.iloc[0, 0]).all().all():
+        raise ValueError("各 repeat 均应有 Package、Batch 两个等长 block")
+
+    rewards = read_regional_returns(schedule.world_id.unique(), database)
     joined = schedule.merge(rewards, on="world_id")
     estimates = joined.groupby(["priority", "repeat", "block"])[list(REGIONS)].mean()
     # 区内对照和跨 block 对照都先成对作差，以保留同一重复内各测量的相关性。

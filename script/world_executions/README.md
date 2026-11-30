@@ -15,7 +15,43 @@
 | [10 画学习曲线](step10_plot_object_learning.py) | 分别统计更新后的程序概率与当局实际序列 | 每组各自的程序偏好图与实际行为图 |
 | [核验区域回报](audit_object_blocks.py) | 把真实训练排程关联回第 1 步的六种固定区域优先级 | 按优先级、区域、block 的配对核验表 |
 
-第 6 步是选题后的几何描述。本次训练直接在原始入选题中抽占房布局，所有合格布局都有抽样机会。当前已完成 Package → Batch 的两种训练设计；本条件下 R1 → R2 已备好题库，尚未执行顺序学习。
+第 6 步是选题后的几何描述。训练先抽占房布局，再在布局内抽题。允许同房且六格互异的条件下，还完成了两项优势都 ≥ 0.1 的区域顺序学习。[R1、R2 学习结果与复现命令](results_per_region_2_max_per_room_2.md#区域顺序学习)
+
+### 3–2–1 区域题库
+
+将三个区域的端点数设为 3、2、1，包含六种排列，每房最多两个端点。每种有编号的房间分配生成一个具体任务，单端点置于房间中心，双端点随机占两个不同格子。全部 233,280 题均执行九个静态条件。选题要求开局至少两个区域可取件，且目标区包含至少两个取件点，或包含至少一对匹配的取件点和送达点。随后按提前离区、目标区的归属收益、目标区优先相对 Basic 的整局收益逐题筛选。两项收益优势都达到阈值才计入该档。
+
+在仓库根目录运行以下命令。第一步保存九条件执行摘要及 R1、R2 的具体题单；第二步生成优势分布和逐档计数表。图按具体题等权。占房布局把取件和送达的房间分别排序后去重，保留同一房间出现的次数。
+
+```bash
+python -m script.world_executions.screen_region_321 --workers 12
+python -m script.world_executions.summarize_region_321
+```
+
+[题单及执行摘要](../../data/world_executions/per_region_321_max_per_room_2/) · [优势分布图](../../figures/world_executions/per_region_321_max_per_room_2/) · [双门槛计数](../../data/world_executions/per_region_321_max_per_room_2/threshold_counts.csv) · [按目标区端点数分层的计数](../../data/world_executions/per_region_321_max_per_room_2/threshold_counts_by_target_size.csv)
+
+九条件共完成 2,099,520 局。双门槛 ≥ 0.1 时，R1 保留 754 题、346 种占房布局，R2 保留 706 题、308 种布局；双门槛 ≥ 0.5 时，分别剩 45 题、37 种布局和 41 题、31 种布局。所有入选题的有利区均有三个端点。各取送交互奖励相同，因此此题库中目标区域的工作量也为识别有利区提供了线索。
+
+在同一批 3–2–1 任务上运行 `python -m script.world_executions.screen_object_321` 可得到 Package、Batch 的阈值表。用静态摘要选出目标程序收益同时超过 Basic 和另一取送程序的候选题，再重放 Basic 和六种区域优先级，要求七种实际序列全部为 Mixed。表中优势为目标程序相对这两个竞争者的较小收益差，包含恰好达到门槛的任务。[Package、Batch 题单](../../data/world_executions/per_region_321_max_per_room_2/object_tasks/) · [阈值表](../../data/world_executions/per_region_321_max_per_room_2/object_threshold_counts.csv)
+
+#### 优势 ≥ 0.5 的顺序学习
+
+四库依次保留 Package 45 题、Batch 553 题、R1 45 题、R2 41 题，分别来自 43、349、37、31 种占房布局。Batch 与 R1 共享一道具体题；两种实验分别从零开始学习。运行 `python -m script.world_executions.prepare_321_subset` 可重建题单和按布局排列的图册。[每种占房布局一张图](../../figures/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/structure_members/) · [题单与逐局记录](../../data/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/)
+
+每块 30 题时，从对应库无放回抽 30 种布局；每块 60 题时有放回抽布局。每抽到一种布局，在其中均匀抽一题。每种配置有 200 个独立重复，同一重复内三个 agent 共用题序。反序训练交换两个完整块，块间保留 Q。所有条件取 β=1、束宽 1，比较 α=0.1、0.2、0.3。两种块长也改变了抽样方式，单独的块长效应需另作对照。
+
+下表为 α=0.1 时每块最后一次更新后，对当期目标程序或目标区域的平均偏好。区域偏好统一按三区均可选计算，初始值为 1/3；实际区域题开局恰有两个可取区。各目录含 `program_preferences.png` 和 `training_behaviors.png`；后者使用训练局的实际序列（取送实验）或首次取件区域（区域实验）。
+
+| 实验 | 顺序 | 每块 30 题（第一块末 → 第二块末） | 每块 60 题（第一块末 → 第二块末） |
+|---|---|---|---|
+| Object | Package → Batch | 69.34% → 62.42% | 72.57% → 71.08% |
+| Object | Batch → Package | 76.89% → 48.57% | 79.31% → 63.30% |
+| Location | R1 → R2 | 58.72% → 57.56% | 59.77% → 59.23% |
+| Location | R2 → R1 | 58.19% → 58.14% | 59.05% → 59.76% |
+
+[Object 30+30](../../figures/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/object_learning_30_without_replacement/) · [Object 60+60](../../figures/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/object_learning_60_with_replacement/) · [Location 30+30](../../figures/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/region_learning_30_without_replacement/) · [Location 60+60](../../figures/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/region_learning_60_with_replacement/)
+
+实际排程的收益核验按块长各保存一次。60+60 取送实验中，六种固定优先级下三区归属收益的跨块均值差介于 −0.0683 和 0.0684。区域实验中，固定 Package 在 R1、R2 两块的平均收益分别为 2.264、2.242，固定 Batch 分别为 2.612、2.602。所有区域题的有利区都含三个端点，因此区域偏好与盘面工作量线索同时存在。[取送块的区域回报核验](../../data/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/object_learning_60_with_replacement/regional_reward_audit.csv) · [区域块的取送回报核验](../../data/world_executions/per_region_321_max_per_room_2/advantage_ge_0p5/region_learning_60_with_replacement/object_reward_audit.csv)
 
 ## 房间布局条件与结果目录
 
