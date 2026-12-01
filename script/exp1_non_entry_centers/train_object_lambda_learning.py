@@ -89,7 +89,7 @@ def paired_blocks(pools, rng, order):
         used[band] += 1
 
 
-def run_repeat(job, *, order="negative_first"):
+def run_repeat(job, *, order="negative_first", alpha=ALPHA):
     """每个 repeat 新建 Agent。reset 只重置当前任务，程序 Q 贯穿 54 局。"""
     tick, repeat = job
     room_map, problems, pools = load_bank(tick)
@@ -97,7 +97,7 @@ def run_repeat(job, *, order="negative_first"):
     rng = np.random.default_rng(task_seed)
     costs = dict(step_cost=STEP_COST, item_cost=tick / 100)
     env = DeliveryEnv(room_map, **costs)
-    agent = ObjectAgent(room_map, seed=agent_seed, alpha=ALPHA, beta=BETA,
+    agent = ObjectAgent(room_map, seed=agent_seed, alpha=alpha, beta=BETA,
                         beam_width=1, fixed_ties=True, **costs)
     rows = []
     for block, (band, tasks) in enumerate(paired_blocks(pools, rng, order), 1):
@@ -133,7 +133,7 @@ def summarize(tick, rates, trials):
             "package_rate": average, "ci_low": average - margin, "ci_high": average + margin}
 
 
-def train_order(workers, order, output):
+def train_order(workers, order, output, *, alpha=ALPHA):
     jobs = [(tick, repeat) for tick in range(11) for repeat in range(1, REPEATS + 1)]
     output.mkdir(parents=True, exist_ok=True)
     repeats, summary = [], []
@@ -142,7 +142,7 @@ def train_order(workers, order, output):
         with (gzip.open(temp / "trials.csv.gz", "wt", newline="", encoding="utf-8", compresslevel=1) as stream,
               ProcessPoolExecutor(max_workers=workers) as pool):
             writer = None
-            simulate = partial(run_repeat, order=order)
+            simulate = partial(run_repeat, order=order, alpha=alpha)
             for (tick, repeat), rows in zip(jobs, pool.map(simulate, jobs), strict=True):
                 if writer is None:
                     writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
@@ -159,7 +159,7 @@ def train_order(workers, order, output):
                     print(f"{order}，λ={tick / 10:.1f}，Package 选择率 {mean(rates):.2%}", flush=True)
         write_csv(temp / "repeats.csv", repeats)
         write_csv(temp / "summary.csv", summary)
-        settings = dict(seed=SEED, alpha=ALPHA, beta=BETA, initial_q=[0, 0], beam_width=1,
+        settings = dict(seed=SEED, alpha=alpha, beta=BETA, initial_q=[0, 0], beam_width=1,
                         fixed_ties=True, step_cost=STEP_COST, item_cost="lambda * step_cost",
                         repeats=REPEATS, blocks=ORDERS[order], block_size=BLOCK_SIZE,
                         source=f"{DATASET_DIR.name}/lambda_*.csv",
