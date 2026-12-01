@@ -4,7 +4,6 @@ import json
 from copy import deepcopy
 from dataclasses import asdict
 from itertools import permutations
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,16 +11,14 @@ import numpy as np
 import pytest
 
 from cognitivemap.agents import BasicAgent, Domain, SpatialMDP
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 
 from script.basic_agent.step2_theory import build_theoretical_graph
 from script.basic_agent.step5_reconstruct_map import compare_graphs, completed_event, reconstruct_graph
 from tests.delivery.navigation import shortest_directions
 
-ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 
 
 @pytest.fixture(scope="module")

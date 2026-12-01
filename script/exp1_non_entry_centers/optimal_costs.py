@@ -4,21 +4,49 @@ import csv
 import json
 import sys
 from collections import defaultdict
+from itertools import permutations
 from pathlib import Path
+
+import numpy as np
+from scipy.sparse.csgraph import shortest_path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from script.exp1_non_entry_centers.count_tasks import OUTPUT_DIR, ROOM_FIELDS
-from script.exp1_task_selection.experiment_map import load_map
-from script.exp1_task_selection.layout_groups import GROUP_NAMES
-from script.task_screening.step1_generate_tasks import cell_distances, grouped_orders
-from script.world_executions.worlds import CELL_FIELDS
+from script.exp1_non_entry_centers.count_tasks import GROUP_NAMES, OUTPUT_DIR, ROOM_FIELDS
+from script.exp1_non_entry_centers.worlds import CELL_FIELDS, load_map
 
 
+NAMES = ("Package", "Batch", "Mixed")
 STEP_COST = 0.1
 FIGURE = ROOT / "figures/exp1_non_entry_centers/optimal_costs.html"
+
+
+def grouped_orders():
+    """事件编号 0–2 为取件，3–5 为各自的交付。整对编号在一次枚举中固定。"""
+    groups = [[], [], []]
+    for order in permutations(range(6)):
+        if any(order.index(i) > order.index(i + 3) for i in range(3)):
+            continue
+        pattern = "".join("C" if event < 3 else "D" for event in order)
+        label = {"CDCDCD": 0, "CCCDDD": 1}.get(pattern, 2)
+        groups[label].append(order)
+    assert [len(group) for group in groups] == [6, 36, 48]
+    return groups
+
+
+def cell_distances(room_map):
+    """计算实际可走格子间的最短移动步数，每次跨门也算一步。"""
+    size = len(room_map.cells)
+    adjacency = np.zeros((size, size), dtype=bool)
+    for cell in range(size):
+        for action in room_map.actions(cell):
+            adjacency[cell, room_map.move(cell, action)] = True
+    paths = shortest_path(adjacency, directed=True, unweighted=True)
+    if not np.isfinite(paths).all():
+        raise ValueError("地图存在不可达格子，请检查配对门")
+    return paths.astype(np.int32)
 
 
 def sequence_costs(cells, start, distances, orders):
@@ -80,7 +108,6 @@ def build_data(task_table, *, by_pair_layout=False, keep_all_sequences=False):
     distances = cell_distances(room_map)
     start = room_map.cell_ids[tuple(room_map.layout["rooms"]["L0"])]
     orders = grouped_orders()
-    groups = {group: GROUP_NAMES[group] for group in ("I", "II", "III", "IV", "V")}
     tasks = []
     with task_table.open(encoding="utf-8", newline="") as stream:
         rows = csv.DictReader(stream)
@@ -105,7 +132,7 @@ def build_data(task_table, *, by_pair_layout=False, keep_all_sequences=False):
     if not tasks:
         raise ValueError(f"任务表为空：{task_table}")
     return {"grain": "delivery_pair_layout" if by_pair_layout else "task",
-            "stepCost": STEP_COST, "groups": groups, "tasks": tasks}
+            "stepCost": STEP_COST, "groups": GROUP_NAMES.copy(), "tasks": tasks}
 
 
 def write_cost_report(task_table: Path, figure: Path, placement: str, *, by_pair_layout=False):

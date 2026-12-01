@@ -16,13 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.agents import LocationAgent
+from cognitivemap.agents import BasicAgent, LocationAgent, ObjectAgent
 from cognitivemap.environment import DeliveryEnv
+from script.exp1_non_entry_centers.execution import execute_trial
 from script.exp1_non_entry_centers.train_object_lambda_learning import (
     BETA, BLOCK_SIZE, ORDERS, OUTPUT, REPEATS, SEED, STEP_COST, load_bank,
 )
-from script.organization_experiment.common import pattern
-from script.world_executions.conditions import make_agents
 
 RESULTS = OUTPUT / "learning_rates"
 RATES = (0.1, 0.2, 0.3)
@@ -30,22 +29,15 @@ FIXED_TABLE = RESULTS / "fixed_sequences.csv.gz"
 LOCATION_TABLE = RESULTS / "location_trials.csv.gz"
 
 
-def execute_trial(agent, env, problem, *, learn):
-    """从真实取送事件读取序列。一次成功交付收尾后才结算本次收益。"""
-    env.reset(problem)
-    agent.reset(problem)
-    events = []
-    while not env.terminated:
-        if len(env.history) >= 512:
-            raise RuntimeError("任务在 512 个动作内未完成")
-        action = agent.act(env.state)
-        _, _, _, info = env.step(action)
-        agent.observe(info["record"])
-        if action.kind in ("PICKUP", "DELIVER"):
-            events.append((action.kind, action.item))
-    agent.finish_trial(learn=learn)
-    sequence = "".join(item.upper() if kind == "PICKUP" else item.lower() for kind, item in events)
-    return sequence, pattern(events), len(env.history), env.total_reward
+class _FixedObject(ObjectAgent):
+    """固定开局所选程序，内部搜索与训练时的 Object 相同。"""
+
+    def __init__(self, room_map, program, **settings):
+        super().__init__(room_map, **settings)
+        self.fixed_program = program
+
+    def program_probabilities(self):
+        return np.array([float(g == self.fixed_program) for g in self.PROGRAMS])
 
 
 def fixed_sequences(tick):
@@ -53,11 +45,14 @@ def fixed_sequences(tick):
     room_map, problems, _ = load_bank(tick)
     costs = dict(step_cost=STEP_COST, item_cost=tick / 100)
     env = DeliveryEnv(room_map, **costs)
-    agents = make_agents(room_map, **costs)
+    settings = dict(gamma=0.9, arrival_reward=1.0, beam_width=1, fixed_ties=True, **costs)
+    agents = {"Basic": BasicAgent(room_map, **settings)}
+    for program in ObjectAgent.PROGRAMS:
+        agents[program] = _FixedObject(room_map, program, **settings)
     rows = []
     for layout_id, problem in problems.items():
-        for condition in ("Basic", "Package", "Batch"):
-            outcome = execute_trial(agents[condition], env, problem, learn=False)
+        for condition, agent in agents.items():
+            outcome = execute_trial(agent, env, problem, learn=False)
             if condition != "Basic" and outcome[1] != condition:
                 raise ValueError("固定程序与实际取送类型不一致")
             rows.append((tick / 10, layout_id, condition, *outcome))

@@ -1,6 +1,6 @@
 """步骤3：先生成 Object 专用任务与固定参数，作为批量分析的共同输入。
 
-读取地图 grid_layout.json，写入 data/object_cognitive_map/configuration.json
+读取地图 grid_layout.json，写入 data/object_agent/cognitive_map/configuration.json
 与 tasks.jsonl。此步骤不执行 Agent、不计算理论图、不按认知图覆盖率筛选任务。
 复用 Basic 的随机采样函数，因此同地图、同种子得到相同任务，但不读取 Basic
 的任务文件或执行日志。后续顺序为2生成理论→4真实执行→5重建比较→6画图。
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.environment import RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, RoomMap
 from script.basic_agent.step3_generate_tasks import generate_tasks
 
 
@@ -76,7 +76,7 @@ def prepare_tasks(args):
 def main():
     """集中指定采样数量、两种随机种子及执行参数；默认生成1000题，每题3次。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--layout", type=Path, default=ROOT / "data/maps/rooms_pddl_001/grid_layout.json")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
     parser.add_argument("--tasks", type=int, default=1000)
     parser.add_argument("--task-seed", type=int, default=42)
     parser.add_argument("--repeats", type=int, default=3)
@@ -88,7 +88,7 @@ def main():
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
     parser.add_argument("--beam-width", default="1", help="每层保留的候选路径数；all表示逐层不剪枝")
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/cognitive_map")
     args = parser.parse_args()
     try:
         args.beam_width = None if args.beam_width.lower() == "all" else int(args.beam_width)

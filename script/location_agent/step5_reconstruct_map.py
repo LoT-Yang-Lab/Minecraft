@@ -647,7 +647,7 @@ def rebuild_analysis(data_dir):
 def main():
     """从已有批量日志重建结果；无需重新执行任务，适合修改显示后重算分析派生文件。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/cognitive_map")
     args = parser.parse_args()
     summary = rebuild_analysis(args.data_dir)
     print(f"完成 {summary['totals']['completed']} 局，非法边 {summary['totals']['illegal_edges']}")

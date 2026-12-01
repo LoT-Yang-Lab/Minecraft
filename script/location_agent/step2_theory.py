@@ -457,7 +457,7 @@ def generate_theory(data_dir):
 def main():
     """读取第3步的任务目录并生成理论文件；不会重采样任务或调用真实执行循环。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/cognitive_map")
     args = parser.parse_args()
     generate_theory(args.data_dir)
     print("理论图已保存：", args.data_dir)

@@ -1,5 +1,14 @@
 # 配送任务与 Agent 认知地图
 
+## 分析入口
+
+| 处理流程 | 脚本 | 主要结果 |
+|---|---|---|
+| 单题执行 | [Basic](script/basic_agent/step1_example.py)、[Object](script/object_agent/step1_example.py)、[Location](script/location_agent/step1_example.py) | 同一题的任务图、真实执行轨迹与逐步日志 |
+| 批量重建认知地图 | 上述三个目录中依次运行第 3、2、4、5、6 步。[各步说明](script/README.md#六个步骤) | 从执行数据重建的认知图与同题理论图的比较 |
+| 构建 λ 题库 | [枚举任务](script/exp1_non_entry_centers/count_tasks.py) → [计算成本](script/exp1_non_entry_centers/optimal_costs.py) → [筛选 Basic 序列](script/exp1_non_entry_centers/screen_basic_mixed.py) → [生成题库](script/exp1_non_entry_centers/build_lambda_datasets.py) | 11 份任务表，每份含同一批 78 个配对布局及其优势档位 |
+| 反转学习与行为比较 | [按优势档训练](script/exp1_non_entry_centers/train_object_lambda_learning.py) → [汇总学习过程](script/exp1_non_entry_centers/analyze_object_learning_timecourse.py) | Object 的程序选择概率与三种 Agent 的实际取送序列比例 |
+
 只执行环境、不使用Agent的入门示例：
 
 ```bash
@@ -25,23 +34,19 @@ python script/run_task.py
 /home/zzh/anaconda3/envs/CogMap/bin/python script/basic_agent/step1_example.py
 ```
 
-入口可以直接运行：地图读取 `data/maps/rooms_pddl_001/grid_layout.json`，
-默认任务使用脚本内置的不对称布局，玩家位于 40，物品 a／b／c 位于 87／63／45，
-目的地 goala／goalb／goalc 位于 62／20／17，进度均为 0。
-使用 `--problem PATH` 指定其他任务；原目录中的 `problem.json` 保留为参考单例，下面的 Python 代码演示显式读取它。
-任务与日志输出到 `data/delivery_run/`，其中 `search_graph.json` 保存完整搜索图的原始节点、边成本和路径，
+默认读取[实验一地图](data/environment/grid_layout.json)。Basic 和 Object 共用不对称任务，玩家位于 L0 中心格 40，三个取件点为 38、11、61，投放点为 73、83、35。
+使用 `--problem PATH` 指定其他任务。下面的 Python 代码读取 [PDDL 配套的参考任务](data/environment/problem.json)。
+任务与日志输出到 `data/basic_agent/example/`，其中 `search_graph.json` 保存完整搜索图的原始节点、边成本和路径，
 `comparison_trials.json` 保存同题、同种子下 B=1 与 B=10 的真实逐步执行日志。
 搜索图自动布局需要本机 Graphviz `dot` 可执行程序位于 PATH 中，无需增加 Python 包。
 
 ```python
 import json
-from pathlib import Path
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from cognitivemap.agents import BasicAgent
 
-folder = Path("data/maps/rooms_pddl_001")
-room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
-problem = Problem.from_file(folder / "problem.json")
+room_map = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+problem = Problem.from_file(DEFAULT_MAP_PATH.with_name("problem.json"))
 env = DeliveryEnv(room_map)
 state = env.reset(problem)
 # state包含player_pos、item_positions、target_positions、progress。
@@ -82,16 +87,13 @@ Domain 用 `At`、`Matched`、`In` 和三个进度谓词显式描述符号状态
 搜索图包含默认任务完整可达的55个节点、102条宏边，每边以 `C(a)`／`D(a)` 标注程序与物品，并显示成本，
 保留所有合法分支。绿色路径是在同一 SR 带权图上以不剪枝搜索求得的最优路径；
 紫红色和深蓝色路径分别为 B=1、B=10 的实际执行，从各自 `env.history` 的成功取送边界恢复；共用边画为多色并行线。
-搜索图标题包含任务名称，轨迹来自同一个 Problem、同一次 CLI 主运行，默认 B=1 为49步。
+搜索图标题包含任务名称，轨迹来自同一个 Problem、同一次 CLI 主运行，默认 B=1 为 42 步。
 `search_graph.json` 的 `paths` 保存 `optimal`、`beam_1`、`beam_10` 和主 CLI 运行 `agent` 的节点、动作与期望成本；
 实际运行另有真实成本，`same_path` 表示主运行是否与最优路径相同。
-默认 seed=0 的唯一最优与 B=10 实际顺序均为 `C(a) → C(b) → C(c) → D(a) → D(b) → D(c)`，
-33步、成本3.3、收益2.7；B=1 实际顺序为 `C(b) → C(c) → D(b) → D(c) → C(a) → D(a)`，
-49步、成本4.9、收益1.1，相比最优多16步、成本高48.5%。这三条开局计划在本例与闭环执行一致，一般任务需分别核对。
-最优性以 SR 宏边累计期望成本为准；边成本包含末尾交互、不包含奖励。默认束宽1，仍支持 `--beam-width all`。
+默认种子下，Basic 的 B=1 实际执行 42 步，B=10 与不剪枝均为 37 步。默认每步成本 0.1，完成全部取送获得 6 分，对应净收益为 1.8 和 2.3。
 搜索采用标准按层束搜索：当前层候选全部展开后，才从下一层候选中按累计成本保留 B 条；不混合不同深度剪枝。
 目标路径单独保留、不再扩展；`all` 在当前有限图上逐层不剪枝，最终选择全局最低成本的目标路径。
-任务轨迹图中虚线表示配对门的一步传送，取送编号对应实际交互顺序。
+任务轨迹图沿用 λ 题库的四行三角布局，将每个房间展开成 3×3 格。同字母、同颜色的实心方块与圆环分别表示取件和投放，灰色棋子标出起点。虚线箭头连接实际经过的两端门格，每次跨门计一步。
 
 ### Object-oriented Agent
 
@@ -112,11 +114,9 @@ Package有携带物品时只允许送件，无携带物品时才允许取新件�
 示例在同一个不对称任务上分别固定 Package、Batch，保持任务、成本和种子相同，真实执行 B=1、B=10 与不剪枝方案。
 默认任务与 Basic 的 `asymmetric-example` 相同；`--problem PATH` 可覆盖，主轨迹由 `--beam-width` 指定，默认1。
 固定策略对照通过设置相应Q使softmax概率为1，要求`beta>0`；默认不学习，`--learn`才在成功终局更新一次，`--verbose`显示逐步执行。
-两种程序的日志、比较数据和原始带权图分别保存在`data/object_delivery_run/package/`和`batch/`；
+两种程序的日志、比较数据和原始带权图分别保存在`data/object_agent/example/package/`和`batch/`；
 图片分别保存在`figures/object_agent/package/`和`batch/`，每个目录三张PNG。完整参数和接口见[模块说明](src/cognitivemap/README.md#objectagent)。
-默认seed=0时，Package的B=1实际56步、成本5.6，B=10与策略内最优均52步、成本5.2；
-Batch的B=1实际43步、成本4.3，B=10与策略内最优均33步、成本3.3。
-该单例的步数恰好未随Package搜索粒度调整而变化，不表示两种规则等价；示例图与批量结果仍需按单次交互规则重新生成。
+同题同种子下，Package 的 B=1 执行 49 步，B=10 与不剪枝都是 45 步。Batch 的对应结果是 43、37、37 步。
 
 ### Location-oriented Agent
 
@@ -133,7 +133,7 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 ```
 
 默认使用房间承诺示例：R1 的 L1、L3 开局同时有工作，先完成 L1，再转向 L3；三个 Q 从0开始且不学习。
-数据保存在`data/location_delivery_run/`，包括单任务交互与区域调用图`region_cognitive_map.json`。
+数据保存在`data/location_agent/example/`，包括单任务交互与区域调用图`region_cognitive_map.json`。
 第1步生成同题的`figures/location_agent/task_trajectory.png`和`cognitive_map.png`。
 认知图为一行三列：左列在27节点／54边的浅灰基础进度图上突出本题全部合法区域／房间约束下的C／D子图，Collect为蓝色、Deliver为橙色；
 中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
@@ -149,9 +149,9 @@ Q整局冻结，成功终局将每个区域本局所有调用的真实反馈相�
 
 | Agent目录 | 默认任务与执行次数 | 共同进度投影理论结构 | 数据目录 |
 |---|---|---|---|
-| [basic_agent](script/basic_agent/README.md) | 1,000题×3次 | 27节点、54边 | `data/basic_cognitive_map/` |
-| [object_agent](script/object_agent/README.md) | 1,000题×3次 | Package显示压缩8/12、运行投影20/24；Batch15/24；单次交互视图均有27/54基础背景（节点/边） | `data/object_cognitive_map/` |
-| [location_agent](script/location_agent/README.md) | 100题×10次 | 交互27节点/48边；区域调用17节点/27边 | `data/location_cognitive_map/cyclic/` |
+| [basic_agent](script/basic_agent/README.md) | 1,000题×3次 | 27节点、54边 | `data/basic_agent/cognitive_map/` |
+| [object_agent](script/object_agent/README.md) | 1,000题×3次 | Package显示压缩8/12、运行投影20/24；Batch15/24；单次交互视图均有27/54基础背景（节点/边） | `data/object_agent/cognitive_map/` |
+| [location_agent](script/location_agent/README.md) | 100题×10次 | 交互27节点/48边；区域调用17节点/27边 | `data/location_agent/cognitive_map/` |
 
 Basic在外围格子随机放置六个不同对象，固定玩家在L0中心，允许同房间。
 Basic搜索图以`(进度, 玩家位置)`为节点，每条边直接保存SR期望执行成本；
@@ -159,8 +159,6 @@ Basic搜索图以`(进度, 玩家位置)`为节点，每条边直接保存SR期�
 Object使用相同采样规则和任务种子独立生成任务，不依赖Basic的执行记录；固定两个零Q、不学习。
 Location独立生成循环区域任务`a:R1→R2、b:R2→R3、c:R3→R1`，
 每区随机两个不同格子放物品与目的地；任务与执行种子均为20261119，固定三个零Q、不学习。
-上表 Location 数量来自既有分析：区域调用投影的一边跨越完整 WorkInRegion，
-与当前单次 C／D 搜索图的时间尺度不同。本轮未重新计算 Location 批量认知图或重绘图片。
 
 以Location完整分析为例：
 
@@ -169,25 +167,18 @@ python script/location_agent/step3_generate_tasks.py
 python script/location_agent/step2_theory.py
 python script/location_agent/step4_collect_trials.py
 python script/location_agent/step5_reconstruct_map.py
-python script/location_agent/step6_plot.py
+python script/location_agent/step6_plot.py --figure-dir figures/location_agent/batch
 ```
 
 仅从已保存日志重建运行第5步，仅重画图运行第6步；无需重新采集行为。
 经验图只读取真实物理日志，不从理论图补边。不同任务的完整状态分别保存、分别比较；
 图中进度投影汇总同一批任务，不等同于某一个具体任务的完整状态图。
 
-既有 Location 默认1,000局全部完成，共同投影恢复27节点/48边和17节点/27边，缺失、额外及非法元素均为0；
-这是本次共用搜索改动前的分析记录，不代表新实现已完成批量重算。
-其逐题策略可达完整状态边覆盖率另为64.46%和62.18%。
-现存Basic 3,000局全部完成，18,000次宏动作的SR成本选择审计全部通过；
-进度投影恢复27/27节点、54/54边。逐题完整位置图观察到8,585/55,000个节点、7,829/102,000条边；
-每题3次执行只观察到完整规划图的部分分支。
-Object已按统一单次交互搜索在原1,000个任务上重跑3,000局，全部完成，共120,537个物理步；
-18,000次取送决策的程序约束与策略支持审计全部通过，非法边为0。
+批量运行的完成数、物理步数和图覆盖情况见[结果核对](src/cognitivemap/README.md#7-结果核对)。覆盖率分别以跨任务共同进度图和逐题带位置完整图为分母。
 当前运行图统一为单次交互边；Package标准位置图25节点／27边、进度投影20节点／24边，合法完整顺序6种；
 Batch标准位置图25节点／36边、进度投影15节点／24边，合法完整顺序36种。两者每条完整计划均含6条搜索边。
 
-Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，绘制进度投影的 Theory／Observed／Diff 三列。
+Basic 第6步只读取 `data/basic_agent/cognitive_map/summary.json`，绘制进度投影的 Theory／Observed／Diff 三列。
 Basic 第1步更新同题搜索图与主运行轨迹，第6步只更新认知图，两者互不覆盖。
 Object 第6步调用 `plot_theory`，只读取 `display_projections.json` 中已保存的 `theoretical_edges` 绘制理论图。
 Package为一行两列：左侧Paired显示压缩8节点／12条橙色边；右侧Expanded面板在27节点／54边的完整基础规则背景上突出20个活跃节点／24条合法边。
@@ -198,9 +189,8 @@ Object 第1步为同一任务生成两种程序各自的完整带权搜索图和
 这两张认知图使用批量分析已保存的理论投影，搜索图和轨迹则来自单题示例，数据范围不同。
 Location 第1步绘制同题轨迹与单任务交互／区域调用认知图；第6步仍绘制批量汇总图。
 两入口默认图片同名；批量结果可用`--figure-dir figures/location_agent/batch`单独保存，避免覆盖当前例子。
-Location额外覆盖诊断归入`script/bak/`。
 
-当前保留的图片如下；Basic 共三张，Object 每种程序各三张，Location 两张：
+各分析的结果图如下。
 
 | 目录 | 任务与真实轨迹 | 搜索图 | 认知地图 |
 |---|---|---|---|
@@ -208,31 +198,28 @@ Location额外覆盖诊断归入`script/bak/`。
 | `figures/object_agent/package/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
 | `figures/object_agent/batch/` | `task_trajectory.png` | `example_search_graph.png` | `cognitive_map.png` |
 | `figures/location_agent/` | `task_trajectory.png` | — | `cognitive_map.png` |
+| `figures/location_agent/batch/` | `task_trajectory.png` | — | `cognitive_map.png` |
 
 图片采用简洁的科学期刊版式：300 dpi、统一无衬线字体、细线与白底，只保留简短英文面板标签、必要计数和图例。
-任务图中蓝色为取件点、橙色为送达点，深灰箭头为真实轨迹；数学定义与详细读图说明保留在文档中。
+任务图用实心方块表示取件点、同色圆环表示配对的投放点，箭头表示真实轨迹。
 
-## 历史任务分析方法存档
+## 实验一任务挑选
 
-[分析9 Notebook](notebooks/9_fixed_center_task_advantages.ipynb)和[分析10 Notebook](notebooks/10_room_topology_task_advantages.ipynb)仅保留原代码与分析思路，输出已清空。旧连续格子地图、任务分析实现、测试、数据和图片已移除，**两份Notebook不能直接运行，需先迁移到当前地图与环境**。
-
-- 分析9：按真实格子距离比较Package、Batch、Mixed三类事件顺序的最短移动步数，保留唯一最优类别，以其相对次优类别的优势筛选任务，再用距离特征、PCA、MDS及覆盖半径选择代表任务。
-- 分析10：用房间拓扑距离比较相同三类事件顺序，忽略走廊长度，分析类别与优势的离散频数和密度。
-
-两份分析都要求每个物品先取后送，并剔除跨类别并列最优的任务；格子步与拓扑步单位不同。以上是历史方法说明，不代表当前配送地图的分析结果。
+[入口房间留空的分析](script/exp1_non_entry_centers/)使用三区各两个取送点的中心格任务。在 Basic 走出 Mixed 的 78 个布局上，比较 11 个负载成本比 λ 下的序列成本，并按 Package 与 Batch 的成本差分档。[运行顺序](script/README.md#实验一--入口房间留空的-λ-题库) · [任务表和数据说明](data/exp1_non_entry_centers/lambda_task_dataset/README.md)
 
 ## 数据和图片位置
 
-`data/`只放数据，`figures/`放静态图片。
+共享环境输入放在 `data/environment/`。四个分析模块分别将结果写入与 `script/` 同名的目录。各文件的用途和重建顺序见[数据目录说明](data/README.md)。
 
-| 内容 | 数据目录 | 图片目录 |
+| 数据目录 | 内容 | 结果图 |
 |---|---|---|
-| 配送地图与PDDL参考 | `data/maps/rooms_pddl_001/` | — |
-| Basic演示和认知地图 | `data/delivery_run/`、`data/basic_cognitive_map/` | `figures/basic_agent/` |
-| Object演示和认知地图 | `data/object_delivery_run/`、`data/object_cognitive_map/` | `figures/object_agent/` |
-| Location演示和专用循环任务认知地图 | `data/location_delivery_run/`、`data/location_cognitive_map/cyclic/` | `figures/location_agent/` |
+| [environment/](data/environment/) | 地图、参考任务 JSON 和两份 PDDL。纯环境执行日志在 `example/` | — |
+| `data/basic_agent/` | `example/` 单题轨迹；`cognitive_map/` 批量任务、理论图、执行日志和经验图 | `figures/basic_agent/` |
+| `data/object_agent/` | `example/` 下按 Package、Batch 保存单题；`cognitive_map/` 保存批量结果 | `figures/object_agent/` |
+| `data/location_agent/` | `example/` 保存单题；`cognitive_map/` 保存循环任务批量结果 | `figures/location_agent/` |
+| [exp1_non_entry_centers/](data/exp1_non_entry_centers/) | λ 任务生成与筛选、运行题库、[发布题库](data/exp1_non_entry_centers/lambda_task_dataset/README.md)及反转学习结果 | `figures/exp1_non_entry_centers/` |
 
-生成结果不纳入Git；当前配送地图示例与分析代码保留在版本管理中。
+实验一的发布题库、配送地图示例与分析代码保存在版本库中。
 
 ## 验证
 
@@ -240,7 +227,5 @@ Location额外覆盖诊断归入`script/bak/`。
 /home/zzh/anaconda3/envs/CogMap/bin/python -m pytest
 ```
 
-`tests/delivery/`验证配送环境、表征、BaseAgent、三个具体Agent及认知地图。
-此前 Representation 重构曾以同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果与当时基线一致。
-本次将基础动作执行与 Basic 取送程序分层后，190 项测试通过；同样的 108 局、3,564 个物理步与整理前逐项一致，包含轨迹、决策、程序／区域承诺、回报及 Q 更新。
+`tests/delivery/`验证配送环境、三个 Agent 的执行与认知图、轨迹可视化，以及从空目录重建 λ 题库的结果。
 `docs/note/`保留研究定义与参考材料。

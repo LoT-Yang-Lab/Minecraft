@@ -30,14 +30,13 @@ Location 自己管理区域／房间承诺、区域调用及 Q 更新。
 python script/location_agent/step1_example.py
 ```
 
-默认例子使用新固定地图：玩家在L0中心格34，A／B／C位于24／19／13，
-目的地分别为20／82／40。R1 的两个房间开局同时有工作：L1 放 A、B 及 A 的目的地，L3 放 C。
+默认例子使用 `data/environment/grid_layout.json`。玩家从 L0 中心格 40 出发，A／B／C 位于 24／13／17，
+目的地分别为 14／64／61。R1 的两个房间开局同时有工作。L1 放 A、B 及 A 的目的地，C 在 L3 通向 L1 的门格。
 只有R1初始可选；取A后，去L3取C的SR成本为0.3，留在L1取B为0.4，
 但房间承诺要求先完成L1当前可做的工作，再去L3。
-默认seed=0、B=1的真实顺序为取A → 取B → 送A → 取C → 送C → 送B，共27个物理步，区域依次为R1→R3→R2。
+默认seed=0、B=1的真实顺序为取A → 取B → 送A → 取C → 送C → 送B，共28个物理步，区域依次为R1→R3→R2。
 B=10为取A → 送A → 取B → 取C → 送B → 送C，共34步，区域依次为R1→R2→R3。
 区域顺序也受随机选择影响，较宽的区域内搜索不保证这次整局实际步数更少。
-这些数值来自本次新地图执行日志，不沿用旧地图结果。
 第 1 步默认生成 `figures/location_agent/task_trajectory.png` 和 `figures/location_agent/cognitive_map.png`。
 任务轨迹图为三列：初始任务、B=1真实轨迹、B=10真实轨迹；下方分别显示两次执行的事件时间线。
 区域边界与首个房间分别按对应运行记录标注；两种束宽使用相同任务、种子、成本与Q初值，随机流独立。
@@ -51,7 +50,7 @@ B=10为取A → 送A → 取B → 取C → 送B → 送C，共34步，区域依�
 进度按 `(a, b, c)` 记录：`0` 未取、`1` 携带、`2` 已送达。当前例子的区域调用投影为 5 节点、5 边：
 `000 —R1→ 211`，之后可走 `211 —R2→ 221 —R3→ 222`，
 或 `211 —R3→ 212 —R2→ 222`。
-`data/location_delivery_run/region_cognitive_map.json` 同时保存含位置的理论区域调用图及其进度投影，
+`data/location_agent/example/region_cognitive_map.json` 同时保存含位置的理论区域调用图及其进度投影，
 以及含位置的 `interaction_edges` 与忽略位置的 `interaction_projection`。
 `observed_edges` 保留本次实际调用用于诊断，主图不读取。
 需要其他任务时通过 `--problem` 指定文件；任务的格子编号必须属于同一份地图。
@@ -81,7 +80,7 @@ python script/location_agent/step5_reconstruct_map.py
 python script/location_agent/step6_plot.py
 ```
 
-所有脚本均有默认路径，可以直接点击运行。批量数据默认保存在 `data/location_cognitive_map/cyclic/`，两张结果图保存在 `figures/location_agent/`。第 1 步的独立例子数据保存在 `data/location_delivery_run/`。
+所有脚本均有默认路径，可以直接点击运行。批量数据默认保存在 `data/location_agent/cognitive_map/`，两张结果图保存在 `figures/location_agent/`。第 1 步的独立例子数据保存在 `data/location_agent/example/`。
 第 1、6 步的两张图默认同名，以最近一次生成图的运行来源为准。若要分别保留单任务和批量图，将批量第 6 步改为：
 
 ```bash
@@ -132,9 +131,9 @@ B=1 理论图保留合法但局部贪心策略不会选择的边，并单独标�
 
 `task_trajectory.png` 只显示首任务的第一条真实执行，作为具体例子。它不代表全部 trial 的路线。
 
-新固定地图的默认批次为100题×10次，共1,000局、41,949个物理步，全部完成；非法边为0，真实选择均符合区域／房间约束与策略支持。
-共同交互投影与区域调用投影均达到100%覆盖。每道任务的有限重复仍未覆盖其完整位置图；小样本应如实保留缺失边。
-具体统计读取本次重新生成的 `summary.json`，不能沿用旧地图结果。
+exp1 默认批次 100 题各执行 10 次，1,000 局全部完成，共 42,898 个物理步。非法边为 0，真实选择均符合区域／房间约束与策略支持。
+跨任务合并后，交互投影观测到全部 27 个节点、48 条边，区域调用投影观测到全部 17 个节点、27 条边。
+保留位置和任务身份时，交互合法边的覆盖为 3,009／7,200（41.79%），区域调用合法边的覆盖为 2,251／5,400（41.69%）。统计见 `summary.json`。
 
 批量分析的主要中间结果如下：
 
@@ -148,8 +147,6 @@ B=1 理论图保留合法但局部贪心策略不会选择的边，并单独标�
 | `coverage.json`、`projection_differences.json` | 固定理论全集分母的覆盖进程、缺失与额外集合 |
 | `display_projections.json`、`aggregate_projections.json` | 共同投影与绘图数据；经验边包含来源 trial |
 | `reference_trial.json` | 代表轨迹的具体任务与原始执行 |
-
-原覆盖诊断工具已归档到 `script/bak/location_coverage/diagnose_coverage.py`，不属于常规六步流程。
 
 ## 环境与 Agent 的边界
 

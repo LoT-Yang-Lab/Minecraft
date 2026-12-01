@@ -253,33 +253,15 @@ docs/build/
 
 # Local data and generated intermediates
 /figures/*
-!/figures/world_executions/
-/figures/world_executions/*
-!/figures/world_executions/per_region_2_max_per_room_1/
-/figures/world_executions/per_region_2_max_per_room_1/*
-!/figures/world_executions/per_region_2_max_per_room_1/README.md
-!/figures/world_executions/per_region_2_max_per_room_2/
-/figures/world_executions/per_region_2_max_per_room_2/*
-!/figures/world_executions/per_region_2_max_per_room_2/README.md
-!/figures/world_executions/per_region_321_max_per_room_2/
-/figures/world_executions/per_region_321_max_per_room_2/*
-!/figures/world_executions/per_region_321_max_per_room_2/README.md
 /data/*
-!/data/maps/
-/data/maps/*
-
-# 实验一的固定地图（布局生成、理论分类与实际执行共用）
-!/data/maps/exp1/
-/data/maps/exp1/*
-!/data/maps/exp1/grid_layout.json
-
-# 配送任务的可复现示例
-!/data/maps/rooms_pddl_001/
-/data/maps/rooms_pddl_001/*
-!/data/maps/rooms_pddl_001/grid_layout.json
-!/data/maps/rooms_pddl_001/domain.pddl
-!/data/maps/rooms_pddl_001/problem.pddl
-!/data/maps/rooms_pddl_001/problem.json
+!/data/README.md
+# 共享环境输入随库保存；环境示例和 Agent 的运行输出由脚本生成。
+!/data/environment/
+/data/environment/*
+!/data/environment/grid_layout.json
+!/data/environment/domain.pddl
+!/data/environment/problem.pddl
+!/data/environment/problem.json
 
 # 生成的数值结果
 *.npz
@@ -287,4 +269,10 @@ docs/build/
 *.png
 *.svg
 *.pdf
+
+# 实验一发布包，包括任务表、示例图和布局图册。
+!/data/exp1_non_entry_centers/
+/data/exp1_non_entry_centers/*
+!/data/exp1_non_entry_centers/lambda_task_dataset/
+!/data/exp1_non_entry_centers/lambda_task_dataset/**
 

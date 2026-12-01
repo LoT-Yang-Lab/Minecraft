@@ -162,7 +162,7 @@ def plot_results(data_dir, figure_dir):
 def main():
     """指定输入投影目录和输出图目录，生成两个程序各自的理论认知图。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/cognitive_map")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
     args = parser.parse_args()
     plot_results(args.data_dir, args.figure_dir)

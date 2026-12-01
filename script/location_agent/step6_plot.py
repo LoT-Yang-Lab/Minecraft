@@ -266,7 +266,7 @@ def plot_results(data_dir, figure_dir):
 def main():
     """从指定数据目录生成两张图；默认使用 Location 独立循环任务的分析结果。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/cognitive_map")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/location_agent")
     args = parser.parse_args()
     plot_results(args.data_dir, args.figure_dir)

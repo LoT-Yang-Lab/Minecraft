@@ -11,8 +11,13 @@ from matplotlib.patches import Circle, FancyArrowPatch
 from matplotlib.path import Path
 import pytest
 
+from cognitivemap.environment import DEFAULT_MAP_PATH, RoomMap
 from script.location_agent import step1_example as example
 from script.location_agent.step2_theory import build_regional_call_map
+
+
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8")))
+INITIAL_STATE = example.example_state(MAP)
 
 
 def edge_signatures(edges):
@@ -73,8 +78,8 @@ def independent_event_graph(room_map, problem):
 @pytest.fixture(scope="module")
 def default_cognitive_map():
     """仅构建理论图，绘图测试无需再执行一次示例或 CLI。"""
-    room_map = example.RoomMap(json.loads((example.EXAMPLE / "grid_layout.json").read_text()))
-    problem = example.Problem(example.EXAMPLE_STATE, name="default-example-theory")
+    room_map = MAP
+    problem = example.Problem(INITIAL_STATE, name="default-example-theory")
     agent = example.LocationAgent(room_map, beam_width=1)
     agent.reset(problem)
     return build_regional_call_map(agent), independent_event_graph(room_map, problem)
@@ -108,13 +113,13 @@ def test_default_example_clears_first_room_despite_cheaper_work_elsewhere(tmp_pa
             str(figure_directory),
         ],
     )
-    original_state = deepcopy(example.EXAMPLE_STATE)
+    original_state = deepcopy(INITIAL_STATE)
     example.main()
 
     env, agent = captured["env"], captured["agent"]
     state, room_map = env.problem.initial_state, env.map
     assert env.problem.name == "room-commitment-example"
-    assert state == original_state == example.EXAMPLE_STATE
+    assert state == original_state == INITIAL_STATE
     assert state["player_pos"] == room_map.cell_ids[tuple(room_map.layout["rooms"]["L0"])] and state[
         "progress"
     ] == dict.fromkeys("abc", 0)
@@ -209,7 +214,7 @@ def test_default_example_clears_first_room_despite_cheaper_work_elsewhere(tmp_pa
     saved_map = json.loads((directory / "region_cognitive_map.json").read_text())
     assert saved_map["task_id"] == env.problem.name
     assert saved_map["items"] == list("abc")
-    assert saved_map["root"] == f"000@{example.EXAMPLE_STATE['player_pos']}"
+    assert saved_map["root"] == f"000@{INITIAL_STATE['player_pos']}"
     assert len(saved_map["projection"]["nodes"]) == len(saved_map["projection"]["edges"]) == 5
     assert set(saved_map["projection"]["nodes"]) == {"000", "211", "221", "212", "222"}
     theoretical = edge_signatures(saved_map["projection"]["edges"])
@@ -257,6 +262,7 @@ def test_example_exports_independent_beam_comparisons_without_changing_primary_r
     directory, figure_directory = tmp_path / "data", tmp_path / "figures"
     actual_runs, rendered = {}, {}
     original_run_task = example.run_task
+    original_plot_delivery = example.plot_delivery
 
     def capture_run(env, agent, learn=False, verbose=True):
         # 直接执行真实Agent，只截获输入和完整输出，不用预测路径冒充实际日志。
@@ -270,9 +276,9 @@ def test_example_exports_independent_beam_comparisons_without_changing_primary_r
 
     def capture_plot(env, agent_label, comparison_env):
         rendered.update(env=env, comparison_env=comparison_env, label=agent_label)
-        # 用小画布替代高分辨率渲染，但保留前三张地图与后两条时间线的顺序。
-        figure, _ = example.plt.subplots(1, 5, figsize=(1, 0.5))
+        figure = original_plot_delivery(env, agent_label, comparison_env)
         rendered["figure"] = figure
+        rendered["patch_counts"] = [len(axis.patches) for axis in figure.axes]
         return figure
 
     monkeypatch.setattr(example, "run_task", capture_run)
@@ -302,10 +308,20 @@ def test_example_exports_independent_beam_comparisons_without_changing_primary_r
     assert agent1.rng is not agent10.rng
     assert env1.history is not env10.history and agent1.decisions is not agent10.decisions
     assert actual_runs[1][4:] == actual_runs[10][4:]
-    assert actual_runs[1][4] == example.EXAMPLE_STATE
+    assert actual_runs[1][4] == INITIAL_STATE
     assert actual_runs[1][5] == actual_runs[10][5] == [0.0, 0.0, 0.0]
-    # 每个地图按对应运行标注，事件时间线不得被误当成地图叠加房间框。
-    assert [len(axis.patches) for axis in rendered["figure"].axes] == [4, 4, 4, 0, 0]
+    axes = rendered["figure"].axes
+    assert [len(axis.patches) for axis in axes] == rendered["patch_counts"]
+    for axis, (env, agent) in zip(axes[:3], [(env1, agent1), (env1, agent1), (env10, agent10)]):
+        first_region = agent.region_calls[0]["region"]
+        event = next(record for record in env.history if record.action.kind in ("PICKUP", "DELIVER"))
+        first_room = env.map.cell_rooms[event.next_state["player_pos"]]
+        selected = {
+            patch.get_gid() for patch in axis.patches if patch.get_edgecolor()[:3] == pytest.approx(to_rgb("#00765a"))
+        }
+        assert selected == {f"region-{first_region}", f"room-{first_room}"}
+        first_labels = [text.get_gid() for text in axis.texts if text.get_text().endswith(" · first")]
+        assert first_labels == [f"label-{first_room}"]
 
     saved = json.loads((directory / "comparison_trials.json").read_text())
     assert saved["primary_beam_width"] == primary_width
@@ -483,8 +499,8 @@ def test_cognitive_map_three_panels_show_theoretical_actions_independent_of_obse
 
 
 def test_regional_call_map_is_pure_query_independent_of_live_context_and_search(monkeypatch):
-    room_map = example.RoomMap(json.loads((example.EXAMPLE / "grid_layout.json").read_text()))
-    problem = example.Problem(example.EXAMPLE_STATE, name="pure-regional-map-query")
+    room_map = MAP
+    problem = example.Problem(INITIAL_STATE, name="pure-regional-map-query")
     env = example.DeliveryEnv(room_map)
     env.reset(problem)
     agent = example.LocationAgent(room_map, beam_width=1)
@@ -524,7 +540,7 @@ def test_regional_call_map_is_pure_query_independent_of_live_context_and_search(
 
     graph = build_regional_call_map(agent)
 
-    assert graph["root"] == f"000@{example.EXAMPLE_STATE['player_pos']}"
+    assert graph["root"] == f"000@{INITIAL_STATE['player_pos']}"
     assert edge_signatures(graph["projection"]["edges"]) == {
         ("000", "211", "R1"),
         ("211", "221", "R2"),
@@ -544,8 +560,8 @@ def test_regional_call_map_is_pure_query_independent_of_live_context_and_search(
 
 @pytest.mark.parametrize("all_work_in_first_region, expected", [(False, "100"), (True, "222")])
 def test_regional_call_endpoints_follow_task_layout(all_work_in_first_region, expected):
-    room_map = example.RoomMap(json.loads((example.EXAMPLE / "grid_layout.json").read_text()))
-    state = deepcopy(example.EXAMPLE_STATE)
+    room_map = MAP
+    state = deepcopy(INITIAL_STATE)
     item_rooms = ("L1", "L2", "L3") if all_work_in_first_region else ("L1", "L4", "L7")
     goal_rooms = ("L1", "L2", "L3") if all_work_in_first_region else ("L5", "L6", "L8")
     state["item_positions"] = {

@@ -19,7 +19,7 @@ import sys
 
 from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, FancyArrowPatch, Rectangle
+from matplotlib.patches import Circle, FancyArrowPatch
 
 # 从脚本位置找到项目根目录，使“直接点击运行”和在项目根目录运行得到相同的默认路径。
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,22 +27,24 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import LocationAgent
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from cognitivemap.environment.visualization import plot_delivery
 from script.basic_agent.step6_plot import COLLECT, DELIVER, STYLE, _positions
 from script.location_agent.step2_theory import build_regional_call_map
 from script.location_agent.step3_generate_tasks import parse_beam_width
 from script.object_agent.step6_plot import BACKGROUND, _basic_graph, _draw_graph
 
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
-# 保持房间承诺示例的语义：a、b 和 goala 在 L1，c 在同区的 L3。
-# 这里的格子编号对应新的固定布局，玩家从 L0 中心开始。
-EXAMPLE_STATE = {
-    "player_pos": 34,
-    "item_positions": {"a": 24, "b": 19, "c": 13},
-    "target_positions": {"goala": 20, "goalb": 82, "goalc": 40},
-    "progress": {"a": 0, "b": 0, "c": 0},
-}
+
+def example_state(room_map):
+    """按房间和房内行优先下标布置任务，玩家从 L0 中心出发。"""
+    cells = room_map.room_cells
+    return {
+        "player_pos": cells["L0"][4],
+        # C 在 exp1 的 L3→L1 门格：取 A 后，取 C 比在 L1 取 B 便宜。
+        "item_positions": {"a": cells["L1"][6], "b": cells["L1"][1], "c": cells["L3"][5]},
+        "target_positions": {"goala": cells["L1"][2], "goalb": cells["L5"][4], "goalc": cells["L8"][4]},
+        "progress": dict.fromkeys("abc", 0),
+    }
 
 
 def run_task(env, agent, learn=False, verbose=True):
@@ -123,41 +125,19 @@ def plot_example(env, agent, comparison_env, comparison_agent):
         first_region = run_agent.region_calls[0]["region"]
         first_interaction = next(record for record in run_env.history if record.action.kind in ("PICKUP", "DELIVER"))
         first_room = run_env.map.cell_rooms[first_interaction.next_state["player_pos"]]
-        # 给三个房间组成的区域画轻量外框，突出开局选中的区域。
-        for region, rooms in run_env.map.layout["regions"].items():
-            rows, cols = zip(*(run_env.map.layout["rooms"][room] for room in rooms))
-            color = "#009E73" if region == first_region else "#a5adb2"
-            ax.add_patch(
-                Rectangle(
-                    (min(cols) - 1.85, min(rows) - 1.85),
-                    max(cols) - min(cols) + 3.7,
-                    max(rows) - min(rows) + 3.7,
-                    fill=False,
-                    edgecolor=color,
-                    linewidth=0.75,
-                    linestyle=(0, (4, 3)),
-                    zorder=0.5,
-                )
-            )
-            ax.text(max(cols) + 1.5, min(rows) - 2.45, region, color=color, fontsize=7.5, ha="right")
-
-        # 只强调第一个真正执行取送的房间；房间标签复用原位置，避免增加说明框。
-        row, col = run_env.map.layout["rooms"][first_room]
-        ax.add_patch(
-            Rectangle(
-                (col - 1.5, row - 1.5),
-                3,
-                3,
-                facecolor="#e6f3ee",
-                edgecolor="#009E73",
-                linewidth=1.0,
-                zorder=1.5,
-            )
-        )
-        for label in ax.texts:
-            if label.get_text() == first_room:
-                label.set_text(f"{first_room} · first")
-                label.set_color("#009E73")
+        # 复用三角底图的轮廓和标签，保持区域、门和实际轨迹的显示位置一致。
+        patches = {patch.get_gid(): patch for patch in ax.patches}
+        region = patches[f"region-{first_region}"]
+        region.set_facecolor("#d8eee4")
+        region.set_edgecolor("#00765a")
+        region.set_linewidth(1.7)
+        room = patches[f"room-{first_room}"]
+        room.set_facecolor("#e6f3ee")
+        room.set_edgecolor("#00765a")
+        room.set_linewidth(1.7)
+        label = next(text for text in ax.texts if text.get_gid() == f"label-{first_room}")
+        label.set_text(f"{first_room} · first")
+        label.set_color("#00654d")
     return figure
 
 
@@ -285,7 +265,7 @@ def plot_cognitive_map(cognitive_map):
 def main():
     """加载一题、构建环境与 Agent、执行并分别保存环境事实和内部决策解释。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
     parser.add_argument("--problem", type=Path, help="读取其他任务；默认运行内置的房间承诺例子")
     parser.add_argument("--alpha", type=float, default=0.1)
     parser.add_argument("--beta", type=float, default=1.0)
@@ -297,7 +277,7 @@ def main():
     parser.add_argument("--beam-width", type=parse_beam_width, default=1, help="搜索束宽，默认1；none表示不剪枝")
     parser.add_argument("--learn", action="store_true", help="成功完成后更新本局使用过的区域Q；默认不学习")
     parser.add_argument("--no-plot", action="store_true", help="仅运行并保存数据，不生成轨迹图或双尺度认知图")
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_delivery_run")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/example")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/location_agent")
     args = parser.parse_args()
 
@@ -309,7 +289,7 @@ def main():
         item_cost=args.item_cost,
     )
     if args.problem is None:
-        problem = Problem(EXAMPLE_STATE, name="room-commitment-example")
+        problem = Problem(example_state(room_map), name="room-commitment-example")
     else:
         problem = Problem.from_file(args.problem)
     env.reset(problem)

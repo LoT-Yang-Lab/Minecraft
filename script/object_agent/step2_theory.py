@@ -1,6 +1,6 @@
 """步骤2：对步骤3生成的每道任务，枚举 Object 两种程序允许的理论认知图。
 
-读取 data/object_cognitive_map/ 下的 configuration.json 和 tasks.jsonl，
+读取 data/object_agent/cognitive_map/ 下的 configuration.json 和 tasks.jsonl，
 写入 theoretical_graphs.jsonl.gz；不运行 Agent，也不读取步骤4的真实轨迹。
 因此首次批量分析要按3→2→4→5→6运行，而不是按文件编号直接从2开始。
 
@@ -275,7 +275,7 @@ def generate_theory(data_dir):
 def main():
     """从命令行确定步骤3的输出目录，仅生成理论文件。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/cognitive_map")
     args = parser.parse_args()
     generate_theory(args.data_dir)
 

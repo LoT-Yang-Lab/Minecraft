@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from cognitivemap.environment import Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Problem, RoomMap
 
 
 def generate_tasks(room_map, count, seed):
@@ -101,8 +101,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--task-seed", type=int, default=42)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--layout", type=Path, default=ROOT / "data/maps/rooms_pddl_001/grid_layout.json")
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_agent/cognitive_map")
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
     parser.add_argument("--gamma", type=float, default=0.9)

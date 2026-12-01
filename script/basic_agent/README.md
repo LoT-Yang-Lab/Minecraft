@@ -13,23 +13,24 @@ BaseAgent 执行 Navigate／Pickup／Deliver，也能搜索给定的图；它不
 
 ## 一、固定参数运行示例
 
-运行 `step1_example.py`，读取 `data/maps/rooms_pddl_001/grid_layout.json`，
-使用新固定地图上的内置不对称任务：玩家位于L0中心格34，物品 a／b／c 位于80／2／40，
-目的地 goala／goalb／goalc 位于52／47／56，初始进度均为0。
+运行 `step1_example.py`，读取 `data/environment/grid_layout.json`。
+内置不对称任务从 L0 中心格 40 出发。物品 a／b／c 位于 38／11／61（L9／L3／L8），
+目的地 goala／goalb／goalc 位于 73／83／35（L7／L6／L4），初始进度均为 0。
+用 `--layout` 指定另一份十房间布局时，Basic 和 Object 都按上述房间与房内相对格重新计算格号。
 房间与门连接见[公共地图说明](../README.md#数据与图片)，格子编号按当前二维坐标生成。
 脚本使用固定 SR 参数执行主运行，并在同题、同种子、同成本下分别真实执行 B=1 与 B=10，打印程序、交互、成本与最终进度。
 首次规划还会打印完整高层动作序列及其期望总成本，实际仍只执行首边并在交互后重规划。
 
-- `data/delivery_run/` 保存任务配置、真实轨迹、Agent 决策、绑定动作调用，以及原始节点和边成本 `search_graph.json`。
+- `data/basic_agent/example/` 保存任务配置、真实轨迹、Agent 决策、绑定动作调用，以及原始节点和边成本 `search_graph.json`。
 - `comparison_trials.json` 保存 B=1 与 B=10 的真实逐步日志；主运行的环境轨迹仍按原格式保存。
 - 第1步在 `figures/basic_agent/` 保存完整带权搜索图 `example_search_graph.png` 与三列任务轨迹图 `task_trajectory.png`；两图使用同一个 Problem，搜索图标题带任务名称以便核对。
 - 该目录只保留上述两图和第6步的 `cognitive_map.png`，共三张 PNG；第1、6步互不覆盖对方输出。
-- 使用 `--problem PATH` 覆盖内置任务；原 `data/maps/rooms_pddl_001/problem.json` 保留为参考单例。其他参数及目录通过 `--help` 查看。
+- 使用 `--problem PATH` 覆盖内置任务。`data/environment/problem.json` 提供使用 exp1 格号的参考任务。其他参数及目录通过 `--help` 查看。
 
 ```bash
 python script/basic_agent/step1_example.py
 python script/basic_agent/step1_example.py --beam-width 10
-python script/basic_agent/step1_example.py --problem data/maps/rooms_pddl_001/problem.json
+python script/basic_agent/step1_example.py --problem data/environment/problem.json
 ```
 
 默认束宽为 1；`--beam-width 4` 保留四个搜索候选，`--beam-width all` 关闭剪枝。
@@ -42,21 +43,20 @@ python script/basic_agent/step1_example.py --problem data/maps/rooms_pddl_001/pr
 绿色标出同一 SR 带权图上以 `beam_width=None` 求得的最优路径，最优性以宏边累计期望成本为准。
 紫红色、深蓝色分别标出 B=1、B=10 的实际路径，从各自 `env.history` 的成功 Pickup／Deliver 边界恢复；
 共用边用多色并行线表示。`task_trajectory.png` 固定为初始任务、B=1真实轨迹、B=10真实轨迹三列，
-下方各有一条对应的事件时间线；新示例分别为41步、38步。两次执行使用相同任务、种子与成本，各自独立初始化。
+下方各有一条对应的事件时间线。两次执行使用相同任务、种子与成本，各自独立初始化。
 CLI束宽仍决定主运行日志；图中的两条对照轨迹始终分别读取B=1与B=10的实际记录，不以开局计划代替执行。
 `search_graph.json` 的 `paths` 保存 `optimal`、`beam_1`、`beam_10` 和主 CLI 运行 `agent` 的
 `nodes`、`actions`、`expected_cost`；实际运行另有 `realized_cost`、`physical_steps` 和开局计划，
 `same_path` 表示主运行的实际路径是否与最优相同。开局计划与宏动作后重规划得到的真实路径分别记录。
 
-默认 seed=0 的新地图真实执行结果如下，成本参数为每步0.1、负载成本0：
+以下是 exp1 上 seed=0、每步成本 0.1、负载成本 0 时的真实执行结果。
 
 | 束宽 | 实际取送顺序 | 步数 | 成本 | 外部收益 |
 |---|---|---:|---:|---:|
-| B=1 | C(c) → C(a) → D(a) → C(b) → D(b) → D(c) | 41 | 4.1 | 1.9 |
-| B=10 | C(a) → D(a) → C(c) → C(b) → D(b) → D(c) | 38 | 3.8 | 2.2 |
+| B=1 | C(c) → C(a) → D(a) → D(c) → C(b) → D(b) | 42 | 4.2 | 1.8 |
+| B=10 | C(a) → D(a) → C(c) → C(b) → D(c) → D(b) | 37 | 3.7 | 2.3 |
 
-本例B=1实际比B=10多3步。搜索图中的“Optimal”以同图累计SR期望成本最小为准；
-表格统计真实闭环执行，不能仅由步数相同推断其路径或期望成本与最优完全相同。
+本例 B=1 比 B=10 多走 5 步。B=10 的取送顺序与图中绿色最优路径不同，两者的累计 SR 期望成本同为 3.7。
 开局计划与每次交互后重新规划得到的真实路径分别记录，图中B=1与B=10使用后者。
 
 ## 二、批量分析顺序
@@ -81,10 +81,10 @@ python script/basic_agent/step5_reconstruct_map.py
 python script/basic_agent/step6_plot.py
 ```
 
-默认批量数据目录为 `data/basic_cognitive_map/`，图片目录为 `figures/basic_agent/`。
+默认批量数据目录为 `data/basic_agent/cognitive_map/`，图片目录为 `figures/basic_agent/`。
 每个阶段都支持 `--data-dir`；第6步另外支持 `--figure-dir`。
 只修改认知图画法时直接运行第6步；只重新计算认知图时运行第5、6步，不重复执行 Agent。
-第6步只读取 `data/basic_cognitive_map/summary.json`，不读取具体任务或真实轨迹，也不重新执行 Agent。
+第6步只读取 `data/basic_agent/cognitive_map/summary.json`，不读取具体任务或真实轨迹，也不重新执行 Agent。
 运行第1步更新同题搜索图与真实轨迹；运行第6步只更新认知图，两者互不覆盖。
 
 ## 三、任务和执行规则
@@ -169,24 +169,13 @@ c(e)=\bigl(c_{\mathrm{step}}+c_{\mathrm{item}}\operatorname{load}(x)\bigr)
 认知图绘制只读取已有摘要，不重新运行 Agent，也不把理论边补入观察图。
 具体任务的完整带权搜索图和同题双束宽轨迹由第1步单独生成，第6步不会覆盖它们。
 
-新固定地图的默认批次为1,000题×3次，共3,000局、104,451个物理步，全部完成；非法边为0。
-共同进度投影27节点／54边全部恢复。此覆盖率不表示每题含位置的完整图均被观察。
+在 exp1 地图上，默认 1,000 题各执行 3 次，全部 3,000 局完成，共 110,202 个物理步。
+18,000 次取送审计全部通过，非法节点和边均为 0。跨题进度投影覆盖全部 27 个节点、54 条边和 90 种事件顺序。
+逐题保留位置后，观察到 8,585／55,000 个节点与 7,829／102,000 条边。
 
 完整搜索中的并列选择也会消耗随机数。默认束宽 1 的选择规则保持，
 不代表相同种子下的全部轨迹与原局部选择实现逐步相同；更新算法后需从第2步重新执行，
 让理论图、真实日志、比较摘要与图片对应同一版本。
-
-以下为旧地图下的历史核验记录，不能作为当前固定布局的执行步数或覆盖结果。
-当时按层束搜索通过 219 项测试，包含同层全部展开、同层目标剪枝和跨深度最低成本目标的反例核验。
-默认束宽 1 的 108 局、3,556 个物理步与算法调整前完全一致；这些是更换上述默认反例前的回归记录。
-
-以下是本次按层束搜索调整前的“进度＋位置”带权图版本核对，有 216 项测试通过。测试独立枚举 90 条合法事件顺序，
-核对标准任务的 55 个位置节点、102 条加权边，以及不剪枝搜索的最小累计成本。
-原 1,000 个任务的位置、配对与目标保持一致，重新执行的 3,000 局全部完成，
-共 110,202 个物理步，真实日志与改动前逐局一致；18,000 次宏动作审计全部通过，非法节点和边均为 0。
-共同进度投影覆盖全部 27 个节点、54 条边和 90 种事件顺序。
-逐题完整位置图则观察到 8,585/55,000 个节点、7,829/102,000 条边；
-每题 3 次执行只覆盖完整规划图的部分分支。理论、经验数据和两张图已按当前接口重新生成。
 
 ## 五、小规模运行
 

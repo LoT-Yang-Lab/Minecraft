@@ -10,10 +10,10 @@ import pytest
 from matplotlib import pyplot as plt
 
 from cognitivemap.agents import ObjectAgent
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 from script.object_agent import step1_example as example
 
-MAP = RoomMap(json.loads((example.EXAMPLE / "grid_layout.json").read_text()))
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
 
 
 @pytest.fixture
@@ -58,15 +58,16 @@ def independent_macro_events(steps, schema):
 @pytest.mark.parametrize(
     "schema,nodes,edges,steps",
     [
-        ("Package", 25, 27, {"optimal": 47, "beam_1": 51, "beam_10": 47}),
-        ("Batch", 25, 36, {"optimal": 41, "beam_1": 45, "beam_10": 41}),
+        ("Package", 25, 27, {"optimal": 45, "beam_1": 49, "beam_10": 45}),
+        ("Batch", 25, 36, {"optimal": 37, "beam_1": 43, "beam_10": 37}),
     ],
 )
 def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
     schema, nodes, edges, steps, args, monkeypatch
 ):
-    problem = Problem(example.EXAMPLE_STATE, name="shared-example-test")
-    original = deepcopy((problem.to_dict(), example.EXAMPLE_STATE, MAP.layout))
+    state = example.example_state(MAP)
+    problem = Problem(state, name="shared-example-test")
+    original = deepcopy((problem.to_dict(), state, MAP.layout))
     plot = Mock()
     trajectories = []
 
@@ -99,7 +100,7 @@ def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
     graph, start, goals, figure_dir, plotted_paths, label = plot.call_args.args
     assert figure_dir == args.figure_dir / schema.lower()
     assert schema in label and problem.name in label
-    assert start == ((0, 0, 0), example.EXAMPLE_STATE["player_pos"])
+    assert start == ((0, 0, 0), state["player_pos"])
     assert len(graph) == nodes and sum(map(len, graph.values())) == edges
     exported_edges = {
         (edge["source"], edge["target"], edge["program"], edge["item"]): edge["cost"] for edge in result["edges"]
@@ -156,23 +157,24 @@ def test_fixed_program_comparison_exports_and_plots_actual_paths_on_one_task(
     assert [record.action.kind for record in wide_env.history] == [
         record["action"]["kind"] for record in wide_run["steps"]
     ]
-    assert (problem.to_dict(), example.EXAMPLE_STATE, MAP.layout) == original
+    assert (problem.to_dict(), state, MAP.layout) == original
 
 
 def test_batch_exports_replanned_actual_path_instead_of_initial_plan(args, monkeypatch):
     """独立反例保留开局计划与实际重规划不同的验证，不依赖展示任务恰好发生分歧。"""
     state = {
-        "player_pos": 34,
-        "item_positions": {"a": 70, "b": 20, "c": 5},
-        "target_positions": {"goala": 11, "goalb": 67, "goalc": 9},
+        "player_pos": 40,
+        "item_positions": {"a": 52, "b": 24, "c": 2},
+        "target_positions": {"goala": 5, "goalb": 85, "goalc": 3},
         "progress": dict.fromkeys("abc", 0),
     }
     monkeypatch.setattr(example, "plot_search_graph", Mock())
     monkeypatch.setattr(example, "plot_delivery", lambda *args, **kwargs: plt.figure(figsize=(0.5, 0.5)))
     result = example.compare_program(MAP, Problem(state), "Batch", args, beam_width=1)
     actual = result["paths"]["beam_1"]
-    assert actual["initial_expected_cost"] == pytest.approx(3.8)
-    assert actual["expected_cost"] == pytest.approx(3.7)
+    # 开局的六段各需 4、8、5、4、3、10 步，重规划将第 4 段缩短为 2 步。
+    assert actual["initial_expected_cost"] == pytest.approx(3.4)
+    assert actual["expected_cost"] == pytest.approx(3.2)
     assert actual["initial_actions"] != actual["actions"]
     comparisons = json.loads((args.data_dir / "batch/comparison_trials.json").read_text())
     run = next(run for run in comparisons["runs"] if run["beam_width"] == 1)
@@ -183,7 +185,7 @@ def test_batch_exports_replanned_actual_path_instead_of_initial_plan(args, monke
 
 @pytest.mark.parametrize("schema", ["Package", "Batch"])
 def test_path_recovery_requires_complete_legal_history_and_preserves_real_records(schema):
-    problem = Problem(example.EXAMPLE_STATE)
+    problem = Problem(example.example_state(MAP))
     env = DeliveryEnv(MAP)
     env.reset(problem)
     agent = ObjectAgent(MAP, seed=0, beam_width=1)
@@ -215,7 +217,7 @@ def test_path_recovery_requires_complete_legal_history_and_preserves_real_record
 
 
 def test_package_recovery_keeps_pickup_when_the_partial_goal_finishes_there():
-    state = deepcopy(example.EXAMPLE_STATE)
+    state = example.example_state(MAP)
     for item in ("b", "c"):
         state["progress"][item] = 2
         state["item_positions"][item] = state["target_positions"][f"goal{item}"]

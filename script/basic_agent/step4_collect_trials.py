@@ -86,7 +86,7 @@ def collect_trials(data_dir):
 def main():
     """读取统一数据目录的固定配置，采集真实日志；不在此处重新设定参数。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_agent/cognitive_map")
     args = parser.parse_args()
     count = collect_trials(args.data_dir)
     print(f"已保存{count}局真实日志：{args.data_dir / 'trials.jsonl.gz'}")

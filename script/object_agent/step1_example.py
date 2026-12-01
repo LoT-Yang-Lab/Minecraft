@@ -21,11 +21,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import ObjectAgent
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from cognitivemap.environment.visualization import plot_delivery
-from script.basic_agent.step1_example import EXAMPLE_STATE, plot_search_graph
-
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
+from script.basic_agent.step1_example import example_state, plot_search_graph
 
 
 def run_task(env, agent, learn=False, verbose=False):
@@ -267,7 +265,7 @@ def compare_program(room_map, problem, schema, args, beam_width):
 def main():
     """同一个Problem分别固定两种程序，输出各自的搜索图与实际轨迹。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
     parser.add_argument("--problem", type=Path, help="自定义任务；默认与Basic共用不对称示例")
     parser.add_argument("--alpha", type=float, default=0.1)
     parser.add_argument("--beta", type=float, default=1.0)
@@ -283,7 +281,7 @@ def main():
         help="可选展示一次终局更新；默认所有对照均不学习",
     )
     parser.add_argument("--verbose", action="store_true", help="显示每次重规划和物理动作")
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_delivery_run")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/example")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/object_agent")
     args = parser.parse_args()
     try:
@@ -295,7 +293,10 @@ def main():
     if not np.isfinite(args.beta) or args.beta <= 0 or not np.isfinite(1000.0 / args.beta):
         parser.error("固定程序对照需要有限的正beta，且1000/beta为有限值")
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
-    problem = Problem.from_file(args.problem) if args.problem else Problem(EXAMPLE_STATE, name="asymmetric-example")
+    if args.problem:
+        problem = Problem.from_file(args.problem)
+    else:
+        problem = Problem(example_state(room_map), name="asymmetric-example")
     for schema in ObjectAgent.PROGRAMS:
         compare_program(room_map, problem, schema, args, beam_width)
 

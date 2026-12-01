@@ -1,9 +1,9 @@
 """验证独立知识表征、Agent 组合关系及导航、预测、反馈的执行边界。"""
 
 import json
+import re
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -19,12 +19,11 @@ from cognitivemap.agents import (
     Representation,
     SpatialMDP,
 )
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap, StepRecord
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap, StepRecord
 
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 START = INITIAL_STATE["player_pos"]
 PICKUP_A = INITIAL_STATE["item_positions"]["a"]
 TARGET_A = INITIAL_STATE["target_positions"]["goala"]
@@ -98,6 +97,17 @@ def test_facts_expose_static_topology_pairings_and_mutually_exclusive_item_progr
     assert ("At", "agent", f"c{PICKUP_A}") in DOMAIN.facts(initial)
 
 
+def test_reference_pddl_initial_facts_match_the_map_and_problem():
+    pddl = DEFAULT_MAP_PATH.with_name("problem.pddl").read_text()
+    initial = pddl.split("(:init", 1)[1].split("(:goal", 1)[0]
+    facts = {tuple(atom.split()) for atom in re.findall(r"\(([^()]+)\)", initial)}
+    problem = Problem.from_file(DEFAULT_MAP_PATH.with_name("problem.json"))
+    domain = Domain(problem.matches, MAP)
+    domain_pddl = DEFAULT_MAP_PATH.with_name("domain.pddl").read_text()
+    assert set(re.findall(r"\(:action\s+(\w+)", domain_pddl)) == set(domain.schemas)
+    assert facts == domain.facts(problem.initial_state)
+
+
 def test_action_schema_binds_parameters_and_additional_known_constants():
     """Schema 保存含变量的规则，GroundAction 的参数、条件和效果全部绑定为常量。"""
     schema = ActionSchema(
@@ -137,8 +147,8 @@ def test_domain_binds_all_basic_actions_without_free_variables_and_deliver_check
     delivery = domain.ground("Deliver", "b", f"c{TARGET_A}")
     assert {("Matched", "b", "goala"), ("At", "goala", f"c{TARGET_A}")} <= delivery.preconditions
     assert domain.is_applicable(initial, delivery)
-    assert not domain.is_applicable(initial, domain.ground("Deliver", "b", "c64"))
-    initial["target_positions"]["goala"] = 61
+    assert not domain.is_applicable(initial, domain.ground("Deliver", "b", "c43"))
+    initial["target_positions"]["goala"] = 79
     assert not domain.is_applicable(initial, delivery)
 
 
@@ -269,9 +279,9 @@ def test_set_problem_rebinds_task_knowledge_and_preserves_spatial_matrices_and_c
     domain, mdp = representation.domain, representation.mdp
     transition, sr = mdp.reference_matrices()
     regional_transition, regional_sr = mdp.reference_matrices("R1")
-    expected_steps = mdp.expected_steps(19, region="R1")
+    expected_steps = mdp.expected_steps(13, region="R1")
     initial = deepcopy(INITIAL_STATE)
-    initial["player_pos"] = initial["target_positions"]["goalb"] = 61
+    initial["player_pos"] = initial["target_positions"]["goalb"] = 79
     initial["progress"]["a"], initial["item_positions"]["a"] = 1, None
     second = Problem(initial, goal={"a": 1}, matches={"a": "goalb", "b": "goala", "c": "goalc"})
     first_data, second_data = first.to_dict(), second.to_dict()
@@ -283,13 +293,13 @@ def test_set_problem_rebinds_task_knowledge_and_preserves_spatial_matrices_and_c
     assert domain.matches == first.matches
     assert not domain.is_goal(first.initial_state, first.goal)
     assert representation.domain.is_goal(second.initial_state, second.goal)
-    delivery = representation.domain.ground("Deliver", "a", "c61")
+    delivery = representation.domain.ground("Deliver", "a", "c79")
     assert delivery in representation.domain.candidate_interactions(second.initial_state)
     assert representation.domain.is_applicable(second.initial_state, delivery)
     assert representation.mdp is mdp and mdp.transition_matrix is transition and mdp.sr_matrix is sr
     assert mdp.reference_matrices("R1")[0] is regional_transition
     assert mdp.reference_matrices("R1")[1] is regional_sr
-    assert mdp.expected_steps(19, region="R1") is expected_steps
+    assert mdp.expected_steps(13, region="R1") is expected_steps
     assert first.to_dict() == first_data and second.to_dict() == second_data
 
 
@@ -475,7 +485,7 @@ def test_terminal_feedback_is_recorded_exactly_once_before_settlement():
 def test_refinements_include_more_expensive_legal_candidates_without_sampling(agent_type):
     """合法展开包含远近各个候选；成本偏好和程序价值不会删去理论分支。"""
     initial = deepcopy(INITIAL_STATE)
-    initial["item_positions"] = {"a": PICKUP_A, "b": TARGET_A, "c": 64}
+    initial["item_positions"] = {"a": PICKUP_A, "b": TARGET_A, "c": 43}
     env = make_env(initial)
     agent = agent_type(MAP)
     agent.reset(env.problem)
@@ -492,7 +502,7 @@ def test_refinements_include_more_expensive_legal_candidates_without_sampling(ag
     assert {plan[-1] for plan in plans} == {
         DOMAIN.ground("Pickup", "a", f"c{PICKUP_A}"),
         DOMAIN.ground("Pickup", "b", f"c{TARGET_A}"),
-        DOMAIN.ground("Pickup", "c", "c64"),
+        DOMAIN.ground("Pickup", "c", "c43"),
     }
     for plan in plans:
         predicted = deepcopy(state)

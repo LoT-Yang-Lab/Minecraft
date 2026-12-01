@@ -25,7 +25,7 @@ Object 自己管理 Package／Batch 承诺和 Q 更新。
 
 ## 二、运行方式
 
-每个脚本均可直接点击运行，批量默认数据目录为 `data/object_cognitive_map/`，图片为 `figures/object_agent/`。批量分析首次运行：
+每个脚本均可直接点击运行，批量默认数据目录为 `data/object_agent/cognitive_map/`，图片为 `figures/object_agent/`。批量分析首次运行：
 
 ```bash
 python script/object_agent/step3_generate_tasks.py
@@ -36,7 +36,8 @@ python script/object_agent/step6_plot.py
 ```
 
 只查看固定参数单题例子，运行 `python script/object_agent/step1_example.py`。
-默认使用与Basic相同的新地图内置 `asymmetric-example`：玩家34，物品a／b／c在80／2／40，目的地在52／47／56，初始进度均为0。
+默认读取 `data/environment/grid_layout.json`，使用与 Basic 相同的 `asymmetric-example` 任务。
+玩家从 L0 中心格 40 出发，物品 a／b／c 在 38／11／61，目的地在 73／83／35，初始进度均为 0。
 `--problem PATH`可覆盖；`--beam-width 10`或`--beam-width all`改变主日志对应的束宽，默认1；三种束宽仍分别真实运行供比较。
 任务轨迹图始终并列显示初始任务、B=1和B=10，不随主日志束宽改变对照列。
 `--verbose`显示逐步执行，`--learn`仅在成功终局更新一次，默认关闭。
@@ -114,7 +115,7 @@ Batch为单面板，使用相同27节点／54边背景，突出Batch合法的15�
 两种单次交互视图均以蓝色表示CollectItem（0→1）、橙色表示DeliverItem（1→2）。
 基础背景枚举三个物品各为0／1／2的全部进度组合，仅连接单个物品的0→1或1→2；
 浅灰节点与边表示基础规则允许、当前程序未启用的部分，不表示观察匹配或缺失。
-步骤6通过 `plot_theory`，仅以 `data/object_cognitive_map/display_projections.json` 中已保存的 `theoretical_edges` 作为程序图输入；
+步骤6通过 `plot_theory`，仅以 `data/object_agent/cognitive_map/display_projections.json` 中已保存的 `theoretical_edges` 作为程序图输入；
 不重算训练、真实执行或经验分析，输出仍为 `figures/object_agent/{package,batch}/cognitive_map.png`。
 观察图与差异数据继续保存在分析文件中，主图不展示；经验边仍只来自真实序列，不拼接不同trial的片段。
 
@@ -125,22 +126,20 @@ Batch为单面板，使用相同27节点／54边背景，突出Batch合法的15�
 两次执行独立初始化，使用相同程序、Q初值、随机种子与成本。CLI主束宽继续决定主运行日志。
 绿色最优线来自真实不剪枝执行，并独立核对同图最低成本；紫红与深蓝线分别为B=1与B=10实际路径，共用边多色并行。
 两种程序的示例搜索图均用`C(a)`／`D(a)`表示单次取／送，边标出SR成本；Package搜索图不再使用整对`P(a)`边。
-每种程序的数据保存在 `data/object_delivery_run/package/` 或 `batch/`，包含环境日志、决策、比较JSON和 `search_graph.json`。
+每种程序的数据保存在 `data/object_agent/example/package/` 或 `batch/`，包含环境日志、决策、比较JSON和 `search_graph.json`。
 
-默认seed=0的新地图同题真实执行结果如下；每步成本0.1、负载成本0：
+以下是 exp1 上 seed=0、每步成本 0.1、负载成本 0 时的同题真实执行结果。
 
 | 程序与束宽 | 步数 | 成本 | 外部收益 |
 |---|---:|---:|---:|
-| Package B=1 | 51 | 5.1 | 0.9 |
-| Package B=10 | 47 | 4.7 | 1.3 |
-| Batch B=1 | 45 | 4.5 | 1.5 |
-| Batch B=10 | 41 | 4.1 | 1.9 |
+| Package B=1 | 49 | 4.9 | 1.1 |
+| Package B=10 | 45 | 4.5 | 1.5 |
+| Batch B=1 | 43 | 4.3 | 1.7 |
+| Batch B=10 | 37 | 3.7 | 2.3 |
 
-本例两种程序中B=1均比B=10多4步。图中“Optimal”比较同一程序图上的累计SR期望成本；
-表中为真实闭环执行，实际步数相同不代表搜索路径或期望成本相同。
-本次图、日志和搜索成本均按新地图生成，旧地图下的52／56／33／43步结果不再适用。
+Package 的 B=1 比 B=10 多走 4 步，Batch 多走 6 步。两种程序中，B=10 的实际取送顺序均与该程序的不剪枝最优路径一致。
 两张认知图读取批量分析中已保存的程序理论投影；其余四张图来自上述单题，数据范围不同。
 
-新固定地图的默认批次为1,000题×3次，共3,000局、115,194个物理步，全部完成；非法边为0，真实选择均符合程序约束与策略支持。
+在 exp1 地图上，默认 1,000 题各执行 3 次，全部 3,000 局完成，共 120,537 个物理步。非法边为 0，真实选择均符合程序约束与策略支持。
 其中Package为1,520局，观察到全部6种合法顺序；Batch为1,480局，观察到全部36种合法顺序，两种程序的共同进度投影均100%恢复。
 进度图完整覆盖，不代表每个具体任务的完整状态图完整覆盖。`summary.json` 同时保留逐任务完整状态覆盖、策略支持边覆盖、非法边及真实事件顺序频数。经验图不从理论补边。

@@ -3,19 +3,17 @@
 import json
 from copy import deepcopy
 from itertools import permutations
-from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from cognitivemap.agents import LocationAgent
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8")))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 
 
 def room_task(item_rooms=("L1", "L1", "L2"), goal_rooms=("L1", "L4", "L2")):

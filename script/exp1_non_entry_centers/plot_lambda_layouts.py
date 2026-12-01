@@ -11,15 +11,16 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection
-from matplotlib.patches import Circle, FancyBboxPatch, Polygon, Rectangle
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from script.exp1_cell_task_selection.plot_selected_step_gap_layouts import MEEPLE, PAIR_COLORS, PLAYER, ROOM_CENTERS
-from script.exp1_task_selection.experiment_map import load_map, room_neighbors
+from cognitivemap.environment.visualization import (
+    MEEPLE, PAIR_COLORS, PLAYER, ROOM_CENTERS, draw_pair_endpoint, draw_room_layout,
+)
+from script.exp1_non_entry_centers.worlds import load_map, room_neighbors
+
 
 DATA = ROOT / "data/exp1_non_entry_centers/basic_mixed_lambda_bands"
 FIGURES = ROOT / "figures/exp1_non_entry_centers/task_layouts"
@@ -29,27 +30,12 @@ BANDS = tuple(range(-2, 3))
 
 def draw_layout(ax, task, regions, edges):
     """沿用参考图的四排房间；中央棋子为起点，方块和同色圆环构成一对。"""
-    for rooms in regions.values():
-        ax.add_patch(Polygon([ROOM_CENTERS[r] for r in rooms], closed=True,
-                             facecolor="#EEF2F4", edgecolor="none", zorder=0))
-    ax.add_collection(LineCollection(edges, colors="#8B9FA8", linewidths=.85, zorder=1))
-    for room, (x, y) in ROOM_CENTERS.items():
-        border = "#71878E" if room == "L0" else "#A7B7BE"
-        ax.add_patch(FancyBboxPatch((x - 1.47, y - 1.47), 2.94, 2.94,
-                                   boxstyle="round,pad=0,rounding_size=.35", facecolor="white",
-                                   edgecolor=border, linewidth=.95, zorder=2))
+    draw_room_layout(ax, ROOM_CENTERS, regions, edges)
     for letter, color in PAIR_COLORS.items():
-        x, y = ROOM_CENTERS[task[f"p_{letter.lower()}"]]
-        ax.add_patch(Rectangle((x - .97, y - .97), 1.94, 1.94,
-                               facecolor=color, edgecolor="none", zorder=3))
-        ax.text(x, y, letter, color="white", ha="center", va="center", fontsize=7.5, weight="bold", zorder=4)
-        x, y = ROOM_CENTERS[task[f"d_{letter.lower()}"]]
-        ax.add_patch(Circle((x, y), .99, facecolor="white", edgecolor=color, linewidth=1.35, zorder=3))
-        ax.text(x, y, letter, color=color, ha="center", va="center", fontsize=7.5, weight="bold", zorder=4)
+        draw_pair_endpoint(ax, ROOM_CENTERS[task[f"p_{letter.lower()}"]], letter, color, pickup=True)
+        draw_pair_endpoint(ax, ROOM_CENTERS[task[f"d_{letter.lower()}"]], letter, color, pickup=False)
     ax.plot(*ROOM_CENTERS["L0"], marker=MEEPLE, markersize=10.5, markeredgewidth=0,
             color=PLAYER, linestyle="none", zorder=3)
-    ax.set(xlim=(-10.9, 10.9), ylim=(17.25, -2.1), aspect="equal")
-    ax.set_axis_off()
     # 标题直接读取题库中的精确比较结果，等号表示多类并列最优。
     pair = task["best_of_package_batch"].replace("|", " = ")
     overall = task["best_of_package_batch_mixed"].replace("|", " = ")

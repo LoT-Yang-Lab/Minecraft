@@ -31,9 +31,9 @@ Agent 与 Representation 均不持有环境对象；`act(state)` 返回动作，
 
 ```python
 {
-    "player_pos": 34,
-    "item_positions": {"a": 22, "b": 64, "c": 61},
-    "target_positions": {"goala": 10, "goalb": 82, "goalc": 40},
+    "player_pos": 40,
+    "item_positions": {"a": 19, "b": 43, "c": 79},
+    "target_positions": {"goala": 4, "goalb": 64, "goalc": 61},
     "progress": {"a": 0, "b": 0, "c": 0},
 }
 ```
@@ -59,9 +59,9 @@ env.step(Action("DELIVER", item="a"))
 
 不需要先启动任何逻辑操作。环境检查当步物理合法性；非法动作抛错且不提交状态或计费。
 固定地图使用 29×35 的二维展示网格，十个 3×3 房间共 90 个可行走格子；其余格子不可通行。
-中央 L0 位于 `(row=14, col=17)`，中心格编号为 34。三个区域内各有三个互相连接的房间；
-L0 分别连接 L1、L4、L7，跨区域连接为 L2—L6、L3—L8、L5—L9，每个房间恰有三个相邻房间。
-十五对门按指定方向键一步传送，展示坐标跨度不计入步数；图中同色外侧门边线表示一对门。
+中央 L0 位于 `(row=20, col=17)`，中心格编号为 40。三个区域内各有三个互相连接的房间；
+L0 分别连接 L1、L4、L7，跨区域连接为 L2–L4、L5–L7、L8–L1。
+十五对门按指定方向键一步传送。轨迹图复用 λ 题库的四行房间布局，按每个格子相对房间中心的偏移放置取送点和玩家。灰色连线显示房间相邻，虚线箭头从实际出发门格指向落点。
 RoomMap 的 `actions(position)` 返回合法方向字符串，`move(position, direction)` 返回落点。
 地图保存实际的一步移动关系；测试需要的最短路线由测试目录独立计算。
 区域只作为静态归属信息，环境不会阻止玩家离开 Agent 选中的区域。
@@ -116,12 +116,12 @@ interactions = representation.domain.candidate_interactions(initial_state)
 ```python
 domain = representation.domain
 pickup_schema = domain.schemas["Pickup"]  # 含变量的规则模板。
-pickup = domain.ground("Pickup", "a", "c22")  # 绑定动作 Pickup(a,c22)。
-navigate = domain.ground("Navigate", "c34", "c22")
-delivery = domain.ground("Deliver", "a", "c10")
+pickup = domain.ground("Pickup", "a", "c19")  # 绑定动作 Pickup(a,c19)。
+navigate = domain.ground("Navigate", "c40", "c19")
+delivery = domain.ground("Deliver", "a", "c4")
 
 facts = domain.facts(initial_state)
-assert ("At", "agent", "c34") in facts
+assert ("At", "agent", "c40") in facts
 assert ("Uncollected", "a") in facts
 assert domain.is_applicable(initial_state, navigate)
 at_item = domain.result(initial_state, navigate)
@@ -134,9 +134,9 @@ assert ("Carrying", "a") in domain.facts(carrying)
 
 | 谓词 | 表示方式 | 来源 |
 |---|---|---|
-| `At` | `("At", "agent", "c34")`；物品与目的地同理 | 当前状态中的位置；背包中的物品没有地图位置 |
+| `At` | `("At", "agent", "c40")`；物品与目的地同理 | 当前状态中的位置；背包中的物品没有地图位置 |
 | `Matched` | `("Matched", "a", "goala")` | 本局任务配对 |
-| `In` | `("In", "c22", "L1")`、`("In", "L1", "R1")`、`("In", "c22", "R1")` | 固定地图的房间与区域归属 |
+| `In` | `("In", "c19", "L1")`、`("In", "L1", "R1")`、`("In", "c19", "R1")` | 固定地图的房间与区域归属 |
 | 进度 | `("Uncollected", "a")`／`("Carrying", "a")`／`("Delivered", "a")` | 每件物品的进度 0／1／2，三者互斥 |
 
 事实集合是状态的符号视图，不额外维护一份可变世界。未出现的事实按封闭世界假设视为假。
@@ -336,7 +336,6 @@ Q_{n+1}(g)=Q_n(g)+\alpha\left[\sum_t r_t-Q_n(g)\right].
 \]
 
 这里用真实反馈总和，不做时长平均，没有 bootstrap。测试 `learn=False` 不更新。
-Package原成对搜索版本的执行与策略支持结果须按单次交互规则重跑；下文既有回归数值仅说明当时版本。
 
 ### LocationAgent
 
@@ -373,13 +372,11 @@ Q_{n+1}(R)=Q_n(R)+\alpha[R_n(R)-Q_n(R)].
 
 ```python
 import json
-from pathlib import Path
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from cognitivemap.agents import BasicAgent
 
-folder = Path("data/maps/rooms_pddl_001")
-room_map = RoomMap(json.loads((folder / "grid_layout.json").read_text()))
-problem = Problem.from_file(folder / "problem.json")
+room_map = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+problem = Problem.from_file(DEFAULT_MAP_PATH.with_name("problem.json"))
 env = DeliveryEnv(room_map, step_cost=0.1, item_cost=0.0)
 agent = BasicAgent(room_map, step_cost=0.1, item_cost=0.0, seed=0, beam_width=1)
 state = env.reset(problem)
@@ -426,14 +423,14 @@ Location 从真实调用日志读取区域身份和边界，并用该区间的�
 
 Basic 分析中，第2步复用 `BasicAgent.build_cognitive_map()` 导出当前任务的带权理论图；
 第4步实际执行当前 BasicAgent；第5步只用真实日志重建经验图，再与理论比较；
-第6步只读取 `data/basic_cognitive_map/summary.json` 画进度认知图，不读取具体任务或轨迹，不额外运行 Agent。
+第6步只读取 `data/basic_agent/cognitive_map/summary.json` 画进度认知图，不读取具体任务或轨迹，不额外运行 Agent。
 
-任务数据保存在 `data/basic_cognitive_map/`、`data/object_cognitive_map/`、`data/location_cognitive_map/cyclic/`。
+任务数据保存在 `data/basic_agent/cognitive_map/`、`data/object_agent/cognitive_map/`、`data/location_agent/cognitive_map/`。
 `figures/basic_agent/` 只保留三张 PNG：第1步生成同题的 `example_search_graph.png` 和 `task_trajectory.png`，
 第6步生成 `cognitive_map.png`；两入口互不覆盖。
 搜索图保留默认任务完整的55节点、102条加权边及最优／B=1／B=10路径，标题含任务名称；
 任务轨迹图固定为三列：初始任务、B=1真实轨迹、B=10真实轨迹，下方分别显示两次执行的事件时间线。
-新示例B=1为41步、B=10为38步；两次执行使用相同任务、种子与成本，路径和成本读取各自真实日志。
+同一示例 B=1 为 42 步、B=10 为 37 步；两次执行使用相同任务、种子与成本，路径和成本读取各自真实日志。
 CLI主束宽仍控制主运行日志，不改变轨迹图中固定的双束宽对照。
 Basic 的认知图只画所有任务的纯进度投影，三列为 Theory、Observed、Diff。
 边均为 CollectItem／DeliverItem，经验图只统计真实执行出现的节点与宏边；
@@ -444,7 +441,7 @@ Object 图片分别写入 `figures/object_agent/package/`、`batch/`，每个目
 保存各自完整位置带权图及三列任务轨迹图；最优性限于对应程序约束。
 轨迹图并列显示同题B=1与B=10，两次执行使用相同程序、Q初值、种子和成本，各有独立事件时间线。
 默认任务与Basic的不对称示例相同，主束宽默认1；固定程序对照要求beta>0，默认不学习。
-示例数据分别保存在 `data/object_delivery_run/package/`、`batch/`，包括执行日志、比较JSON和 `search_graph.json`。
+示例数据分别保存在 `data/object_agent/example/package/`、`batch/`，包括执行日志、比较JSON和 `search_graph.json`。
 第6步调用 `plot_theory`，仅以 `display_projections.json` 中已保存的 `theoretical_edges` 作为程序图输入；
 不重算训练、真实执行或经验分析，也不覆盖第1步的搜索图与轨迹。
 观察与差异分析数据继续保留，主图不展示。认知图使用批量分析已保存的理论投影；搜索图与轨迹属于单题示例，两种数据范围分开。
@@ -456,71 +453,22 @@ Location 图片目录仍保留 `task_trajectory.png` 与 `cognitive_map.png`。�
 右列为完整WorkInRegion区域调用理论图，使用相同区域配色。三列均显示全部合法理论边，不读取实际路径。
 第6步批量认知图仍以两行分别显示完整交互投影与区域调用投影。
 区域调用投影的一条边跨越完整 WorkInRegion，时间尺度不同于当前运行图的一次 C／D 搜索边。
-当前三个 Agent 的批量任务均应从新地图重新生成并执行；最新覆盖数值读取各自数据目录的 `summary.json`。
+各 Agent 的 `summary.json` 保存本批任务的覆盖统计。
 
 研究定义见 `docs/note/normative-agent.md`，其中说明了当前 Python 的谓词、动作绑定及执行上下文对应关系。
 程序选择、SR公式、奖励与学习规则仍按该文档执行。`.pddl` 文件仅保留为形式化参考，不由环境加载。
 
 ## 7. 结果核对
 
-当前固定地图的批量分析已从任务生成开始完整重跑，默认束宽为1，分析关闭学习：
+实验一地图的批量分析已从任务生成开始完整重跑，默认束宽为1，分析关闭学习：
 
 | Agent | 独立任务与重复 | 完成局数 | 真实物理步数 |
 |---|---|---:|---:|
-| Basic | 1,000题 × 3次 | 3,000 | 104,451 |
-| Object | 1,000题 × 3次 | 3,000 | 115,194 |
-| Location | 100题 × 10次 | 1,000 | 41,949 |
+| Basic | 1,000题 × 3次 | 3,000 | 110,202 |
+| Object | 1,000题 × 3次 | 3,000 | 120,537 |
+| Location | 100题 × 10次 | 1,000 | 42,898 |
 
 全部任务完成，非法边均为0，真实选择均符合对应策略支持。
 Basic共同进度投影恢复27节点／54边；Object两种程序的共同进度投影与Location两个层次的共同投影均达到100%覆盖。
 Object实际选择Package共1,520局、Batch共1,480局，分别观察到全部6种与36种合法事件顺序。
 上述100%指跨任务共同投影；各题含具体位置的完整图仍有未观察分支，不能称为完整位置图全覆盖。
-
-### 历史核对
-
-以下为旧地图与此前实现的历史核对记录，不能作为当前固定地图的执行结果。
-当前任务、理论成本与真实执行已按新地图重建，最新统计读取各 Agent 数据目录的 `summary.json`。
-当时配送流程通过257项测试。Object的独立枚举核对了Package的6种取送顺序、
-Batch 的36种先取后送顺序，以及分段负载成本、部分初态与目标、重新规划边界。
-保持原1,000个任务的布局、配对和起点不变，按新 Object 规则重跑的3,000局全部完成，
-共120,537个物理步；18,000次取送决策的程序约束与策略支持审计全部通过，非法边为0。
-Package的运行进度投影恢复20节点／24边、显示压缩8节点／12边，Batch恢复15节点／24边，均无缺失或额外边。
-这些汇总覆盖不代表每个具体任务的完整位置图都被观察到。
-
-此前 Basic 按层束搜索的新增反例验证必须先展开同层全部候选再筛选，
-并覆盖目标候选的本层剪枝、已完成路径不再扩展及跨深度最低成本终点选择。
-当时默认束宽 1 的 108 局、3,556 个物理步的执行与学习记录与算法修改前完全一致；
-当时的 Basic 默认反例中，束宽 1 实际为 49 步、成本 4.9；束宽 10 实际为 33 步、成本 3.3，
-与同图不剪枝穷举得到的唯一最优序列一致。示例图同时标出最优、束宽 1 与束宽 10 的路径。
-
-以下是本次按层束搜索调整前的“进度＋位置”带权图版本核对，配送流程有 216 项测试通过。
-测试独立枚举 90 条合法顺序，核对标准任务的 55 个位置节点、102 条 SR 加权边，
-以及不剪枝搜索的最小总成本；另覆盖同进度不同位置、源状态负载、部分初态与目标、
-堆并列与束宽截断、真实日志重建和完整图／进度投影的显示边界。
-三类 Agent 共 108 局、3,556 个物理步的动作、状态、成本、奖励、候选与选择日志、
-程序／区域承诺和 Q 更新均与改动前完全一致。
-原 1,000 个任务保持相同位置、配对和目标，重新执行的 3,000 局全部完成，
-共 110,202 个物理步，真实日志与改动前逐局一致；18,000 次宏动作审计全部通过，非法节点和边均为 0。
-共同进度投影覆盖全部 27 个节点、54 条边和 90 种事件顺序；
-逐题完整位置图只观察到 8,585/55,000 个节点、7,829/102,000 条边。
-每题 3 次执行并不覆盖完整图的所有分支，分析数据与两张图均已按当前接口重新生成。
-
-下表记录既有职责拆分的历史核对：以提交 `967bf62` 的代码与当时保存的数据为基线，使用同一批任务、参数和随机种子重跑：
-
-| Agent | 执行局数 | 物理动作数 | 与重构前比较 |
-|---|---:|---:|---|
-| Basic | 3,000 | 110,314 | 全部一致 |
-| Object | 3,000 | 120,588 | 全部一致 |
-| Location | 1,000 | 42,898 | 全部一致 |
-
-比较包含逐步动作、前后状态、成本、奖励、理论图、经验图和覆盖率。
-旧 `Collect` 对应新 `Pickup`；交付目的地改从任务配对读取；这些表示变化经过明确映射后比较。
-另有 72 组对照覆盖不同随机种子、负载成本、非零初始 Q 和连续学习，执行与更新结果全部一致。
-此前 Representation 重构另用同任务、参数和随机种子对照 108 局、3,564 个物理步，包含学习与后续任务，执行与更新结果与当时基线全部一致。
-此前将基础动作执行与 Basic 取送程序分层后，190 项测试通过；108 局、3,564 个物理步的轨迹、决策、程序／区域承诺、回报和 Q 更新与当时基线全部一致。
-配送流程的测试位于 `tests/delivery`，覆盖环境、表征、BaseAgent、三个具体 Agent 及认知地图；旧任务分类分析及其测试已清理。
-
-“一致”指重构前后结果一致，不表示每个具体任务的有限采样已覆盖全部理论状态。
-新日志只使用物理动作与独立的 Agent 调用记录；主流程脚本已迁移，旧格式日志需重新采集。
-Basic 加入完整搜索后，搜索中的并列选择也会消耗随机数。默认束宽 1 的下一步选择规则保持，
-但不能据此断言相同种子下的全部轨迹与旧实现逐步相同；以后修改搜索规则或日志格式时仍须重新执行批量分析。

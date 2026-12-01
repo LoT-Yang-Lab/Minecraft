@@ -4,13 +4,12 @@ from copy import deepcopy
 from dataclasses import asdict
 from itertools import permutations
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from cognitivemap.agents import Domain, LocationAgent, SpatialMDP
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from script.location_agent.step2_theory import build_theoretical_graph
 from script.location_agent.step5_reconstruct_map import (
     audit_execution,
@@ -21,10 +20,8 @@ from script.location_agent.step5_reconstruct_map import (
     reconstruct_graph,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8")))
+INITIAL = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 MATCHES = Problem(INITIAL).matches
 
 

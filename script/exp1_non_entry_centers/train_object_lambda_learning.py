@@ -26,8 +26,7 @@ from script.exp1_non_entry_centers.build_lambda_datasets import DATASET_DIR, wri
 from script.exp1_non_entry_centers.count_tasks import OUTPUT_DIR, ROOM_FIELDS
 from script.exp1_non_entry_centers.optimal_costs import STEP_COST
 from script.exp1_non_entry_centers.plot_object_lambda_learning import plot_package_rate
-from script.exp1_task_selection.experiment_map import load_map
-from script.world_executions.worlds import CELL_FIELDS, World, make_problem
+from script.exp1_non_entry_centers.worlds import CELL_FIELDS, World, load_map, make_problem
 
 BLOCKS = (-2, -1, 0, 1, 2, 1, 0, -1, -2)
 ORDERS = {"negative_first": BLOCKS, "positive_first": tuple(-band for band in BLOCKS)}

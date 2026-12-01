@@ -96,7 +96,7 @@ def collect_trials(data_dir):
 def main():
     """定位已准备好的数据目录，运行采集；不会重生成任务或覆盖理论文件。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/cognitive_map")
     args = parser.parse_args()
     collect_trials(args.data_dir)
 

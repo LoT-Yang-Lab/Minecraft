@@ -8,24 +8,25 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cognitivemap.environment import RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, RoomMap
+from script.basic_agent.step1_example import example_state
 
 from tests.delivery.navigation import shortest_directions
 
 
-def test_official_map_has_balanced_portals_central_start_and_ninety_connected_cells():
-    """正式地图每房三条门连接，九间外围房分工一致，全部真实格子互通。"""
-    directory = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-    official = json.loads((directory / "grid_layout.json").read_text())
+def test_official_map_has_exp1_portals_central_start_and_ninety_connected_cells():
+    """正式地图的 15 对门连接指定房间，三个入口各有四条边，全部真实格子互通。"""
+    assert DEFAULT_MAP_PATH == Path(__file__).resolve().parents[2] / "data/environment/grid_layout.json"
+    official = json.loads(DEFAULT_MAP_PATH.read_text())
     room_map = RoomMap(official)
     assert official["size"] == [29, 35]
-    assert official["rooms"]["L0"] == [14, 17]
+    assert official["rooms"]["L0"] == [20, 17]
     assert len(room_map.cells) == 90
     assert all(len(cells) == 9 for cells in room_map.room_cells.values())
 
     expected = {frozenset(pair) for rooms in official["regions"].values() for pair in combinations(rooms, 2)}
     expected.update(
-        frozenset(pair) for pair in (("L0", "L1"), ("L0", "L4"), ("L0", "L7"), ("L2", "L6"), ("L3", "L8"), ("L5", "L9"))
+        frozenset(pair) for pair in (("L0", "L1"), ("L0", "L4"), ("L0", "L7"), ("L2", "L4"), ("L5", "L7"), ("L8", "L1"))
     )
     edges, endpoints, degrees = set(), set(), Counter()
     for door in official["doors"]:
@@ -40,11 +41,16 @@ def test_official_map_has_balanced_portals_central_start_and_ninety_connected_ce
     assert len(official["doors"]) == len(edges) == 15
     assert len(endpoints) == 30
     assert edges == expected
-    assert degrees == Counter({room: 3 for room in official["rooms"]})
+    assert degrees == {"L0": 3, "L1": 4, "L2": 3, "L3": 2, "L4": 4, "L5": 3, "L6": 2, "L7": 4, "L8": 3, "L9": 2}
 
-    start = room_map.cell_ids[tuple(official["rooms"]["L0"])]
-    problem = json.loads((directory / "problem.json").read_text())
-    assert problem["initial_state"]["player_pos"] == start
+    centers = {room: room_map.cell_ids[tuple(center)] for room, center in official["rooms"].items()}
+    start = centers["L0"]
+    problem = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())
+    initial = problem["initial_state"]
+    assert initial["player_pos"] == start
+    for item, pickup, destination in (("a", "L1", "L2"), ("b", "L4", "L5"), ("c", "L7", "L8")):
+        assert initial["item_positions"][item] == centers[pickup]
+        assert initial["target_positions"][problem["matches"][item]] == centers[destination]
     for target in range(90):
         current = start
         for direction in shortest_directions(room_map, start, target):
@@ -88,6 +94,15 @@ def layout():
 def room_map(layout):
     """从固定布局建立可复用地图。"""
     return RoomMap(layout)
+
+
+def test_shared_agent_example_uses_room_offsets_on_a_custom_map(room_map):
+    """自定义布局使用另一套格号，示例的七个位置应落在指定房间的相同偏移。"""
+    state = example_state(room_map)
+    cells = room_map.cell_ids
+    assert state["player_pos"] == cells[2, 2]
+    assert state["item_positions"] == {"a": cells[14, 15], "b": cells[1, 18], "c": cells[14, 8]}
+    assert state["target_positions"] == {"goala": cells[13, 2], "goalb": cells[8, 15], "goalc": cells[7, 3]}
 
 
 def test_all_ninety_cells_belong_to_rooms_and_regions_have_twenty_seven_cells(layout, room_map):

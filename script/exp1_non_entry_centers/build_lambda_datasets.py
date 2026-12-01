@@ -10,11 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from script.exp1_entry_allowed_centers.screen_basic_mixed import BASIC_TABLE, execute_tasks
 from script.exp1_non_entry_centers.count_tasks import OUTPUT_DIR, ROOM_FIELDS
-from script.exp1_non_entry_centers.optimal_costs import STEP_COST, build_data
-from script.task_screening.step1_generate_tasks import NAMES
-from script.world_executions.worlds import CELL_FIELDS
+from script.exp1_non_entry_centers.optimal_costs import NAMES, STEP_COST, build_data
+from script.exp1_non_entry_centers.screen_basic_mixed import BASIC_TABLE, execute_tasks
+from script.exp1_non_entry_centers.worlds import CELL_FIELDS
 
 SEED = 0
 PLACEMENT_FIELDS = ("delivery_pair_layout_id", "structure_group", "layout_type", *ROOM_FIELDS, *CELL_FIELDS)

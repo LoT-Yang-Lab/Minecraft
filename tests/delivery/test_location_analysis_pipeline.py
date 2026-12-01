@@ -9,16 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from cognitivemap.environment import RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, RoomMap
 from script.location_agent.step2_theory import generate_theory
 from script.location_agent.step3_generate_tasks import generate_tasks, prepare_tasks
 from script.location_agent.step4_collect_trials import collect_trials
 from script.location_agent.step5_reconstruct_map import rebuild_analysis
 
 
-ROOT = Path(__file__).resolve().parents[2]
-LAYOUT = ROOT / "data/maps/rooms_pddl_001/grid_layout.json"
-MAP = RoomMap(json.loads(LAYOUT.read_text(encoding="utf-8")))
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8")))
 LEVELS = ("full", "compressed")
 
 
@@ -75,7 +73,7 @@ def edge_keys(edges):
 def small_analysis(tmp_path_factory):
     directory = tmp_path_factory.mktemp("location-cycle-analysis")
     args = Namespace(
-        layout=LAYOUT,
+        layout=DEFAULT_MAP_PATH,
         tasks=3,
         task_seed=20261119,
         repeats=2,

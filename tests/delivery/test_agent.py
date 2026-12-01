@@ -2,18 +2,16 @@
 
 import json
 from copy import deepcopy
-from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from cognitivemap.agents import BasicAgent, SpatialMDP
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 
 
 class TinyMap:
@@ -137,7 +135,7 @@ def test_argmax_ties_use_relative_tolerance_at_first_arrival_scale(monkeypatch, 
 
 def test_small_discount_preserves_distant_first_arrival_differences():
     mdp = SpatialMDP(MAP, gamma=0.1)
-    source, target = 0, 75
+    source, target = 27, 16  # L9 左上角到 L3 中心，向下出发的路线为九步。
     down, right = (MAP.move(source, action) for action in ("DOWN", "RIGHT"))
     h_down = mdp.sr_matrix[down, target] / mdp.sr_matrix[target, target]
     h_right = mdp.sr_matrix[right, target] / mdp.sr_matrix[target, target]
@@ -155,7 +153,7 @@ def test_expected_steps_follow_sr_greedy_policy_instead_of_map_shortest_paths():
     np.testing.assert_allclose(expected, [3, 2, 1, 0, 1, 2, 2], atol=1e-12)
 
 
-@pytest.mark.parametrize("target", [4, 19, 43])
+@pytest.mark.parametrize("target", [1, 13, 49])
 def test_expected_steps_satisfy_absorbing_equation_for_actual_uniform_argmax_policy(target):
     mdp = SpatialMDP(MAP)
     expected = mdp.expected_steps(target)
@@ -180,13 +178,13 @@ def test_expected_steps_satisfy_absorbing_equation_for_actual_uniform_argmax_pol
 def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(monkeypatch):
     initial = delivered_state()
     initial["progress"].update(a=1, b=0)
-    initial["item_positions"].update(a=None, b=43)
+    initial["item_positions"].update(a=None, b=49)
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
     agent = BasicAgent(MAP, seed=0, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
     target_a = initial["target_positions"]["goala"]
     target_b = initial["target_positions"]["goalb"]
-    estimates = {target_a: 8.0, 43: 2.0, target_b: 3.0}
+    estimates = {target_a: 8.0, 49: 2.0, target_b: 3.0}
 
     def expected_steps(target, region):
         assert region == "all"
@@ -202,18 +200,18 @@ def test_basic_selects_expected_edge_cost_and_logs_only_feasible_item_instances(
     candidates = {candidate["item"]: candidate for candidate in decision["candidates"]}
     assert set(candidates) == {"a", "b"}
     assert candidates["a"] == {"program": "DeliverItem", "item": "a", "target": target_a, "cost": 4.5}
-    assert candidates["b"] == {"program": "CollectItem", "item": "b", "target": 43, "cost": 1.5}
+    assert candidates["b"] == {"program": "CollectItem", "item": "b", "target": 49, "cost": 1.5}
     assert decision["selected"] == candidates["b"]
-    assert agent.program == "CollectItem" and agent.target == 43 and agent.phase == "navigate"
-    assert agent.interaction.name == "Pickup" and agent.interaction.args == ("b", "c43")
+    assert agent.program == "CollectItem" and agent.target == 49 and agent.phase == "navigate"
+    assert agent.interaction.name == "Pickup" and agent.interaction.args == ("b", "c49")
     assert forecast.call_count > 2 and not env.history
-    assert {call.args[0] for call in forecast.call_args_list} == {target_a, 43, target_b}
+    assert {call.args[0] for call in forecast.call_args_list} == {target_a, 49, target_b}
 
 
 def test_tiny_action_costs_preserve_strict_candidate_cost_order():
     initial = delivered_state()
     initial["progress"].update(a=1, b=0)
-    initial["item_positions"].update(a=None, b=43)
+    initial["item_positions"].update(a=None, b=49)
     env, agent = make_env(initial, step_cost=1e-15), BasicAgent(MAP, seed=1, step_cost=1e-15)
     agent.reset(env.problem)
     agent.act(env.state)
@@ -227,7 +225,7 @@ def test_tiny_action_costs_preserve_strict_candidate_cost_order():
 def test_colocated_items_remain_separate_tied_candidates():
     initial = delivered_state()
     initial["progress"].update(a=0, b=0)
-    initial["item_positions"].update(a=19, b=19)
+    initial["item_positions"].update(a=13, b=13)
     selected = set()
     for seed in range(8):
         agent = BasicAgent(MAP, seed=seed)
@@ -237,7 +235,7 @@ def test_colocated_items_remain_separate_tied_candidates():
         candidates = agent.decisions[0]["candidates"]
         assert len(candidates) == 2
         assert {candidate["item"] for candidate in candidates} == {"a", "b"}
-        assert all(candidate["target"] == 19 for candidate in candidates)
+        assert all(candidate["target"] == 13 for candidate in candidates)
         assert candidates[0]["cost"] == candidates[1]["cost"]
         selected.add(agent.decisions[0]["selected"]["item"])
     assert selected == {"a", "b"}
@@ -247,9 +245,9 @@ def test_colocated_items_remain_separate_tied_candidates():
 def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(monkeypatch, progress):
     initial = delivered_state()
     initial["progress"]["a"] = progress
-    initial["item_positions"]["a"] = 19 if progress == 0 else None
+    initial["item_positions"]["a"] = 13 if progress == 0 else None
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
-    target = 19 if progress == 0 else initial["target_positions"]["goala"]
+    target = 13 if progress == 0 else initial["target_positions"]["goala"]
     env.state["player_pos"] = target
     agent = BasicAgent(MAP, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
@@ -291,17 +289,17 @@ def test_zero_length_navigation_still_requires_real_feedback_at_pre_action_load(
 def test_basic_keeps_bound_target_when_passing_another_collectable_item(monkeypatch):
     initial = delivered_state()
     initial["progress"].update(a=0, b=0)
-    initial["item_positions"].update(a=19, b=25)
+    initial["item_positions"].update(a=13, b=25)
     env, agent = make_env(initial), BasicAgent(MAP, seed=0)
     agent.reset(env.problem)
     monkeypatch.setattr(
         agent.representation.mdp,
         "expected_steps",
-        lambda target, region: np.full(90, 1 if target == 19 else 100),
+        lambda target, region: np.full(90, 1 if target == 13 else 100),
     )
     while not env.history or env.history[-1].action.kind not in ("PICKUP", "DELIVER"):
         action = agent.act(env.state)
-        assert agent.target == 19 and agent.program == "CollectItem"
+        assert agent.target == 13 and agent.program == "CollectItem"
         assert len(agent.decisions) == 1
         _, _, _, info = env.step(action)
         agent.observe(info["record"])
@@ -345,7 +343,7 @@ def test_complete_basic_trial_checks_schemas_and_confirms_them_from_real_feedbac
 def test_basic_finishes_partial_initial_progress_without_recollecting_or_touching_delivered_item():
     initial = delivered_state()
     initial["progress"].update(a=1, b=0)
-    initial["item_positions"].update(a=None, b=43)
+    initial["item_positions"].update(a=None, b=49)
     env, agent = make_env(initial), BasicAgent(MAP, seed=7)
     agent.reset(env.problem)
     run_agent(agent, env)

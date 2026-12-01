@@ -170,7 +170,7 @@ def generate_theory(data_dir):
 def main():
     """选择步骤3的数据目录，执行理论展开；无需先生成真实执行日志。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_agent/cognitive_map")
     args = parser.parse_args()
     generate_theory(args.data_dir)
 

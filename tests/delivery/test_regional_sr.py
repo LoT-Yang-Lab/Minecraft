@@ -1,18 +1,16 @@
 """验证区域参考 SR、实际动作域与接近阶段切换的期望步数。"""
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from cognitivemap.agents import SpatialMDP
 from cognitivemap.agents.representation import DIRECTIONS
-from cognitivemap.environment import RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, RoomMap
 
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
 
 
 @pytest.mark.parametrize("region", ["R1", "R2", "R3"])
@@ -92,10 +90,11 @@ def test_expected_steps_solve_the_full_approach_and_entry_switching_policy(regio
 def test_regional_cost_prediction_is_not_replaced_by_the_global_only_prediction():
     """保留已有全局与区域导航的数值差异。"""
     navigator = SpatialMDP(MAP)
-    assert navigator.expected_steps(1)[23] == pytest.approx(6)
-    assert navigator.expected_steps(1, region="R1")[23] == pytest.approx(5)
-    assert navigator.expected_steps(2)[26] == pytest.approx(6)
-    assert navigator.expected_steps(2, region="R1")[26] == pytest.approx(7)
+    # R3 内两组起终点分别缩短与延长一步，覆盖两个方向的偏差。
+    assert navigator.expected_steps(66)[46] == pytest.approx(6)
+    assert navigator.expected_steps(66, region="R3")[46] == pytest.approx(5)
+    assert navigator.expected_steps(47)[68] == pytest.approx(6)
+    assert navigator.expected_steps(47, region="R3")[68] == pytest.approx(7)
 
 
 def test_approach_cost_forecasts_switch_after_entry_instead_of_following_global_shortcut():

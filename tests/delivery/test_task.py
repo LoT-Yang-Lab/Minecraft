@@ -13,9 +13,9 @@ from cognitivemap.environment import Action, Problem, State, StepRecord
 def state():
     """提供三件物品均未取件的完整初态。"""
     return {
-        "player_pos": 40,
-        "item_positions": {"a": 19, "b": 43, "c": 79},
-        "target_positions": {"goala": 4, "goalb": 64, "goalc": 61},
+        "player_pos": 61,
+        "item_positions": {"a": 13, "b": 49, "c": 37},
+        "target_positions": {"goala": 1, "goalb": 43, "goalc": 79},
         "progress": {"a": 0, "b": 0, "c": 0},
     }
 
@@ -35,7 +35,7 @@ def test_action_is_immutable_and_serializes_kind_and_item(kind):
 def test_step_record_contains_only_real_transition_data(state):
     """步骤只有真实转移字段，动作可以直接导出为 JSON 对象。"""
     successor = deepcopy(state)
-    successor["player_pos"] = 39
+    successor["player_pos"] = 60
     record = StepRecord(0, state, Action("LEFT"), successor, 0.1, -0.1, False)
     data = asdict(record)
     assert set(data) == {"index", "state", "action", "next_state", "cost", "reward", "terminated"}
@@ -63,7 +63,7 @@ def test_problem_copies_initial_state_goal_and_custom_matches(state):
     matches = {"a": "goalb", "b": "goala", "c": "goalc"}
     problem = Problem(state, goal, name="partial-delivery", matches=matches)
     state["item_positions"]["a"] = None
-    state["target_positions"]["goala"] = 5
+    state["target_positions"]["goala"] = 2
     state["progress"]["a"] = 1
     goal["a"] = 2
     matches["a"] = "goala"

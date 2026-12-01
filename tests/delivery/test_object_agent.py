@@ -2,19 +2,17 @@
 
 import json
 from copy import deepcopy
-from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from cognitivemap.agents import ObjectAgent
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 
 
 def make_env(initial_state=None, **costs):
@@ -63,7 +61,7 @@ def only_a_unfinished(progress):
     state = deepcopy(INITIAL_STATE)
     state["progress"] = {"a": progress, "b": 2, "c": 2}
     state["item_positions"] = {
-        "a": None if progress == 1 else 19,
+        "a": None if progress == 1 else 13,
         "b": state["target_positions"]["goalb"],
         "c": state["target_positions"]["goalc"],
     }
@@ -179,15 +177,15 @@ def test_batch_changes_stage_after_last_collect_without_reselecting_program(monk
 
 def test_bound_navigation_target_is_not_changed_when_passing_another_item(monkeypatch):
     initial = deepcopy(INITIAL_STATE)
-    initial["item_positions"].update(a=19, b=25)
+    initial["item_positions"].update(a=13, b=25)
     env, agent = make_env(initial), ObjectAgent(MAP, seed=0)
     agent.reset(env.problem)
     monkeypatch.setattr(
-        agent.representation.mdp, "expected_steps", lambda target, region: np.full(90, 1 if target == 19 else 100)
+        agent.representation.mdp, "expected_steps", lambda target, region: np.full(90, 1 if target == 13 else 100)
     )
     for _ in range(100):
         action = agent.act(env.state)
-        assert agent.target == 19 and agent.item == "a" and len(agent.decisions) == 1
+        assert agent.target == 13 and agent.item == "a" and len(agent.decisions) == 1
         _, _, _, info = env.step(action)
         agent.observe(info["record"])
         if action.kind in ("PICKUP", "DELIVER"):
@@ -201,13 +199,13 @@ def test_bound_navigation_target_is_not_changed_when_passing_another_item(monkey
 @pytest.mark.parametrize("seed", [0, 2])
 def test_same_cell_navigation_is_free_but_interaction_uses_pre_action_load(seed):
     initial = only_a_unfinished(0)
-    initial["target_positions"]["goala"] = 19
+    initial["target_positions"]["goala"] = 13
     env = make_env(initial, step_cost=0.2, item_cost=0.3)
-    env.state["player_pos"] = 19
+    env.state["player_pos"] = 13
     agent = ObjectAgent(MAP, seed=seed, step_cost=0.2, item_cost=0.3)
     agent.reset(env.problem)
     action = agent.act(env.state)
-    assert action == Action("PICKUP", "a") and agent.target == 19 and not env.history
+    assert action == Action("PICKUP", "a") and agent.target == 13 and not env.history
     assert agent.decisions[0]["selected"]["cost"] == pytest.approx(0.2)
     _, _, _, info = env.step(action)
     agent.observe(info["record"])
@@ -219,7 +217,7 @@ def test_same_cell_navigation_is_free_but_interaction_uses_pre_action_load(seed)
 
     # 正常 Pickup 后重新规划交付，测试送达目标上的零步导航。
     action = agent.act(env.state)
-    assert action == Action("DELIVER", "a") and agent.target == 19 and len(env.history) == 1
+    assert action == Action("DELIVER", "a") and agent.target == 13 and len(env.history) == 1
     assert agent.decisions[-1]["selected"]["cost"] == pytest.approx(0.5)
     _, _, _, info = env.step(action)
     agent.observe(info["record"])

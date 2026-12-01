@@ -29,18 +29,19 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import BasicAgent
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 from cognitivemap.environment.visualization import plot_delivery
 
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
-# 新固定地图中的不对称示例：取件位于 L9/L3/L8，目的地位于 L7/L6/L4。
-# 两种束宽共享同一个盘面；每次更换地图后都应重新核对位置与搜索差异。
-EXAMPLE_STATE = {
-    "player_pos": 34,
-    "item_positions": {"a": 80, "b": 2, "c": 40},
-    "target_positions": {"goala": 52, "goalb": 47, "goalc": 56},
-    "progress": {"a": 0, "b": 0, "c": 0},
-}
+
+def example_state(room_map):
+    """按房间和房内行优先下标布置 Basic 与 Object 共用的不对称任务。"""
+    cells = room_map.room_cells
+    return {
+        "player_pos": cells["L0"][4],
+        "item_positions": {"a": cells["L9"][5], "b": cells["L3"][2], "c": cells["L8"][4]},
+        "target_positions": {"goala": cells["L7"][1], "goalb": cells["L6"][5], "goalc": cells["L4"][2]},
+        "progress": dict.fromkeys("abc", 0),
+    }
 
 
 def run_task(env, agent, show_plan=True):
@@ -160,7 +161,7 @@ def main():
     """执行主示例与两种束宽对照，保存真实日志及三路径对比图。"""
     # 固定默认值使直接点击即可复现；命令行参数用于明确改变示例条件。
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--layout", type=Path, default=EXAMPLE / "grid_layout.json")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
     parser.add_argument("--problem", type=Path, help="自定义任务文件；省略时使用本脚本内置的不对称单例")
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
@@ -168,7 +169,7 @@ def main():
     parser.add_argument("--arrival-reward", type=float, default=1.0)
     parser.add_argument("--beam-width", default="1", help="每层保留的候选路径数；all 表示逐层不剪枝")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/delivery_run")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_agent/example")
     parser.add_argument("--figure-dir", type=Path, default=ROOT / "figures/basic_agent")
     args = parser.parse_args()
     try:
@@ -180,7 +181,10 @@ def main():
 
     # RoomMap 描述固定空间；Problem 读取本局初态、完成目标与物品配对。
     room_map = RoomMap(json.loads(args.layout.read_text(encoding="utf-8")))
-    problem = Problem.from_file(args.problem) if args.problem else Problem(EXAMPLE_STATE, name="asymmetric-example")
+    if args.problem:
+        problem = Problem.from_file(args.problem)
+    else:
+        problem = Problem(example_state(room_map), name="asymmetric-example")
     env = DeliveryEnv(room_map, step_cost=args.step_cost, item_cost=args.item_cost)
     env.reset(problem)
     agent = BasicAgent(

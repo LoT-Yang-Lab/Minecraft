@@ -1,7 +1,7 @@
 """手写六种物理动作的执行示例，逐步查看真实状态与奖励。
 
-固定读取 rooms_pddl_001，按取 a、送 a、取 b、送 b、取 c、送 c 的顺序执行。
-PLAN 针对该初态列出 30 个按键；更换地图或位置时需同步修改按键。
+读取公共实验地图与参考任务，按取 a、送 a、取 b、送 b、取 c、送 c 的顺序执行。
+PLAN 针对该初态列出 24 个按键；更换地图或位置时需同步修改按键。
 """
 
 import argparse
@@ -13,42 +13,22 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
-
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 
 # 每个方向或取送动作都直接对应一个物理步；门传送同样只占一步。
 PLAN = (
-    Action("UP"),
-    Action("UP"),
-    Action("UP"),
-    Action("PICKUP", "a"),
-    Action("RIGHT"),
-    Action("RIGHT"),
-    Action("UP"),
-    Action("DELIVER", "a"),
-    Action("RIGHT"),
-    Action("RIGHT"),
-    Action("DOWN"),
-    Action("LEFT"),
-    Action("LEFT"),
-    Action("LEFT"),
-    Action("PICKUP", "b"),
-    Action("DOWN"),
-    Action("DOWN"),
-    Action("DOWN"),
-    Action("DELIVER", "b"),
-    Action("LEFT"),
-    Action("LEFT"),
-    Action("UP"),
-    Action("LEFT"),
-    Action("UP"),
-    Action("UP"),
-    Action("PICKUP", "c"),
-    Action("LEFT"),
-    Action("LEFT"),
-    Action("LEFT"),
-    Action("DELIVER", "c"),
+    # L0 → L1
+    Action("UP"), Action("UP"), Action("UP"), Action("PICKUP", "a"),
+    # L1 → L2
+    Action("UP"), Action("UP"), Action("UP"), Action("DELIVER", "a"),
+    # L2 → L4
+    Action("RIGHT"), Action("RIGHT"), Action("DOWN"), Action("PICKUP", "b"),
+    # L4 → L5
+    Action("RIGHT"), Action("RIGHT"), Action("DOWN"), Action("DELIVER", "b"),
+    # L5 → L7
+    Action("LEFT"), Action("LEFT"), Action("LEFT"), Action("PICKUP", "c"),
+    # L7 → L8
+    Action("LEFT"), Action("LEFT"), Action("UP"), Action("DELIVER", "c"),
 )
 
 
@@ -71,11 +51,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/task_example")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_MAP_PATH.parent / "example")
     args = parser.parse_args()
 
-    room_map = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text(encoding="utf-8")))
-    problem = Problem.from_file(EXAMPLE / "problem.json")
+    room_map = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8")))
+    problem = Problem.from_file(DEFAULT_MAP_PATH.with_name("problem.json"))
     env = DeliveryEnv(room_map, step_cost=args.step_cost, item_cost=args.item_cost)
     print("初始状态：", env.reset(problem))
     print("任务目标：", problem.goal)

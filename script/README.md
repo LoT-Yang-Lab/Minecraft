@@ -10,12 +10,24 @@ python script/run_task.py
 
 脚本直接读取默认地图和任务，按手写的取送顺序及方向键执行。
 通过`env.step(Action(...))`直接执行上下左右、PICKUP、DELIVER六种物理动作；
-逐步打印位置、物品进度、reward和完成状态，日志保存到`data/task_example/`。
+逐步打印位置、物品进度、reward和完成状态，日志保存到`data/environment/example/`。
 没有Agent、SR或学习；`PLAN`中的按键仅对应这份固定任务。
 
-## 配送任务筛选与顺序学习
+## 实验一 · 入口房间留空的 λ 题库
 
-每区恰好两个端点，按每房容量分别保存实验。流程涵盖九条件执行、四库筛选、布局可视化及 Package → Batch 逐局学习。[完整流程与运行命令](world_executions/README.md) · [每房最多一个端点](world_executions/results_per_region_2_max_per_room_1.md) · [允许同房且六点不同格](world_executions/results_per_region_2_max_per_room_2.md)
+[选题与学习脚本](exp1_non_entry_centers/)使用 2–2–2 布局，三个入口房间留空，每个取送点位于房间中心。从 720 道具体任务得到 120 个取送配对布局，再以 Basic 实际走出 Mixed 为条件保留 78 个。11 张任务表共用这 78 道题，只改变负载成本。各字段、成本公式和分档边界见[题库说明](../data/exp1_non_entry_centers/lambda_task_dataset/README.md)。
+
+从项目根目录运行以下脚本。
+
+| 顺序 | 入口 | 产出 |
+|---|---|---|
+| 1 | [枚举中心格任务](exp1_non_entry_centers/count_tasks.py) | 全部任务及配送结构计数 |
+| 2 | [枚举取送序列成本](exp1_non_entry_centers/optimal_costs.py) | 三类最优成本散点图及配对布局明细 |
+| 3 | [Basic 执行筛选](exp1_non_entry_centers/screen_basic_mixed.py) | 每个配对布局的真实执行记录、入选布局的交互图 |
+| 4 | [生成 11 份题库](exp1_non_entry_centers/build_lambda_datasets.py) | 每个 λ 的任务表和五档分界汇总，写入 `data/exp1_non_entry_centers/basic_mixed_lambda_bands/` |
+| 5 | [分档统计图](exp1_non_entry_centers/plot_lambda_band_counts.py)和[逐档布局图](exp1_non_entry_centers/plot_lambda_layouts.py) | 每档题数、Package／Batch 有利比例和布局图册 |
+
+使用题库做反转学习时，先运行 [Object 逐局训练](exp1_non_entry_centers/train_object_lambda_learning.py)，再运行[学习率与三类 Agent 的行为分析](exp1_non_entry_centers/analyze_object_learning_timecourse.py)。独立 Agent 示例和实验一共用[物理地图](../data/environment/grid_layout.json)。
 
 ## Agent目录
 
@@ -45,7 +57,7 @@ Package／Batch均以单次CollectItem／DeliverItem为搜索边，每次成功�
 Package在携带物品时只允许送件，否则才允许取件；标准初态下取后必送同件，约束直接由进度确定。
 默认B=1比较下一次交互的SR成本；Package若需考虑后续送达成本，应增大束宽。
 顶层仍只在开局选择一次程序，终局更新选中程序的共享 Q。
-Package原成对搜索版本的理论支持、执行日志和分析结果需要按单次交互搜索重跑，不能混用。
+
 
 Location 也以 `(进度, 玩家位置)` 为节点、单次 CollectItem／DeliverItem 为边，建边时保存 SR 成本，
 调用同一 BaseAgent 按层束搜索，`beam_width` 默认1。候选目标只能位于当前区域；调用开始时没有房间承诺，
@@ -75,7 +87,7 @@ python script/location_agent/step3_generate_tasks.py
 python script/location_agent/step2_theory.py
 python script/location_agent/step4_collect_trials.py
 python script/location_agent/step5_reconstruct_map.py
-python script/location_agent/step6_plot.py
+python script/location_agent/step6_plot.py --figure-dir figures/location_agent/batch
 ```
 
 每个入口都有默认参数，可以在编辑器直接运行。重新采集行为只运行第4步；
@@ -86,7 +98,7 @@ Basic 的第1步另生成同一 Problem 的 `example_search_graph.png` 与 `task
 搜索图显示默认任务完整的55节点、102条加权边及最优／B=1／B=10路径，标题包含任务名称；
 任务轨迹图固定为三列：初始任务、B=1真实轨迹、B=10真实轨迹，下方分别显示两次执行的事件时间线。
 两种束宽使用同一任务、种子与成本；CLI主束宽仍控制主日志，具体步数读取各自保存的记录。
-Basic 第6步只读取 `data/basic_cognitive_map/summary.json`，生成一排三列 Theory／Observed／Diff 的进度认知图。
+Basic 第6步只读取 `data/basic_agent/cognitive_map/summary.json`，生成一排三列 Theory／Observed／Diff 的进度认知图。
 更新这张认知图只运行第6步，更新同题搜索图与轨迹则运行第1步；两入口互不覆盖。
 
 Object 第1步在同一个不对称任务上分别固定 Package、Batch，使用相同成本和种子真实执行 B=1、B=10及不剪枝方案。
@@ -102,26 +114,20 @@ Batch为单面板，使用相同基础背景并突出15个活跃节点／24条�
 ## 数据与图片
 
 `script/`只保存代码及中文说明；任务和数值结果仍保存在`data/`，图片保存在`figures/`。
-当前流程使用`data/maps/rooms_pddl_001/`中的配送地图与任务示例。
-固定地图为29×35展示网格中的十个3×3房间，共90个可行走格子。L0中心为(row=14,col=17)、格子34；
-每区内部三房间互连，L0连接L1／L4／L7，跨区连接为L2—L6、L3—L8、L5—L9，每个房间恰有三个邻居。
-十五对门一步传送，图中用同色外侧门边线配对，细虚线不代表走廊。
+各入口使用 `DEFAULT_MAP_PATH` 读取 `data/environment/grid_layout.json`。参考任务与 PDDL 保存在 `data/environment/`。
+固定地图为29×35展示网格中的十个3×3房间，共90个可行走格子。L0中心为(row=20,col=17)、格子40；
+每区内部三房间互连，L0连接L1／L4／L7，跨区连接为 L2–L4、L5–L7、L8–L1。
+地图沿用 λ 的四行三角布局，每间房显示 3×3 格。灰色连线表示房间相邻，轨迹上的虚线箭头表示一次跨门移动。
 格子编号随房间坐标排序改变；旧地图下保存的位置数字和成本不能直接用在新图。
 更换地图时，三个目录均须从第3步开始重跑3→2→4→5→6，再运行第1步更新独立示例。
 `figures/basic_agent/` 只保留 `cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png` 三张PNG；
 Object 在 `figures/object_agent/package/`、`batch/` 各保留同名三张PNG：`cognitive_map.png`、`example_search_graph.png`、`task_trajectory.png`。
 Location 仍保留认知图与轨迹图两张PNG。原始执行日志、`comparison_trials.json` 与 `search_graph.json` 继续保留在数据目录；
-Object 示例数据按程序写入 `data/object_delivery_run/package/`、`batch/`。
+Object 示例数据按程序写入 `data/object_agent/example/package/`、`batch/`。
 三个 Agent 的第1步任务轨迹图统一显示初始任务、B=1和B=10，轨迹与时间线分别读取各自真实执行。
 Location额外保存同题的`comparison_trials.json`，两种束宽使用相同Q初值且随机流独立；`--no-plot`只执行CLI主运行。
 Location 第1步认知图为一行三列：左列以27节点／54边的共同基础进度图为浅灰背景，突出本题全部合法区域／房间约束下的单次C／D子图，Collect蓝色、Deliver橙色；
 中列与左列的节点、边、坐标及浅灰背景完全相同，仅将活跃边按动作交互目标所属区域着色，R1绿色、R2蓝色、R3橙色；
 右列显示完整WorkInRegion区域调用理论图，使用相同区域配色。合法边均为等宽实线，主图不读取实际路径。
-图数据保存在`data/location_delivery_run/region_cognitive_map.json`，交互与区域调用投影同时保存，实际调用边保留用于诊断。
+图数据保存在`data/location_agent/example/region_cognitive_map.json`，交互与区域调用投影同时保存，实际调用边保留用于诊断。
 Location 批量认知图仍由第6步生成；建议用`--figure-dir figures/location_agent/batch`保存批量图，避免覆盖单任务图片。
-
-## 历史方法与额外诊断
-
-[分析9 Notebook](../notebooks/9_fixed_center_task_advantages.ipynb)保留格子距离分类、特征分析与代表任务选择的方法；[分析10 Notebook](../notebooks/10_room_topology_task_advantages.ipynb)保留房间拓扑距离分类方法。两份Notebook仅作历史参考，输出已清空；其旧实现、地图、数据和图片已移除，不能直接运行，需迁移到当前地图与环境后执行。
-
-`bak/location_coverage/`保存Location额外覆盖诊断，不属于六步主流程。

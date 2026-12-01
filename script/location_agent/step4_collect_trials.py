@@ -120,7 +120,7 @@ def collect_trials(data_dir, beam_width=...):
 def main():
     """从同一分析数据目录读取固定配置并采集真实执行；不重采样任务、不重算理论图。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/cognitive_map")
     parser.add_argument(
         "--beam-width",
         type=parse_beam_width,

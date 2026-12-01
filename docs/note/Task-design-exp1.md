@@ -129,7 +129,7 @@ The complete task space consists of 486 trial structures and 19,440 concrete wor
 |---|---|---|---|
 | Example | $\mathbf M_{\rm II}$ | $(\mathrm{EN},\mathrm{NN},\mathrm{NE})$ | $(1,5,8,2,7,6)$, $(1,5,8,3,7,6)$, … (48 worlds) |
 
-To generate a trial, select the entry with the desired matrix and spatial configuration, then sample a six-room tuple from its list of worlds. [Complete lookup table](trial-structure-worlds.json)
+To generate a trial, select the entry with the desired matrix and spatial configuration, then sample a six-room tuple from its list of worlds.
 
 Worlds within the same trial structure share regional delivery relationships and coarse spatial configurations but may differ in their exact navigation costs. Behavioral predictions and task rewards are evaluated on concrete worlds.
 
@@ -270,7 +270,7 @@ For the learning simulation, run each sequence continuously. Initialize program 
 | Object-oriented | Preference shifts between Package and Batch | Unchanged first-pickup distribution on common probes at $B=1$ |
 | Location-oriented | Possible indirect changes in object patterns | First-pickup preference follows the rewarded region |
 
-Compare trial-by-trial execution sequences and responses to common probes with predictions from the three candidate program libraries. [System identification](system-identification.md)
+Compare trial-by-trial execution sequences and responses to common probes with predictions from the three candidate program libraries. [行为生成与价值学习](system-identification.md)
 
 **Related reading**
 

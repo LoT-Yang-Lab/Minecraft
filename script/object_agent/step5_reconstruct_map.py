@@ -483,7 +483,7 @@ def rebuild_analysis(data_dir):
 def main():
     """从已有原始日志重新计算分析文件；不采样新任务、不执行或训练 Agent。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/object_agent/cognitive_map")
     args = parser.parse_args()
     summary = rebuild_analysis(args.data_dir)
     totals = summary["totals"]

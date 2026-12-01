@@ -4,17 +4,15 @@ import json
 from collections import Counter
 from copy import deepcopy
 from itertools import permutations
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from cognitivemap.agents import BaseAgent, BasicAgent, SpatialMDP
-from cognitivemap.environment import DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, DeliveryEnv, Problem, RoomMap
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 
 
 def search_graph(transitions):
@@ -128,7 +126,7 @@ def test_search_reports_unreachable_goal_and_accepts_an_already_satisfied_goal()
 
 def test_search_distinguishes_equal_progress_at_different_positions():
     """位置进入节点后，同进度两个节点有不同的后续成本，不能按进度合并。"""
-    start, near, far, goal = ((0,), 40), ((1,), 19), ((1,), 43), ((2,), 64)
+    start, near, far, goal = ((0,), 61), ((1,), 13), ((1,), 49), ((2,), 43)
     graph = {
         start: [("Move", "a", near, 1.0), ("Move", "b", far, 2.0)],
         near: [("Move", "c", goal, 100.0)],
@@ -179,9 +177,9 @@ def test_heap_pruning_samples_near_equal_costs_at_the_same_layer_beam_boundary()
 def test_sr_expected_cost_includes_optional_interaction_at_pre_action_load():
     """SR 只预测导航长度；额外交互步也按交互前负载计费。"""
     mdp = SpatialMDP(MAP)
-    target = 19
+    target = 13
     navigation = mdp.expected_steps(target)
-    for source in (target, 40):
+    for source in (target, 61):
         expected = 0.2 + 0.3 * 2
         assert mdp.expected_cost(source, target, step_cost=0.2, item_cost=0.3, load=2) == pytest.approx(
             expected * navigation[source]

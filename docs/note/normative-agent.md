@@ -518,28 +518,11 @@ In the Basic view, each collection/delivery edge expands into navigation and one
 
 **Regional-call view.** Nodes show progress at call boundaries; each edge includes approach navigation and all internal room calls until the region has no current work. The illustrated graph admits every eligible regional call. Counts for the three fixed PrioritizeRegion graphs require separate enumeration. Positions remain part of execution and cost evaluation; layout and reachability details are given in the figure caption.
 
-**Four-item interactive search in Task 2.** The label on each node gives the delivery progress $\boldsymbol p(s)=(p_A,p_B,p_C,p_D)$. Each revealed path endpoint retains its own node ID, grid cell, program context and accumulated cost.
-
-| Program | Search edge | Next expansion boundary |
-|---|---|---|
-| Basic | CollectItem or DeliverItem | After each interaction |
-| Package | CollectDeliverItem | After each completed item |
-| Batch | CollectItem within CollectAll, or DeliverItem within DeliverAll | After each interaction |
-| PrioritizeRegion | CollectItem or DeliverItem within WorkInRoom and WorkInRegion | After each interaction |
-
-A Package edge includes both navigation segments and both interactions for its bound item.
-
-Within PrioritizeRegion, room and regional returns determine the next admissible refinement without changing the selected priority.
-
-Program entry, phase transitions and internal returns introduce no additional physical steps or search nodes.
-
-Each edge retains all constituent actions and their execution costs. Distinct paths with the same progress label may have different positions, unfinished refinements and accumulated costs. The Task 2 builder also supports participant-defined programs, including callable WorkInRegion. [Task 2 successor rules](Task-design-exp2.md#42-program-induced-successors)
-
 **Action schemas alone.** Without program refinements, applicable ground Navigate, Collect and Deliver actions directly connect task states. Position remains explicit: Navigate changes the agent's cell while preserving item progress; Collect and Deliver change progress only at their required interaction cells. This defines a transition graph without imposing a choice policy or compulsory interaction.
 
 ![Program-organized progress graphs and an action-schema graph in two panels](figures/task-cognitive-maps-horizontal.png)
 
-**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, three-item progress projections, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; the illustrated regional edges each span one WorkInRegion call with unrestricted choice among eligible regions. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. The figure labels R1, R2 and R3 denote $\Lambda_1$, $\Lambda_2$ and $\Lambda_3$, respectively. See the [full caption and verification record](figures/cognitive-map-comparison-caption.md).
+**Figure: task map and cognitive maps.** **A, left**, a schema-only task-state slice combines three cells with A's three progress stages while B/C remain uncollected. Blue bidirectional arrows represent Navigate; single arrows mark Collect at c1 and Deliver at c2. Navigate may span multiple physical steps. **B, right**, three-item progress projections, with arrows pointing toward increasing progress. Object-oriented edges are internal Package or Batch fragments; the illustrated regional edges each span one WorkInRegion call with unrestricted choice among eligible regions. These edges therefore use different temporal scales. All nodes are white circles; colors identify actions or programs according to each legend. The figure labels R1, R2 and R3 denote $\Lambda_1$, $\Lambda_2$ and $\Lambda_3$, respectively.
 
 ## 3. Agent computation
 
@@ -595,12 +578,6 @@ $$
 After each expansion, retain the $B$ lowest-cost frontier nodes, breaking ties uniformly.
 
 **Interactive delivery (Task 1).** Search uses elementary navigation–interaction edges. Basic and Object-oriented search to $G$. Location-oriented searches to the current WorkInRegion return or $G$, with regional dispatch determined by the selected PrioritizeRegion program. Execute the first navigation–interaction pair of the recovered path, then replan.
-
-**Interactive planning (Task 2).** Search uses the program-specific edges defined in Section 2.3. Package therefore expands CollectDeliverItem as one edge, whereas Basic, Batch and the internal regional refinements expand individual interactions.
-
-Insert every generated endpoint into the frontier, including states with only one admissible successor. For example, the unfinished Package state `2220` competes with other open paths at its current accumulated cost. The cost of collecting and delivering the final item enters the search only when that node is expanded.
-
-Participants choose which revealed node to expand and may revisit earlier branches before submitting a root-to-goal path. Offline models compare global and within-call search using the same successor definitions. [Search operations and plan submission](Task-design-exp2.md#43-search-operations-and-plan-submission)
 
 The default beam width is $B=1$, yielding greedy selection at the current search-edge scale. With no pruning ($B=\infty$), the algorithm is uniform-cost search to the specified endpoint. Finite beam widths do not guarantee minimum-cost solutions.
 

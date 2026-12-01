@@ -376,7 +376,7 @@ def rebuild_analysis(data_dir):
 def main():
     """重建已有日志并报告非法边与进度投影覆盖，不重新运行Agent。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_cognitive_map")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/basic_agent/cognitive_map")
     args = parser.parse_args()
     summary = rebuild_analysis(args.data_dir)
     totals = summary["totals"]

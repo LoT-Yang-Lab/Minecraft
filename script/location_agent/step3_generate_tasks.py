@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cognitivemap.environment import Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Problem, RoomMap
 
 
 def parse_beam_width(value):
@@ -130,7 +130,7 @@ def prepare_tasks(args):
 def main():
     """读取默认或命令行参数并生成专用任务；直接运行默认生成100题、每题计划执行10次。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--layout", type=Path, default=ROOT / "data/maps/rooms_pddl_001/grid_layout.json")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_MAP_PATH)
     parser.add_argument("--tasks", type=int, default=100, help="独立生成循环任务数")
     parser.add_argument("--task-seed", type=int, default=20261119, help="物品与目的地位置采样种子")
     parser.add_argument("--repeats", type=int, default=10)
@@ -142,7 +142,7 @@ def main():
     parser.add_argument("--step-cost", type=float, default=0.1)
     parser.add_argument("--item-cost", type=float, default=0.0)
     parser.add_argument("--beam-width", type=parse_beam_width, default=1, help="搜索束宽，默认1；none表示不剪枝")
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_cognitive_map/cyclic")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data/location_agent/cognitive_map")
     args = parser.parse_args()
     prepare_tasks(args)
     print(f"专用任务与执行参数已保存：{args.data_dir}，共 {args.tasks} 题，每题 {args.repeats} 次")

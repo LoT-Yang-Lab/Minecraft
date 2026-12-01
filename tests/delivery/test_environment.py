@@ -8,14 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from cognitivemap.environment import Action, DeliveryEnv, Problem, RoomMap
+from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap
 
 from tests.delivery.navigation import shortest_directions
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "data/maps/rooms_pddl_001"
-MAP = RoomMap(json.loads((EXAMPLE / "grid_layout.json").read_text()))
-INITIAL_STATE = json.loads((EXAMPLE / "problem.json").read_text())["initial_state"]
+MAP = RoomMap(json.loads(DEFAULT_MAP_PATH.read_text()))
+INITIAL_STATE = json.loads(DEFAULT_MAP_PATH.with_name("problem.json").read_text())["initial_state"]
 ITEM_POSITIONS = INITIAL_STATE["item_positions"]
 TARGET_POSITIONS = INITIAL_STATE["target_positions"]
 
@@ -152,7 +151,7 @@ def test_reset_rejects_unknown_cells_without_changing_the_running_environment(fi
     assert snapshot(env) == before
 
 
-@pytest.mark.parametrize("progress,position", [(0, None), (1, 40), (1, 19), (2, None), (2, 19), (3, 19)])
+@pytest.mark.parametrize("progress,position", [(0, None), (1, 61), (1, 13), (2, None), (2, 13), (3, 13)])
 def test_initial_item_position_must_agree_with_backpack_progress(progress, position):
     """初态继续要求未取、携带、送达阶段与地图位置一致。"""
     initial = deepcopy(INITIAL_STATE)
@@ -165,25 +164,25 @@ def test_initial_item_position_must_agree_with_backpack_progress(progress, posit
 def test_colocated_objects_use_explicit_items_and_pre_action_load():
     """同格的多件物品分别取送，取送当步均按动作前负载收费。"""
     initial = deepcopy(INITIAL_STATE)
-    initial["item_positions"] = {item: 19 for item in initial["item_positions"]}
-    initial["target_positions"] = {target: 19 for target in initial["target_positions"]}
+    initial["item_positions"] = {item: 13 for item in initial["item_positions"]}
+    initial["target_positions"] = {target: 13 for target in initial["target_positions"]}
     env = make_env(initial, step_cost=0.1, item_cost=0.2)
-    navigate(env, 19)
+    navigate(env, 13)
     before = len(env.history)
     for item in sorted(env.problem.matches):
         record = interact(env, "PICKUP", item)
-        assert record.state["item_positions"][item] == 19
+        assert record.state["item_positions"][item] == 13
         assert env.state["item_positions"][item] is None
     assert env.progress == (1, 1, 1)
     for item in sorted(env.problem.matches):
         record = interact(env, "DELIVER", item)
         assert record.state["item_positions"][item] is None
-        assert env.state["item_positions"][item] == 19
+        assert env.state["item_positions"][item] == 13
     records = env.history[before:]
     loads = [sum(value == 1 for value in record.state["progress"].values()) for record in records]
     assert loads == [0, 1, 2, 3, 2, 1]
     for record, load in zip(records, loads):
-        assert record.state["player_pos"] == record.next_state["player_pos"] == 19
+        assert record.state["player_pos"] == record.next_state["player_pos"] == 13
         assert record.cost == pytest.approx(0.1 + 0.2 * load)
         assert record.reward == pytest.approx(1 - record.cost)
     assert env.terminated and env.progress == (2, 2, 2)
@@ -290,7 +289,7 @@ def test_observations_records_and_resets_keep_independent_snapshots():
     assert env.problem is next_problem and problem.initial_state == initial
 
 
-@pytest.mark.parametrize("order,steps,cost", [("package", 30, 3.36), ("batch", 42, 6.36)])
+@pytest.mark.parametrize("order,steps,cost", [("package", 24, 2.76), ("batch", 42, 6.36)])
 def test_complete_delivery_and_saved_trace_round_trip(tmp_path, order, steps, cost):
     """新地图固定顺序的步数与负载费用独立核对，保存动作可以逐步重放。"""
     env = make_env(item_cost=0.03)
@@ -404,13 +403,13 @@ def test_detours_and_loaded_movements_charge_actual_steps():
     assert all(record.next_state["item_positions"]["a"] is None for record in env.history[before:])
 
 
-def test_run_task_executes_the_fixed_thirty_physical_steps(capsys):
-    """独立示例脚本只提交六种物理动作，完成当前地图的 30 步配送轨迹。"""
+def test_run_task_executes_the_fixed_twenty_four_physical_steps(capsys):
+    """独立示例脚本只提交六种物理动作，完成当前地图的 24 步配送轨迹。"""
     script = runpy.run_path(str(ROOT / "script/run_task.py"))
     env = make_env(item_cost=0.03)
     script["run_task"](env)
     assert env.terminated and env.progress == (2, 2, 2)
-    assert len(env.history) == 30 and env.total_cost == pytest.approx(3.36)
+    assert len(env.history) == 24 and env.total_cost == pytest.approx(2.76)
     assert [record.action for record in env.history] == list(script["PLAN"])
     assert [
         (record.action.kind, record.action.item, record.next_state["player_pos"])
