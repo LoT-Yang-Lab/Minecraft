@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>负载成本与最优配送路径</title>
+<style>
+:root{font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#182b34;background:#f6f8f9;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1090px;margin:auto;padding:30px 28px}
+h1{font-size:clamp(24px,3vw,34px);margin:0 0 6px;letter-spacing:-.035em}
+h2{font-size:18px;margin:0 0 15px}
+p{margin:0;line-height:1.55}
+.muted,.note{color:#4a606a}
+.note{font-size:13px}
+.controls,.panel{background:white;border:1px solid #d9e1e4;border-radius:10px}
+.controls{display:flex;align-items:center;gap:18px 26px;flex-wrap:wrap;margin:22px 0 14px;padding:16px 20px}
+.controls label{font-weight:650}
+output{color:#15586a}
+.range{flex:1;min-width:170px}
+input[type=range]{accent-color:#17687c;width:100%;margin:0;cursor:pointer}
+.scale{display:flex;justify-content:space-between;padding:0 4px;color:#536771;font-size:11px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 12px;padding:0;list-style:none;font-size:13px}
+.legend li{display:inline-flex;align-items:center;gap:6px}
+.swatch{width:10px;height:10px;border-radius:50%;display:inline-block}
+.content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.chart{padding:15px 14px 12px}
+.chart h2{margin:0 7px 5px}
+svg{width:100%;display:block}
+.comparison{margin:10px 0 16px}
+.side{padding:18px 20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px 30px}
+select,.lookup input,.lookup button{border:1px solid #a8bac2;border-radius:5px;padding:7px;background:white;color:inherit;font:inherit;font-size:14px}
+select{width:100%;margin:5px 0 9px}
+.lookup{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.lookup input{width:14em}
+.lookup input[type=number]{width:8em}
+.lookup button{cursor:pointer}
+.rooms{padding:10px 0;margin:12px 0;border-block:1px solid #e0e6e8;font-size:13px;line-height:1.7}
+.mode{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:4px 10px;padding:10px 0}
+.mode + .mode{border-top:1px solid #e3e8ea}
+.mode b{font-size:15px}
+.value{font-size:18px;font-weight:650}
+.route{font-family:ui-monospace,monospace;color:#334c58;font-size:14px}
+.counts{font-size:12px;color:#536771}
+.plot-axis{stroke:#71838b;stroke-width:1}
+.grid-line{stroke:#e1e7e9;stroke-width:1}
+.tick{fill:#526772;font-size:13px}
+.axis-title{fill:#243c48;font-size:15px;font-weight:600}
+.reference{stroke:#7a8991;stroke-width:1.4;stroke-dasharray:5 5}
+.has-bands .reference{stroke-dasharray:none}
+.band-boundary{stroke:#ae5542;stroke-width:1.25;stroke-dasharray:6 4}
+.point{cursor:pointer;outline:none}
+.point:focus-visible .rim{stroke:#101c24;stroke-width:3}
+@media(max-width:720px){body{padding:18px 12px}.content,.side{grid-template-columns:1fr}.chart{padding:10px 5px}.side{padding:16px}.controls{gap:10px 14px}}
+</style>
+<main>
+  <h1 id="page-title">负载成本与最优配送路径</h1>
+  <p class="muted">2–2–2 布局 · 每房最多一个取送点，位于中心格 · <span id="placement"></span> · <span id="total"></span> <span id="grain-label">个具体任务</span></p>
+  <p id="basic-screen" class="note" hidden></p>
+  <div class="controls">
+    <label for="lambda">负载比 λ = <output id="lambda-readout">0.20</output></label>
+    <div class="range">
+      <input id="lambda" type="range" min="0" max="3" step="0.01" value="0.20" aria-label="负载比 λ（0 至 3）">
+      <div class="scale" aria-hidden="true"><span>0</span><span>1</span><span>2</span><span>3</span></div>
+    </div>
+    <span class="note">每步成本 <span id="step-cost"></span>　每件每步负载成本 <output id="item-cost"></output></span>
+  </div>
+  <ul class="legend" id="legend" aria-label="配送结构"></ul>
+  <div class="content">
+    <section class="panel chart">
+      <h2>固定刻度</h2>
+      <svg id="scatter" viewBox="0 0 550 501" role="group" aria-label="全 λ 范围固定刻度的成本散点图"></svg>
+    </section>
+    <section class="panel chart">
+      <h2>自动刻度</h2>
+      <svg id="scatter-auto" viewBox="0 0 550 501" role="group" aria-label="按当前 λ 数据缩放的成本散点图"></svg>
+    </section>
+  </div>
+  <div class="comparison">
+    <p id="comparison"></p>
+    <p id="band-note" class="note" hidden></p>
+    <p class="note">对角线上方 Package 更省，下方 Batch 更省。同一坐标按配送结构占比着色，点击可查看明细。</p>
+  </div>
+  <section class="panel side">
+    <div>
+      <h2 id="details-title">任务最优解</h2>
+      <form id="lookup" class="lookup">
+        <label class="note" for="task-key" id="lookup-label">取送房间（A B C a b c）</label>
+        <input id="task-key" type="text" placeholder="L2 L3 L5 L6 L8 L9" required>
+        <button type="submit">定位</button>
+      </form>
+      <label for="task" class="note" id="members-label">当前坐标的任务</label>
+      <select id="task"></select>
+      <p id="overlap" class="note"></p>
+      <p id="rooms" class="rooms"></p>
+      <details id="placement-details" class="note" hidden>
+        <summary>六种具体摆放（A B C a b c）</summary>
+        <ul id="placements"></ul>
+      </details>
+      <p id="basic-run" hidden></p>
+    </div>
+    <div>
+      <div id="mode-results"></div>
+      <p class="note">大写取件，小写投放。每类列出一条最优序列。</p>
+    </div>
+  </section>
+  <p class="note" style="margin-top:13px">最小成本 V = 0.1 × min（动作步数 + λ × 负载步数）。负载步数为每步动作开始时携带件数之和，动作含移动、取件和投放。</p>
+</main>
+<script id="cost-data" type="application/json">{"grain":"delivery_pair_layout","stepCost":0.1,"groups":{"I":"Fully matched","II":"Reciprocal delivery","III":"Parallel delivery","IV":"Cyclic delivery","V":"Acyclic delivery"},"tasks":[{"delivery_pair_layout_id":1125,"g":"V","rooms":["L2","L3","L5","L6","L8","L9"],"modes":[[[39,21,"BbAaCc"]],[[36,54,"BACabc"]],[[33,40,"BAaCbc"],[39,35,"ABbaCc"],[42,32,"BbACac"]]],"placements":[["L2","L3","L5","L6","L8","L9"],["L2","L5","L3","L6","L9","L8"],["L3","L2","L5","L8","L6","L9"],["L3","L5","L2","L8","L9","L6"],["L5","L2","L3","L9","L6","L8"],["L5","L3","L2","L9","L8","L6"]],"basic":{"sequence":"ABbCac","nSteps":39}},{"delivery_pair_layout_id":1127,"g":"V","rooms":["L2","L3","L5","L6","L9","L8"],"modes":[[[42,24,"AaCcBb"]],[[36,54,"BACabc"]],[[33,40,"BAaCbc"],[39,35,"AaCBcb"]]],"placements":[["L2","L3","L5","L6","L9","L8"],["L2","L5","L3","L6","L8","L9"],["L3","L2","L5","L9","L6","L8"],["L3","L5","L2","L9","L8","L6"],["L5","L2","L3","L8","L6","L9"],["L5","L3","L2","L8","L9","L6"]],"basic":{"sequence":"ABaCbc","nSteps":36}},{"delivery_pair_layout_id":1139,"g":"V","rooms":["L2","L3","L5","L8","L6","L9"],"modes":[[[42,24,"AaBbCc"]],[[36,54,"BACbac"]],[[33,40,"BAbCac"],[39,35,"ABabCc"]]],"placements":[["L2","L3","L5","L8","L6","L9"],["L2","L5","L3","L8","L9","L6"],["L3","L2","L5","L6","L8","L9"],["L3","L5","L2","L6","L9","L8"],["L5","L2","L3","L9","L8","L6"],["L5","L3","L2","L9","L6","L8"]],"basic":{"sequence":"ABaCbc","nSteps":39}},{"delivery_pair_layout_id":1143,"g":"III","rooms":["L2","L3","L5","L8","L9","L6"],"modes":[[[42,21,"AaBbCc"]],[[36,54,"BACcab"]],[[33,26,"ABabCc"]]],"placements":[["L2","L3","L5","L8","L9","L6"],["L2","L5","L3","L8","L6","L9"],["L3","L2","L5","L9","L8","L6"],["L3","L5","L2","L9","L6","L8"],["L5","L2","L3","L6","L8","L9"],["L5","L3","L2","L6","L9","L8"]],"basic":{"sequence":"ABabCc","nSteps":33}},{"delivery_pair_layout_id":1147,"g":"V","rooms":["L2","L3","L5","L9","L6","L8"],"modes":[[[45,27,"BbCcAa"]],[[36,54,"BACbac"]],[[33,40,"BAbCac"],[39,35,"BbCAca"]]],"placements":[["L2","L3","L5","L9","L6","L8"],["L2","L5","L3","L9","L8","L6"],["L3","L2","L5","L6","L9","L8"],["L3","L5","L2","L6","L8","L9"],["L5","L2","L3","L8","L9","L6"],["L5","L3","L2","L8","L6","L9"]],"basic":{"sequence":"ABaCbc","nSteps":42}},{"delivery_pair_layout_id":1151,"g":"III","rooms":["L2","L3","L5","L9","L8","L6"],"modes":[[[42,21,"BbAaCc"]],[[36,54,"BACcab"]],[[33,26,"ABbaCc"]]],"placements":[["L2","L3","L5","L9","L8","L6"],["L2","L5","L3","L9","L6","L8"],["L3","L2","L5","L8","L9","L6"],["L3","L5","L2","L8","L6","L9"],["L5","L2","L3","L6","L9","L8"],["L5","L3","L2","L6","L8","L9"]],"basic":{"sequence":"ABbaCc","nSteps":33}},{"delivery_pair_layout_id":1161,"g":"V","rooms":["L2","L3","L6","L5","L8","L9"],"modes":[[[42,24,"BbAaCc"]],[[33,48,"BACabc"]],[[36,46,"BAaCbc"],[39,29,"BbACac"]]],"placements":[["L2","L3","L6","L5","L8","L9"],["L2","L6","L3","L5","L9","L8"],["L3","L2","L6","L8","L5","L9"],["L3","L6","L2","L8","L9","L5"],["L6","L2","L3","L9","L5","L8"],["L6","L3","L2","L9","L8","L5"]],"basic":{"sequence":"ABbaCc","nSteps":39}},{"delivery_pair_layout_id":1163,"g":"V","rooms":["L2","L3","L6","L5","L9","L8"],"modes":[[[45,27,"AaCcBb"]],[[33,48,"BACabc"]],[[36,46,"BAaCbc"],[39,35,"AaCBcb"],[42,32,"ACacBb"]]],"placements":[["L2","L3","L6","L5","L9","L8"],["L2","L6","L3","L5","L8","L9"],["L3","L2","L6","L9","L5","L8"],["L3","L6","L2","L9","L8","L5"],["L6","L2","L3","L8","L5","L9"],["L6","L3","L2","L8","L9","L5"]],"basic":{"sequence":"ABaCbc","nSteps":39}},{"delivery_pair_layout_id":1175,"g":"V","rooms":["L2","L3","L6","L8","L5","L9"],"modes":[[[45,27,"AaBbCc"]],[[33,48,"BACbac"]],[[36,46,"BAbCac"],[39,35,"ABabCc"],[42,32,"AaBCbc"]]],"placements":[["L2","L3","L6","L8","L5","L9"],["L2","L6","L3","L8","L9","L5"],["L3","L2","L6","L5","L8","L9"],["L3","L6","L2","L5","L9","L8"],["L6","L2","L3","L9","L8","L5"],["L6","L3","L2","L9","L5","L8"]],"basic":{"sequence":"ABabCc","nSteps":39}},{"delivery_pair_layout_id":1179,"g":"III","rooms":["L2","L3","L6","L8","L9","L5"],"modes":[[[42,21,"CcAaBb"]],[[33,48,"BACcab"]],[[33,26,"CcABab"]]],"placements":[["L2","L3","L6","L8","L9","L5"],["L2","L6","L3","L8","L5","L9"],["L3","L2","L6","L9","L8","L5"],["L3","L6","L2","L9","L5","L8"],["L6","L2","L3","L5","L8","L9"],["L6","L3","L2","L5","L9","L8"]],"basic":{"sequence":"ABabCc","nSteps":36}},{"delivery_pair_layout_id":1183,"g":"V","rooms":["L2","L3","L6","L9","L5","L8"],"modes":[[[48,30,"BbCcAa"]],[[33,48,"BACbac"]],[[36,46,"BAbCac"],[39,35,"BbCAca"]]],"placements":[["L2","L3","L6","L9","L5","L8"],["L2","L6","L3","L9","L8","L5"],["L3","L2","L6","L5","L9","L8"],["L3","L6","L2","L5","L8","L9"],["L6","L2","L3","L8","L9","L5"],["L6","L3","L2","L8","L5","L9"]],"basic":{"sequence":"ABabCc","nSteps":42}},{"delivery_pair_layout_id":1187,"g":"III","rooms":["L2","L3","L6","L9","L8","L5"],"modes":[[[45,21,"BbAaCc"]],[[33,48,"BACcab"]],[[33,26,"CcABba"]]],"placements":[["L2","L3","L6","L9","L8","L5"],["L2","L6","L3","L9","L5","L8"],["L3","L2","L6","L8","L9","L5"],["L3","L6","L2","L8","L5","L9"],["L6","L2","L3","L5","L9","L8"],["L6","L3","L2","L5","L8","L9"]],"basic":{"sequence":"ABbaCc","nSteps":36}},{"delivery_pair_layout_id":1271,"g":"III","rooms":["L2","L3","L9","L5","L6","L8"],"modes":[[[42,21,"AaCcBb"]],[[36,54,"ABCcab"]],[[33,26,"BAbaCc"]]],"placements":[["L2","L3","L9","L5","L6","L8"],["L2","L9","L3","L5","L8","L6"],["L3","L2","L9","L6","L5","L8"],["L3","L9","L2","L6","L8","L5"],["L9","L2","L3","L8","L5","L6"],["L9","L3","L2","L8","L6","L5"]],"basic":{"sequence":"ABabCc","nSteps":39}},{"delivery_pair_layout_id":1275,"g":"V","rooms":["L2","L3","L9","L5","L8","L6"],"modes":[[[42,24,"BbCcAa"]],[[36,54,"ABCbac"]],[[33,40,"ABbCac"],[39,35,"BAabCc"]]],"placements":[["L2","L3","L9","L5","L8","L6"],["L2","L9","L3","L5","L6","L8"],["L3","L2","L9","L8","L5","L6"],["L3","L9","L2","L8","L6","L5"],["L9","L2","L3","L6","L5","L8"],["L9","L3","L2","L6","L8","L5"]],"basic":{"sequence":"ABbCac","nSteps":33}},{"delivery_pair_layout_id":1279,"g":"III","rooms":["L2","L3","L9","L6","L5","L8"],"modes":[[[42,21,"BbCcAa"]],[[36,54,"ABCcba"]],[[33,26,"BAabCc"]]],"placements":[["L2","L3","L9","L6","L5","L8"],["L2","L9","L3","L6","L8","L5"],["L3","L2","L9","L5","L6","L8"],["L3","L9","L2","L5","L8","L6"],["L9","L2","L3","L8","L6","L5"],["L9","L3","L2","L8","L5","L6"]],"basic":{"sequence":"ABabCc","nSteps":36}},{"delivery_pair_layout_id":1283,"g":"V","rooms":["L2","L3","L9","L6","L8","L5"],"modes":[[[39,21,"BbCcAa"]],[[36,54,"ABCbca"]],[[33,40,"ABbCca"],[39,35,"BAabCc"],[42,32,"BCbcAa"]]],"placements":[["L2","L3","L9","L6","L8","L5"],["L2","L9","L3","L6","L5","L8"],["L3","L2","L9","L8","L6","L5"],["L3","L9","L2","L8","L5","L6"],["L9","L2","L3","L5","L6","L8"],["L9","L3","L2","L5","L8","L6"]],"basic":{"sequence":"ABbCca","nSteps":33}},{"delivery_pair_layout_id":1293,"g":"V","rooms":["L2","L3","L9","L8","L5","L6"],"modes":[[[45,27,"BbAaCc"]],[[36,54,"ABCabc"]],[[33,40,"ABaCbc"],[39,35,"BAbaCc"]]],"placements":[["L2","L3","L9","L8","L5","L6"],["L2","L9","L3","L8","L6","L5"],["L3","L2","L9","L5","L8","L6"],["L3","L9","L2","L5","L6","L8"],["L9","L2","L3","L6","L8","L5"],["L9","L3","L2","L6","L5","L8"]],"basic":{"sequence":"ABaCbc","nSteps":33}},{"delivery_pair_layout_id":1295,"g":"V","rooms":["L2","L3","L9","L8","L6","L5"],"modes":[[[42,24,"BbAaCc"]],[[36,54,"ABCacb"]],[[33,40,"ABaCcb"],[39,35,"BAbaCc"]]],"placements":[["L2","L3","L9","L8","L6","L5"],["L2","L9","L3","L8","L5","L6"],["L3","L2","L9","L6","L8","L5"],["L3","L9","L2","L6","L5","L8"],["L9","L2","L3","L5","L8","L6"],["L9","L3","L2","L5","L6","L8"]],"basic":{"sequence":"ABaCcb","nSteps":33}},{"delivery_pair_layout_id":1521,"g":"III","rooms":["L2","L5","L6","L3","L8","L9"],"modes":[[[42,21,"CcBbAa"]],[[33,48,"BCAabc"]],[[33,26,"CBcbAa"]]],"placements":[["L2","L5","L6","L3","L8","L9"],["L2","L6","L5","L3","L9","L8"],["L5","L2","L6","L8","L3","L9"],["L5","L6","L2","L8","L9","L3"],["L6","L2","L5","L9","L3","L8"],["L6","L5","L2","L9","L8","L3"]],"basic":{"sequence":"AaBCbc","nSteps":39}},{"delivery_pair_layout_id":1523,"g":"III","rooms":["L2","L5","L6","L3","L9","L8"],"modes":[[[45,21,"AaCcBb"]],[[33,48,"BCAacb"]],[[33,26,"CBbcAa"]]],"placements":[["L2","L5","L6","L3","L9","L8"],["L2","L6","L5","L3","L8","L9"],["L5","L2","L6","L9","L3","L8"],["L5","L6","L2","L9","L8","L3"],["L6","L2","L5","L8","L3","L9"],["L6","L5","L2","L8","L9","L3"]],"basic":{"sequence":"AaBCbc","nSteps":39}},{"delivery_pair_layout_id":1535,"g":"V","rooms":["L2","L5","L6","L8","L3","L9"],"modes":[[[45,27,"CcBbAa"]],[[33,48,"BCAbac"]],[[36,46,"BCbAac"],[39,35,"CBcbAa"],[42,32,"CcBAba"]]],"placements":[["L2","L5","L6","L8","L3","L9"],["L2","L6","L5","L8","L9","L3"],["L5","L2","L6","L3","L8","L9"],["L5","L6","L2","L3","L9","L8"],["L6","L2","L5","L9","L8","L3"],["L6","L5","L2","L9","L3","L8"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":1539,"g":"V","rooms":["L2","L5","L6","L8","L9","L3"],"modes":[[[42,24,"CcAaBb"]],[[33,48,"BCAcab"]],[[36,46,"BCcAab"],[39,29,"CAcaBb"]]],"placements":[["L2","L5","L6","L8","L9","L3"],["L2","L6","L5","L8","L3","L9"],["L5","L2","L6","L9","L8","L3"],["L5","L6","L2","L9","L3","L8"],["L6","L2","L5","L3","L8","L9"],["L6","L5","L2","L3","L9","L8"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":1611,"g":"II","rooms":["L2","L5","L8","L3","L9","L6"],"modes":[[[39,21,"AaCcBb"]],[[45,63,"ABCbac"]],[[39,29,"AaCBcb"]]],"placements":[["L2","L5","L8","L3","L9","L6"],["L2","L8","L5","L3","L6","L9"],["L5","L2","L8","L9","L3","L6"],["L5","L8","L2","L9","L6","L3"],["L8","L2","L5","L6","L3","L9"],["L8","L5","L2","L6","L9","L3"]],"basic":{"sequence":"AaCBcb","nSteps":39}},{"delivery_pair_layout_id":1623,"g":"II","rooms":["L2","L5","L8","L6","L3","L9"],"modes":[[[39,21,"AaBbCc"]],[[45,63,"ABCcab"]],[[39,29,"ABabCc"]]],"placements":[["L2","L5","L8","L6","L3","L9"],["L2","L8","L5","L6","L9","L3"],["L5","L2","L8","L3","L6","L9"],["L5","L8","L2","L3","L9","L6"],["L8","L2","L5","L9","L6","L3"],["L8","L5","L2","L9","L3","L6"]],"basic":{"sequence":"AaBCcb","nSteps":39}},{"delivery_pair_layout_id":1639,"g":"IV","rooms":["L2","L5","L8","L9","L3","L6"],"modes":[[[45,30,"AaCcBb"]],[[45,63,"ABCabc"]],[[39,40,"ACaBcb"],[42,35,"ACacBb"]]],"placements":[["L2","L5","L8","L9","L3","L6"],["L2","L8","L5","L9","L6","L3"],["L5","L2","L8","L3","L9","L6"],["L5","L8","L2","L3","L6","L9"],["L8","L2","L5","L6","L9","L3"],["L8","L5","L2","L6","L3","L9"]],"basic":{"sequence":"ABaCbc","nSteps":42}},{"delivery_pair_layout_id":1643,"g":"II","rooms":["L2","L5","L8","L9","L6","L3"],"modes":[[[39,21,"BbAaCc"]],[[45,63,"ABCabc"]],[[39,29,"BbACac"]]],"placements":[["L2","L5","L8","L9","L6","L3"],["L2","L8","L5","L9","L3","L6"],["L5","L2","L8","L6","L9","L3"],["L5","L8","L2","L6","L3","L9"],["L8","L2","L5","L3","L9","L6"],["L8","L5","L2","L3","L6","L9"]],"basic":{"sequence":"ABbaCc","nSteps":39}},{"delivery_pair_layout_id":1671,"g":"II","rooms":["L2","L5","L9","L6","L3","L8"],"modes":[[[39,21,"CcAaBb"]],[[42,57,"ABCcba"]],[[36,29,"AaBCcb"]]],"placements":[["L2","L5","L9","L6","L3","L8"],["L2","L9","L5","L6","L8","L3"],["L5","L2","L9","L3","L6","L8"],["L5","L9","L2","L3","L8","L6"],["L9","L2","L5","L8","L6","L3"],["L9","L5","L2","L8","L3","L6"]],"basic":{"sequence":"AaBCcb","nSteps":36}},{"delivery_pair_layout_id":1687,"g":"IV","rooms":["L2","L5","L9","L8","L3","L6"],"modes":[[[42,27,"AaCcBb"]],[[42,57,"ABCabc"]],[[36,37,"CBcAba"],[39,32,"AaCBcb"]]],"placements":[["L2","L5","L9","L8","L3","L6"],["L2","L9","L5","L8","L6","L3"],["L5","L2","L9","L3","L8","L6"],["L5","L9","L2","L3","L6","L8"],["L9","L2","L5","L6","L8","L3"],["L9","L5","L2","L6","L3","L8"]],"basic":{"sequence":"AaCBcb","nSteps":39}},{"delivery_pair_layout_id":1691,"g":"II","rooms":["L2","L5","L9","L8","L6","L3"],"modes":[[[39,21,"BbAaCc"]],[[42,57,"ABCacb"]],[[36,37,"CBbAca"],[39,29,"BbACac"]]],"placements":[["L2","L5","L9","L8","L6","L3"],["L2","L9","L5","L8","L3","L6"],["L5","L2","L9","L6","L8","L3"],["L5","L9","L2","L6","L3","L8"],["L9","L2","L5","L3","L8","L6"],["L9","L5","L2","L3","L6","L8"]],"basic":{"sequence":"AaCBbc","nSteps":39}},{"delivery_pair_layout_id":1783,"g":"IV","rooms":["L2","L6","L8","L9","L3","L5"],"modes":[[[42,27,"AaCcBb"]],[[42,57,"BACacb"]],[[36,37,"BAbCac"],[39,32,"ACacBb"]]],"placements":[["L2","L6","L8","L9","L3","L5"],["L2","L8","L6","L9","L5","L3"],["L6","L2","L8","L3","L9","L5"],["L6","L8","L2","L3","L5","L9"],["L8","L2","L6","L5","L9","L3"],["L8","L6","L2","L5","L3","L9"]],"basic":{"sequence":"ABaCbc","nSteps":45}},{"delivery_pair_layout_id":1787,"g":"II","rooms":["L2","L6","L8","L9","L5","L3"],"modes":[[[39,21,"BbAaCc"]],[[42,57,"BACabc"]],[[36,29,"ABbaCc"]]],"placements":[["L2","L6","L8","L9","L5","L3"],["L2","L8","L6","L9","L3","L5"],["L6","L2","L8","L5","L9","L3"],["L6","L8","L2","L5","L3","L9"],["L8","L2","L6","L3","L9","L5"],["L8","L6","L2","L3","L5","L9"]],"basic":{"sequence":"ABbaCc","nSteps":36}},{"delivery_pair_layout_id":1835,"g":"II","rooms":["L2","L6","L9","L8","L5","L3"],"modes":[[[39,21,"BbAaCc"]],[[42,57,"CABbac"]],[[36,37,"ABbCac"],[39,29,"BbACac"]]],"placements":[["L2","L6","L9","L8","L5","L3"],["L2","L9","L6","L8","L3","L5"],["L6","L2","L9","L5","L8","L3"],["L6","L9","L2","L5","L3","L8"],["L9","L2","L6","L3","L8","L5"],["L9","L6","L2","L3","L5","L8"]],"basic":{"sequence":"AaCBbc","nSteps":42}},{"delivery_pair_layout_id":1917,"g":"III","rooms":["L2","L8","L9","L3","L5","L6"],"modes":[[[42,21,"AaBbCc"]],[[36,54,"CBAabc"]],[[33,26,"AaBCbc"]]],"placements":[["L2","L8","L9","L3","L5","L6"],["L2","L9","L8","L3","L6","L5"],["L8","L2","L9","L5","L3","L6"],["L8","L9","L2","L5","L6","L3"],["L9","L2","L8","L6","L3","L5"],["L9","L8","L2","L6","L5","L3"]],"basic":{"sequence":"AaBCbc","nSteps":33}},{"delivery_pair_layout_id":1919,"g":"III","rooms":["L2","L8","L9","L3","L6","L5"],"modes":[[[42,21,"CcAaBb"]],[[36,54,"CBAabc"]],[[33,26,"AaBCcb"]]],"placements":[["L2","L8","L9","L3","L6","L5"],["L2","L9","L8","L3","L5","L6"],["L8","L2","L9","L6","L3","L5"],["L8","L9","L2","L6","L5","L3"],["L9","L2","L8","L5","L3","L6"],["L9","L8","L2","L5","L6","L3"]],"basic":{"sequence":"AaBCcb","nSteps":33}},{"delivery_pair_layout_id":1931,"g":"V","rooms":["L2","L8","L9","L5","L3","L6"],"modes":[[[42,24,"BbAaCc"]],[[36,54,"CBAbac"]],[[33,40,"CBbAac"],[39,35,"BbACac"]]],"placements":[["L2","L8","L9","L5","L3","L6"],["L2","L9","L8","L5","L6","L3"],["L8","L2","L9","L3","L5","L6"],["L8","L9","L2","L3","L6","L5"],["L9","L2","L8","L6","L5","L3"],["L9","L8","L2","L6","L3","L5"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":1935,"g":"V","rooms":["L2","L8","L9","L5","L6","L3"],"modes":[[[45,27,"CcAaBb"]],[[36,54,"CBAcab"]],[[33,40,"CBcAab"],[39,35,"CcABab"]]],"placements":[["L2","L8","L9","L5","L6","L3"],["L2","L9","L8","L5","L3","L6"],["L8","L2","L9","L6","L5","L3"],["L8","L9","L2","L6","L3","L5"],["L9","L2","L8","L3","L5","L6"],["L9","L8","L2","L3","L6","L5"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":1939,"g":"V","rooms":["L2","L8","L9","L6","L3","L5"],"modes":[[[39,21,"CcBbAa"]],[[36,54,"CBAbac"]],[[33,40,"CBbAac"],[39,35,"BCcbAa"],[42,32,"CcBAba"]]],"placements":[["L2","L8","L9","L6","L3","L5"],["L2","L9","L8","L6","L5","L3"],["L8","L2","L9","L3","L6","L5"],["L8","L9","L2","L3","L5","L6"],["L9","L2","L8","L5","L6","L3"],["L9","L8","L2","L5","L3","L6"]],"basic":{"sequence":"AaBCcb","nSteps":45}},{"delivery_pair_layout_id":1943,"g":"V","rooms":["L2","L8","L9","L6","L5","L3"],"modes":[[[42,24,"BbCcAa"]],[[36,54,"CBAcab"]],[[33,40,"CBcAab"],[39,35,"BCbcAa"]]],"placements":[["L2","L8","L9","L6","L5","L3"],["L2","L9","L8","L6","L3","L5"],["L8","L2","L9","L5","L6","L3"],["L8","L9","L2","L5","L3","L6"],["L9","L2","L8","L3","L6","L5"],["L9","L8","L2","L3","L5","L6"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":2169,"g":"III","rooms":["L3","L5","L6","L2","L8","L9"],"modes":[[[42,21,"AaCcBb"]],[[36,54,"BCAabc"]],[[33,26,"AaCBbc"]]],"placements":[["L3","L5","L6","L2","L8","L9"],["L3","L6","L5","L2","L9","L8"],["L5","L3","L6","L8","L2","L9"],["L5","L6","L3","L8","L9","L2"],["L6","L3","L5","L9","L2","L8"],["L6","L5","L3","L9","L8","L2"]],"basic":{"sequence":"AaBCbc","nSteps":36}},{"delivery_pair_layout_id":2171,"g":"III","rooms":["L3","L5","L6","L2","L9","L8"],"modes":[[[42,21,"AaCcBb"]],[[36,54,"BCAacb"]],[[33,26,"AaCBbc"]]],"placements":[["L3","L5","L6","L2","L9","L8"],["L3","L6","L5","L2","L8","L9"],["L5","L3","L6","L9","L2","L8"],["L5","L6","L3","L9","L8","L2"],["L6","L3","L5","L8","L2","L9"],["L6","L5","L3","L8","L9","L2"]],"basic":{"sequence":"AaBCbc","nSteps":36}},{"delivery_pair_layout_id":2183,"g":"V","rooms":["L3","L5","L6","L8","L2","L9"],"modes":[[[42,24,"CcBbAa"]],[[36,54,"BCAbac"]],[[33,40,"BCbAac"],[39,35,"CBcbAa"]]],"placements":[["L3","L5","L6","L8","L2","L9"],["L3","L6","L5","L8","L9","L2"],["L5","L3","L6","L2","L8","L9"],["L5","L6","L3","L2","L9","L8"],["L6","L3","L5","L9","L8","L2"],["L6","L5","L3","L9","L2","L8"]],"basic":{"sequence":"AaBCbc","nSteps":42}},{"delivery_pair_layout_id":2187,"g":"V","rooms":["L3","L5","L6","L8","L9","L2"],"modes":[[[39,21,"CcAaBb"]],[[36,54,"BCAcab"]],[[33,40,"BCcAab"],[39,35,"CBbcAa"],[42,32,"CAcaBb"]]],"placements":[["L3","L5","L6","L8","L9","L2"],["L3","L6","L5","L8","L2","L9"],["L5","L3","L6","L9","L8","L2"],["L5","L6","L3","L9","L2","L8"],["L6","L3","L5","L2","L8","L9"],["L6","L5","L3","L2","L9","L8"]],"basic":{"sequence":"AaBCcb","nSteps":42}},{"delivery_pair_layout_id":2191,"g":"V","rooms":["L3","L5","L6","L9","L2","L8"],"modes":[[[45,27,"CcBbAa"]],[[36,54,"BCAbca"]],[[33,40,"BCbAca"],[39,35,"CBcbAa"]]],"placements":[["L3","L5","L6","L9","L2","L8"],["L3","L6","L5","L9","L8","L2"],["L5","L3","L6","L2","L9","L8"],["L5","L6","L3","L2","L8","L9"],["L6","L3","L5","L8","L9","L2"],["L6","L5","L3","L8","L2","L9"]],"basic":{"sequence":"AaBCbc","nSteps":42}},{"delivery_pair_layout_id":2195,"g":"V","rooms":["L3","L5","L6","L9","L8","L2"],"modes":[[[42,24,"CcAaBb"]],[[36,54,"BCAcba"]],[[33,40,"BCcAba"],[39,35,"CBbcAa"]]],"placements":[["L3","L5","L6","L9","L8","L2"],["L3","L6","L5","L9","L2","L8"],["L5","L3","L6","L8","L9","L2"],["L5","L6","L3","L8","L2","L9"],["L6","L3","L5","L2","L9","L8"],["L6","L5","L3","L2","L8","L9"]],"basic":{"sequence":"AaBCcb","nSteps":42}},{"delivery_pair_layout_id":2271,"g":"II","rooms":["L3","L5","L8","L6","L2","L9"],"modes":[[[39,21,"AaBbCc"]],[[42,57,"ACBabc"]],[[36,37,"ACcBab"],[39,29,"ABabCc"]]],"placements":[["L3","L5","L8","L6","L2","L9"],["L3","L8","L5","L6","L9","L2"],["L5","L3","L8","L2","L6","L9"],["L5","L8","L3","L2","L9","L6"],["L8","L3","L5","L9","L6","L2"],["L8","L5","L3","L9","L2","L6"]],"basic":{"sequence":"ACcBab","nSteps":36}},{"delivery_pair_layout_id":2287,"g":"IV","rooms":["L3","L5","L8","L9","L2","L6"],"modes":[[[42,27,"AaCcBb"]],[[42,57,"ACBcba"]],[[36,37,"ACaBcb"],[39,32,"ACacBb"]]],"placements":[["L3","L5","L8","L9","L2","L6"],["L3","L8","L5","L9","L6","L2"],["L5","L3","L8","L2","L9","L6"],["L5","L8","L3","L2","L6","L9"],["L8","L3","L5","L6","L9","L2"],["L8","L5","L3","L6","L2","L9"]],"basic":{"sequence":"ACaBcb","nSteps":36}},{"delivery_pair_layout_id":2291,"g":"II","rooms":["L3","L5","L8","L9","L6","L2"],"modes":[[[39,21,"AaCcBb"]],[[42,57,"ACBbca"]],[[36,37,"ACaBbc"],[39,29,"ACacBb"]]],"placements":[["L3","L5","L8","L9","L6","L2"],["L3","L8","L5","L9","L2","L6"],["L5","L3","L8","L6","L9","L2"],["L5","L8","L3","L6","L2","L9"],["L8","L3","L5","L2","L9","L6"],["L8","L5","L3","L2","L6","L9"]],"basic":{"sequence":"ACaBbc","nSteps":36}},{"delivery_pair_layout_id":2335,"g":"IV","rooms":["L3","L5","L9","L8","L2","L6"],"modes":[[[39,24,"AaCcBb"]],[[42,57,"ABCabc"]],[[36,29,"AaCBcb"]]],"placements":[["L3","L5","L9","L8","L2","L6"],["L3","L9","L5","L8","L6","L2"],["L5","L3","L9","L2","L8","L6"],["L5","L9","L3","L2","L6","L8"],["L9","L3","L5","L6","L8","L2"],["L9","L5","L3","L6","L2","L8"]],"basic":{"sequence":"AaCBcb","nSteps":36}},{"delivery_pair_layout_id":2339,"g":"II","rooms":["L3","L5","L9","L8","L6","L2"],"modes":[[[39,21,"AaCcBb"]],[[42,57,"ABCacb"]],[[36,29,"AaCBbc"]]],"placements":[["L3","L5","L9","L8","L6","L2"],["L3","L9","L5","L8","L2","L6"],["L5","L3","L9","L6","L8","L2"],["L5","L9","L3","L6","L2","L8"],["L9","L3","L5","L2","L8","L6"],["L9","L5","L3","L2","L6","L8"]],"basic":{"sequence":"AaCBbc","nSteps":36}},{"delivery_pair_layout_id":2415,"g":"II","rooms":["L3","L6","L8","L5","L2","L9"],"modes":[[[39,21,"AaBbCc"]],[[42,57,"BACcab"]],[[36,29,"ACcaBb"]]],"placements":[["L3","L6","L8","L5","L2","L9"],["L3","L8","L6","L5","L9","L2"],["L6","L3","L8","L2","L5","L9"],["L6","L8","L3","L2","L9","L5"],["L8","L3","L6","L9","L5","L2"],["L8","L6","L3","L9","L2","L5"]],"basic":{"sequence":"ACcaBb","nSteps":36}},{"delivery_pair_layout_id":2419,"g":"IV","rooms":["L3","L6","L8","L5","L9","L2"],"modes":[[[42,27,"AaBbCc"]],[[42,57,"BACbac"]],[[36,37,"CAcBab"],[39,32,"ABabCc"]]],"placements":[["L3","L6","L8","L5","L9","L2"],["L3","L8","L6","L5","L2","L9"],["L6","L3","L8","L9","L5","L2"],["L6","L8","L3","L9","L2","L5"],["L8","L3","L6","L2","L5","L9"],["L8","L6","L3","L2","L9","L5"]],"basic":{"sequence":"ACaBcb","nSteps":42}},{"delivery_pair_layout_id":2431,"g":"IV","rooms":["L3","L6","L8","L9","L2","L5"],"modes":[[[39,24,"AaCcBb"]],[[42,57,"BACacb"]],[[36,29,"ACacBb"]]],"placements":[["L3","L6","L8","L9","L2","L5"],["L3","L8","L6","L9","L5","L2"],["L6","L3","L8","L2","L9","L5"],["L6","L8","L3","L2","L5","L9"],["L8","L3","L6","L5","L9","L2"],["L8","L6","L3","L5","L2","L9"]],"basic":{"sequence":"ACacBb","nSteps":36}},{"delivery_pair_layout_id":2435,"g":"II","rooms":["L3","L6","L8","L9","L5","L2"],"modes":[[[39,21,"AaCcBb"]],[[42,57,"BACabc"]],[[36,37,"CAcBba"],[39,29,"ACacBb"]]],"placements":[["L3","L6","L8","L9","L5","L2"],["L3","L8","L6","L9","L2","L5"],["L6","L3","L8","L5","L9","L2"],["L6","L8","L3","L5","L2","L9"],["L8","L3","L6","L2","L9","L5"],["L8","L6","L3","L2","L5","L9"]],"basic":{"sequence":"ACaBbc","nSteps":39}},{"delivery_pair_layout_id":2483,"g":"II","rooms":["L3","L6","L9","L8","L5","L2"],"modes":[[[39,21,"AaCcBb"]],[[45,63,"ABCabc"]],[[39,29,"ACacBb"]]],"placements":[["L3","L6","L9","L8","L5","L2"],["L3","L9","L6","L8","L2","L5"],["L6","L3","L9","L5","L8","L2"],["L6","L9","L3","L5","L2","L8"],["L9","L3","L6","L2","L8","L5"],["L9","L6","L3","L2","L5","L8"]],"basic":{"sequence":"AaCBbc","nSteps":39}},{"delivery_pair_layout_id":2565,"g":"III","rooms":["L3","L8","L9","L2","L5","L6"],"modes":[[[42,21,"AaBbCc"]],[[33,48,"CBAabc"]],[[33,26,"AaBCbc"]]],"placements":[["L3","L8","L9","L2","L5","L6"],["L3","L9","L8","L2","L6","L5"],["L8","L3","L9","L5","L2","L6"],["L8","L9","L3","L5","L6","L2"],["L9","L3","L8","L6","L2","L5"],["L9","L8","L3","L6","L5","L2"]],"basic":{"sequence":"AaBCbc","nSteps":33}},{"delivery_pair_layout_id":2567,"g":"III","rooms":["L3","L8","L9","L2","L6","L5"],"modes":[[[45,21,"AaBbCc"]],[[33,48,"CBAabc"]],[[33,26,"AaBCcb"]]],"placements":[["L3","L8","L9","L2","L6","L5"],["L3","L9","L8","L2","L5","L6"],["L8","L3","L9","L6","L2","L5"],["L8","L9","L3","L6","L5","L2"],["L9","L3","L8","L5","L2","L6"],["L9","L8","L3","L5","L6","L2"]],"basic":{"sequence":"AaBCcb","nSteps":33}},{"delivery_pair_layout_id":2963,"g":"III","rooms":["L5","L6","L8","L2","L3","L9"],"modes":[[[42,21,"AaBbCc"]],[[36,54,"BACcab"]],[[33,26,"ABabCc"]]],"placements":[["L5","L6","L8","L2","L3","L9"],["L5","L8","L6","L2","L9","L3"],["L6","L5","L8","L3","L2","L9"],["L6","L8","L5","L3","L9","L2"],["L8","L5","L6","L9","L2","L3"],["L8","L6","L5","L9","L3","L2"]],"basic":{"sequence":"ABabCc","nSteps":33}},{"delivery_pair_layout_id":2967,"g":"V","rooms":["L5","L6","L8","L2","L9","L3"],"modes":[[[42,24,"AaBbCc"]],[[36,54,"BACbac"]],[[33,40,"BAbCac"],[39,35,"ABabCc"]]],"placements":[["L5","L6","L8","L2","L9","L3"],["L5","L8","L6","L2","L3","L9"],["L6","L5","L8","L9","L2","L3"],["L6","L8","L5","L9","L3","L2"],["L8","L5","L6","L3","L2","L9"],["L8","L6","L5","L3","L9","L2"]],"basic":{"sequence":"ABaCbc","nSteps":39}},{"delivery_pair_layout_id":2971,"g":"III","rooms":["L5","L6","L8","L3","L2","L9"],"modes":[[[42,21,"BbAaCc"]],[[36,54,"BACcab"]],[[33,26,"ABbaCc"]]],"placements":[["L5","L6","L8","L3","L2","L9"],["L5","L8","L6","L3","L9","L2"],["L6","L5","L8","L2","L3","L9"],["L6","L8","L5","L2","L9","L3"],["L8","L5","L6","L9","L3","L2"],["L8","L6","L5","L9","L2","L3"]],"basic":{"sequence":"ABbaCc","nSteps":33}},{"delivery_pair_layout_id":2975,"g":"V","rooms":["L5","L6","L8","L3","L9","L2"],"modes":[[[45,27,"BbCcAa"]],[[36,54,"BACbac"]],[[33,40,"BAbCac"],[39,35,"BbCAca"]]],"placements":[["L5","L6","L8","L3","L9","L2"],["L5","L8","L6","L3","L2","L9"],["L6","L5","L8","L9","L3","L2"],["L6","L8","L5","L9","L2","L3"],["L8","L5","L6","L2","L3","L9"],["L8","L6","L5","L2","L9","L3"]],"basic":{"sequence":"ABaCbc","nSteps":42}},{"delivery_pair_layout_id":2985,"g":"V","rooms":["L5","L6","L8","L9","L2","L3"],"modes":[[[39,21,"BbAaCc"]],[[36,54,"BACabc"]],[[33,40,"BAaCbc"],[39,35,"ABbaCc"],[42,32,"BbACac"]]],"placements":[["L5","L6","L8","L9","L2","L3"],["L5","L8","L6","L9","L3","L2"],["L6","L5","L8","L2","L9","L3"],["L6","L8","L5","L2","L3","L9"],["L8","L5","L6","L3","L9","L2"],["L8","L6","L5","L3","L2","L9"]],"basic":{"sequence":"ABbCac","nSteps":39}},{"delivery_pair_layout_id":2987,"g":"V","rooms":["L5","L6","L8","L9","L3","L2"],"modes":[[[42,24,"AaCcBb"]],[[36,54,"BACabc"]],[[33,40,"BAaCbc"],[39,35,"AaCBcb"]]],"placements":[["L5","L6","L8","L9","L3","L2"],["L5","L8","L6","L9","L2","L3"],["L6","L5","L8","L3","L9","L2"],["L6","L8","L5","L3","L2","L9"],["L8","L5","L6","L2","L9","L3"],["L8","L6","L5","L2","L3","L9"]],"basic":{"sequence":"ABaCbc","nSteps":36}},{"delivery_pair_layout_id":2999,"g":"III","rooms":["L5","L6","L9","L2","L3","L8"],"modes":[[[42,21,"CcAaBb"]],[[33,48,"BACcab"]],[[33,26,"CcABab"]]],"placements":[["L5","L6","L9","L2","L3","L8"],["L5","L9","L6","L2","L8","L3"],["L6","L5","L9","L3","L2","L8"],["L6","L9","L5","L3","L8","L2"],["L9","L5","L6","L8","L2","L3"],["L9","L6","L5","L8","L3","L2"]],"basic":{"sequence":"ABabCc","nSteps":36}},{"delivery_pair_layout_id":3003,"g":"V","rooms":["L5","L6","L9","L2","L8","L3"],"modes":[[[45,27,"AaBbCc"]],[[33,48,"BACbac"]],[[36,46,"BAbCac"],[39,35,"ABabCc"],[42,32,"AaBCbc"]]],"placements":[["L5","L6","L9","L2","L8","L3"],["L5","L9","L6","L2","L3","L8"],["L6","L5","L9","L8","L2","L3"],["L6","L9","L5","L8","L3","L2"],["L9","L5","L6","L3","L2","L8"],["L9","L6","L5","L3","L8","L2"]],"basic":{"sequence":"ABabCc","nSteps":39}},{"delivery_pair_layout_id":3007,"g":"III","rooms":["L5","L6","L9","L3","L2","L8"],"modes":[[[45,21,"BbAaCc"]],[[33,48,"BACcab"]],[[33,26,"CcABba"]]],"placements":[["L5","L6","L9","L3","L2","L8"],["L5","L9","L6","L3","L8","L2"],["L6","L5","L9","L2","L3","L8"],["L6","L9","L5","L2","L8","L3"],["L9","L5","L6","L8","L3","L2"],["L9","L6","L5","L8","L2","L3"]],"basic":{"sequence":"ABbaCc","nSteps":36}},{"delivery_pair_layout_id":3011,"g":"V","rooms":["L5","L6","L9","L3","L8","L2"],"modes":[[[48,30,"BbCcAa"]],[[33,48,"BACbac"]],[[36,46,"BAbCac"],[39,35,"BbCAca"]]],"placements":[["L5","L6","L9","L3","L8","L2"],["L5","L9","L6","L3","L2","L8"],["L6","L5","L9","L8","L3","L2"],["L6","L9","L5","L8","L2","L3"],["L9","L5","L6","L2","L3","L8"],["L9","L6","L5","L2","L8","L3"]],"basic":{"sequence":"ABabCc","nSteps":42}},{"delivery_pair_layout_id":3021,"g":"V","rooms":["L5","L6","L9","L8","L2","L3"],"modes":[[[42,24,"BbAaCc"]],[[33,48,"BACabc"]],[[36,46,"BAaCbc"],[39,29,"BbACac"]]],"placements":[["L5","L6","L9","L8","L2","L3"],["L5","L9","L6","L8","L3","L2"],["L6","L5","L9","L2","L8","L3"],["L6","L9","L5","L2","L3","L8"],["L9","L5","L6","L3","L8","L2"],["L9","L6","L5","L3","L2","L8"]],"basic":{"sequence":"ABbaCc","nSteps":39}},{"delivery_pair_layout_id":3023,"g":"V","rooms":["L5","L6","L9","L8","L3","L2"],"modes":[[[45,27,"AaCcBb"]],[[33,48,"BACabc"]],[[36,46,"BAaCbc"],[39,35,"AaCBcb"],[42,32,"ACacBb"]]],"placements":[["L5","L6","L9","L8","L3","L2"],["L5","L9","L6","L8","L2","L3"],["L6","L5","L9","L3","L8","L2"],["L6","L9","L5","L3","L2","L8"],["L9","L5","L6","L2","L8","L3"],["L9","L6","L5","L2","L3","L8"]],"basic":{"sequence":"ABaCbc","nSteps":39}},{"delivery_pair_layout_id":3107,"g":"V","rooms":["L5","L8","L9","L2","L3","L6"],"modes":[[[42,24,"CcAaBb"]],[[33,48,"BCAcab"]],[[36,46,"BCcAab"],[39,29,"CAcaBb"]]],"placements":[["L5","L8","L9","L2","L3","L6"],["L5","L9","L8","L2","L6","L3"],["L8","L5","L9","L3","L2","L6"],["L8","L9","L5","L3","L6","L2"],["L9","L5","L8","L6","L2","L3"],["L9","L8","L5","L6","L3","L2"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":3111,"g":"V","rooms":["L5","L8","L9","L2","L6","L3"],"modes":[[[45,27,"CcBbAa"]],[[33,48,"BCAbac"]],[[36,46,"BCbAac"],[39,35,"CBcbAa"],[42,32,"CcBAba"]]],"placements":[["L5","L8","L9","L2","L6","L3"],["L5","L9","L8","L2","L3","L6"],["L8","L5","L9","L6","L2","L3"],["L8","L9","L5","L6","L3","L2"],["L9","L5","L8","L3","L2","L6"],["L9","L8","L5","L3","L6","L2"]],"basic":{"sequence":"AaBCbc","nSteps":45}},{"delivery_pair_layout_id":3129,"g":"III","rooms":["L5","L8","L9","L6","L2","L3"],"modes":[[[42,21,"CcBbAa"]],[[33,48,"BCAabc"]],[[33,26,"CBcbAa"]]],"placements":[["L5","L8","L9","L6","L2","L3"],["L5","L9","L8","L6","L3","L2"],["L8","L5","L9","L2","L6","L3"],["L8","L9","L5","L2","L3","L6"],["L9","L5","L8","L3","L6","L2"],["L9","L8","L5","L3","L2","L6"]],"basic":{"sequence":"AaBCbc","nSteps":39}},{"delivery_pair_layout_id":3131,"g":"III","rooms":["L5","L8","L9","L6","L3","L2"],"modes":[[[45,21,"AaCcBb"]],[[33,48,"BCAacb"]],[[33,26,"CBbcAa"]]],"placements":[["L5","L8","L9","L6","L3","L2"],["L5","L9","L8","L6","L2","L3"],["L8","L5","L9","L3","L6","L2"],["L8","L9","L5","L3","L2","L6"],["L9","L5","L8","L2","L6","L3"],["L9","L8","L5","L2","L3","L6"]],"basic":{"sequence":"AaBCbc","nSteps":39}},{"delivery_pair_layout_id":3215,"g":"V","rooms":["L6","L8","L9","L2","L3","L5"],"modes":[[[39,21,"CcAaBb"]],[[36,54,"BCAcab"]],[[33,40,"BCcAab"],[39,35,"CBbcAa"],[42,32,"CAcaBb"]]],"placements":[["L6","L8","L9","L2","L3","L5"],["L6","L9","L8","L2","L5","L3"],["L8","L6","L9","L3","L2","L5"],["L8","L9","L6","L3","L5","L2"],["L9","L6","L8","L5","L2","L3"],["L9","L8","L6","L5","L3","L2"]],"basic":{"sequence":"AaBCcb","nSteps":42}},{"delivery_pair_layout_id":3219,"g":"V","rooms":["L6","L8","L9","L2","L5","L3"],"modes":[[[42,24,"CcBbAa"]],[[36,54,"BCAbac"]],[[33,40,"BCbAac"],[39,35,"CBcbAa"]]],"placements":[["L6","L8","L9","L2","L5","L3"],["L6","L9","L8","L2","L3","L5"],["L8","L6","L9","L5","L2","L3"],["L8","L9","L6","L5","L3","L2"],["L9","L6","L8","L3","L2","L5"],["L9","L8","L6","L3","L5","L2"]],"basic":{"sequence":"AaBCbc","nSteps":42}},{"delivery_pair_layout_id":3223,"g":"V","rooms":["L6","L8","L9","L3","L2","L5"],"modes":[[[42,24,"CcAaBb"]],[[36,54,"BCAcba"]],[[33,40,"BCcAba"],[39,35,"CBbcAa"]]],"placements":[["L6","L8","L9","L3","L2","L5"],["L6","L9","L8","L3","L5","L2"],["L8","L6","L9","L2","L3","L5"],["L8","L9","L6","L2","L5","L3"],["L9","L6","L8","L5","L3","L2"],["L9","L8","L6","L5","L2","L3"]],"basic":{"sequence":"AaBCcb","nSteps":42}},{"delivery_pair_layout_id":3227,"g":"V","rooms":["L6","L8","L9","L3","L5","L2"],"modes":[[[45,27,"CcBbAa"]],[[36,54,"BCAbca"]],[[33,40,"BCbAca"],[39,35,"CBcbAa"]]],"placements":[["L6","L8","L9","L3","L5","L2"],["L6","L9","L8","L3","L2","L5"],["L8","L6","L9","L5","L3","L2"],["L8","L9","L6","L5","L2","L3"],["L9","L6","L8","L2","L3","L5"],["L9","L8","L6","L2","L5","L3"]],"basic":{"sequence":"AaBCbc","nSteps":42}},{"delivery_pair_layout_id":3237,"g":"III","rooms":["L6","L8","L9","L5","L2","L3"],"modes":[[[42,21,"AaCcBb"]],[[36,54,"BCAabc"]],[[33,26,"AaCBbc"]]],"placements":[["L6","L8","L9","L5","L2","L3"],["L6","L9","L8","L5","L3","L2"],["L8","L6","L9","L2","L5","L3"],["L8","L9","L6","L2","L3","L5"],["L9","L6","L8","L3","L5","L2"],["L9","L8","L6","L3","L2","L5"]],"basic":{"sequence":"AaBCbc","nSteps":36}},{"delivery_pair_layout_id":3239,"g":"III","rooms":["L6","L8","L9","L5","L3","L2"],"modes":[[[42,21,"AaCcBb"]],[[36,54,"BCAacb"]],[[33,26,"AaCBbc"]]],"placements":[["L6","L8","L9","L5","L3","L2"],["L6","L9","L8","L5","L2","L3"],["L8","L6","L9","L3","L5","L2"],["L8","L9","L6","L3","L2","L5"],["L9","L6","L8","L2","L5","L3"],["L9","L8","L6","L2","L3","L5"]],"basic":{"sequence":"AaBCbc","nSteps":36}}],"basicScreen":{"total":120,"beamWidth":1,"stepCost":0.1,"itemCost":0.0},"showAdvantageBands":true,"placement":"入口房间留空"}</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("cost-data").textContent);
+const byPairLayout = data.grain === "delivery_pair_layout";
+const countUnit = byPairLayout ? "个布局" : "题";
+const colors = {I:"#0072b2",II:"#d55e00",III:"#008568",IV:"#a34f84",V:"#866400"};
+const modes = ["Package","Batch","Mixed"];
+const groups = Object.keys(data.groups);
+const $ = id => document.getElementById(id);
+const fixedChart = $("scatter"), autoChart = $("scatter-auto");
+function taskKey(task) {
+  return byPairLayout ? String(task.delivery_pair_layout_id) : task.rooms.join(" ");
+}
+const tasks = new Map(data.tasks.map(task => [taskKey(task),task]));
+let selected = taskKey(data.tasks.find(task => task.g === "I") ?? data.tasks[0]);
+let values = new Map();
+let buckets = new Map();
+const ns = "http://www.w3.org/2000/svg";
+function svg(parent, tag, attributes, label) {
+  const node = document.createElementNS(ns,tag);
+  for (const [name,value] of Object.entries(attributes)) node.setAttribute(name,value);
+  if (label !== undefined) node.textContent = label;
+  parent.appendChild(node);
+  return node;
+}
+function cost(units) {
+  return (data.stepCost * units / 100).toFixed(3);
+}
+function optima(task, ticks) {
+  return task.modes.map(routes => {
+    let best = null;
+    for (const [steps,load,order] of routes) {
+      const units = 100 * steps + ticks * load;
+      if (best === null || units < best.units) best = {units,steps,load,order};
+    }
+    return best;
+  });
+}
+function keyOf(result) {
+  return result[0].units + "/" + result[1].units;
+}
+function arc(radius,start,end) {
+  const x1 = radius*Math.cos(start), y1 = radius*Math.sin(start);
+  const x2 = radius*Math.cos(end), y2 = radius*Math.sin(end);
+  return `M 0 0 L ${x1} ${y1} A ${radius} ${radius} 0 ${end-start>Math.PI?1:0} 1 ${x2} ${y2} Z`;
+}
+
+// 各条路线的负载步数非负，最小成本随 λ 单调不减。两个端点就能
+// 确定整个滑动区间的成本范围；横纵轴在页面加载时共用这一套刻度。
+function fixedCostAxis() {
+  const slider = $("lambda");
+  const first = Math.round(Number(slider.min)*100);
+  const last = Math.round(Number(slider.max)*100);
+  let low = Infinity, high = -Infinity;
+  for (const task of data.tasks) {
+    const [pMin,bMin] = optima(task,first);
+    const [pMax,bMax] = optima(task,last);
+    low = Math.min(low,pMin.units,bMin.units);
+    high = Math.max(high,pMax.units,bMax.units);
+  }
+  return costAxis(low,high);
+}
+function costAxis(low,high) {
+  low *= data.stepCost/100;
+  high *= data.stepCost/100;
+  const rawStep = (high-low)/6 || 1;
+  const power = 10**Math.floor(Math.log10(rawStep));
+  const step = [1,2,2.5,5,10].find(n => n*power >= rawStep) * power;
+  const min = Math.max(0, Math.floor((low-0.08*step)/step)*step);
+  const max = Math.ceil((high+0.08*step)/step)*step;
+  return {min,max,step};
+}
+const fixedAxis = fixedCostAxis();
+
+function renderPlot() {
+  const ticks = Math.round(Number($("lambda").value)*100);
+  $("lambda-readout").value = (ticks/100).toFixed(2);
+  $("item-cost").value = cost(ticks);
+  values = new Map();
+  buckets = new Map();
+  let low = Infinity, high = -Infinity;
+  let packageWins = 0, batchWins = 0;
+  for (const task of data.tasks) {
+    const result = optima(task,ticks);
+    const [p,b] = result;
+    low = Math.min(low,p.units,b.units);
+    high = Math.max(high,p.units,b.units);
+    if (p.units < b.units) packageWins++;
+    if (b.units < p.units) batchWins++;
+    values.set(task,result);
+    const key = keyOf(result);
+    if (!buckets.has(key)) buckets.set(key,{p,b,members:[],counts:new Map()});
+    const bucket = buckets.get(key);
+    bucket.members.push(task);
+    bucket.counts.set(task.g,(bucket.counts.get(task.g)||0)+1);
+  }
+  const ties = data.tasks.length-packageWins-batchWins;
+  $("comparison").textContent = `Package 更省 ${packageWins} ${countUnit} · Batch 更省 ${batchWins} ${countUnit} · 持平 ${ties} ${countUnit}`;
+  let boundaries = [];
+  if (data.showAdvantageBands) {
+    // 沿中线法向的有符号距离为 (Vb−Vp)/√2，等分 Vb−Vp 给出同样的五条带。
+    const gaps = Array.from(buckets.values(), ({p,b}) => b.units-p.units);
+    const minGap = Math.min(...gaps), maxGap = Math.max(...gaps);
+    boundaries = [1,2,3,4].map(i => (minGap + (maxGap-minGap)*i/5)*data.stepCost/100);
+    const labels = boundaries.map(value => Number(value.toFixed(4))).join("、");
+    $("band-note").hidden = false;
+    $("band-note").textContent = `灰色实线为等成本线。四条红色虚线的 Vb − Vp 分别为 ${labels}（从右下到左上），对应五档 −2、−1、0、+1、+2。`;
+  }
+  drawScatter(fixedChart,fixedAxis,boundaries);
+  drawScatter(autoChart,costAxis(low,high),boundaries);
+  renderDetails();
+}
+
+function drawScatter(chart,axis,boundaries) {
+  // 横纵轴共用同一单位长度，使等成本线始终为 45°。
+  const bottom = 446, left = 69, side = 422;
+  const {min,max,step} = axis;
+  const sx = value => left + side*(value-min)/(max-min);
+  const sy = value => bottom - side*(value-min)/(max-min);
+  chart.replaceChildren();
+  chart.classList.toggle("has-bands", boundaries.length > 0);
+  for (let i=0; i<=Math.round((max-min)/step); i++) {
+    const value = min+i*step, tick = Number(value.toFixed(3));
+    svg(chart,"line",{x1:sx(value),x2:sx(value),y1:bottom-side,y2:bottom,class:"grid-line"});
+    svg(chart,"line",{x1:left,x2:left+side,y1:sy(value),y2:sy(value),class:"grid-line"});
+    svg(chart,"text",{x:sx(value),y:bottom+20,"text-anchor":"middle",class:"tick"},tick);
+    svg(chart,"text",{x:left-10,y:sy(value)+4,"text-anchor":"end",class:"tick"},tick);
+  }
+  svg(chart,"path",{d:`M ${left} ${bottom-side} V ${bottom} H ${left+side}`,fill:"none",class:"plot-axis"});
+  svg(chart,"line",{x1:left,y1:bottom,x2:left+side,y2:bottom-side,class:"reference"});
+  for (const gap of boundaries) {
+    // y=x+gap 与当前方形绘图区的两端交点；两张图共用阈值，分别换算为像素。
+    const x1 = Math.max(min,min-gap), x2 = Math.min(max,max-gap);
+    const line = svg(chart,"line",{x1:sx(x1),y1:sy(x1+gap),x2:sx(x2),y2:sy(x2+gap),class:"band-boundary"});
+    svg(line,"title",{},`Vb − Vp = ${Number(gap.toFixed(4))}`);
+  }
+  svg(chart,"text",{x:left+side/2,y:bottom+45,"text-anchor":"middle",class:"axis-title"},"Package 最小成本 Vp");
+  svg(chart,"text",{transform:`translate(18 ${bottom-side/2}) rotate(-90)`,"text-anchor":"middle",class:"axis-title"},"Batch 最小成本 Vb");
+
+  for (const [key,{p,b,members,counts}] of buckets) {
+    const r = Math.min(8, 1.7+0.58*Math.log2(1+members.length));
+    const marker = svg(chart,"g",{class:"point",role:"button",tabindex:0,
+      transform:`translate(${sx(Number(cost(p.units)))} ${sy(Number(cost(b.units)))})`,
+      "data-key":key,"data-count":members.length});
+    const composition = groups.filter(group=>counts.has(group)).map(group=>group+" "+counts.get(group)).join("、");
+    const desc = `Vp ${cost(p.units)}，Vb ${cost(b.units)}，共 ${members.length} ${countUnit}（${composition}）`;
+    marker.setAttribute("aria-label",desc);
+    svg(marker,"title",{},desc);
+    // 每个坐标只画一个标记；题数与各结构占比来自该坐标的全部任务。
+    let fill = colors[members[0].g];
+    if (counts.size>1) {
+      fill = "none";
+      let angle = -Math.PI/2;
+      for (const group of groups) {
+        if (!counts.has(group)) continue;
+        const end = angle + 2*Math.PI*counts.get(group)/members.length;
+        svg(marker,"path",{d:arc(r,angle,end),fill:colors[group],stroke:"#fff","stroke-width":0.5});
+        angle = end;
+      }
+    }
+    svg(marker,"circle",{r,fill,stroke:"white","stroke-width":0.6,class:"rim"});
+    const choose = () => {
+      if (!members.includes(tasks.get(selected))) selected = taskKey(members[0]);
+      renderDetails();
+    };
+    marker.addEventListener("click",choose);
+    marker.addEventListener("keydown",event => {
+      if (event.key==="Enter" || event.key===" ") {event.preventDefault(); choose();}
+    });
+  }
+}
+
+function renderDetails() {
+  const task = tasks.get(selected), result = values.get(task), key = keyOf(result);
+  const {members} = buckets.get(key);
+  const selector = $("task");
+  const options = document.createDocumentFragment();
+  for (const candidate of members) {
+    const label = taskKey(candidate);
+    options.append(new Option(`${label} · ${candidate.g} ${data.groups[candidate.g]}`,label));
+  }
+  selector.replaceChildren(options);
+  selector.value = selected;
+  $("task-key").value = selected;
+  $("task-key").setCustomValidity("");
+  $("overlap").textContent = `同一坐标共 ${members.length} ${countUnit}`;
+  const pairs = ["A","B","C"].map((name,i) =>
+    `${name}　${task.rooms[i]} → ${task.rooms[i+3]}`).join("　 ");
+  $("rooms").textContent = `取送配对布局 ${task.delivery_pair_layout_id}　·　${pairs}`;
+  if (byPairLayout) {
+    const placements = task.placements.map(rooms => {
+      const li = document.createElement("li");
+      li.textContent = rooms.join(" ");
+      return li;
+    });
+    $("placements").replaceChildren(...placements);
+  }
+  if (data.basicScreen) {
+    $("basic-run").textContent = `Basic 实际序列（Mixed）　${Array.from(task.basic.sequence).join(" ")}　·　共 ${task.basic.nSteps} 步`;
+  }
+  const results = $("mode-results");
+  results.replaceChildren();
+  for (const [i,route] of result.entries()) {
+    const row = document.createElement("div");
+    row.className="mode";
+    const name=document.createElement("b"), value=document.createElement("span");
+    const order=document.createElement("span"), counts=document.createElement("span");
+    name.textContent=modes[i]; value.className="value"; value.textContent=cost(route.units);
+    order.className="route"; order.textContent=Array.from(route.order).join(" ");
+    counts.className="counts"; counts.textContent=`${route.steps} 步 · ${route.load} 负载步`;
+    row.append(name,value,order,counts); results.append(row);
+  }
+  for (const chart of [fixedChart,autoChart]) {
+    chart.querySelector(".selected-ring")?.remove();
+    const marker = chart.querySelector(`[data-key="${key}"]`);
+    const r = Number(marker.querySelector(".rim").getAttribute("r"));
+    svg(chart,"circle",{class:"selected-ring",r:r+2.5,transform:marker.getAttribute("transform"),
+      fill:"none",stroke:"#172b37","stroke-width":1.5,"pointer-events":"none"});
+  }
+}
+$("total").textContent=data.tasks.length;
+$("placement").textContent=data.placement || "入口房间留空";
+$("step-cost").textContent=data.stepCost;
+if (byPairLayout) {
+  document.title = "取送配对布局的最优成本";
+  $("page-title").textContent = document.title;
+  $("grain-label").textContent = "个取送配对布局（整对换号合并）";
+  $("details-title").textContent = "布局最优解";
+  $("lookup-label").textContent = "取送配对布局编号（delivery_pair_layout_id）";
+  $("task-key").type = "number";
+  $("task-key").min = "0";
+  $("task-key").placeholder = "";
+  $("members-label").textContent = "当前坐标的布局";
+  $("placement-details").hidden = false;
+}
+if (data.basicScreen) {
+  const screen = data.basicScreen;
+  document.title = "Basic 走出 Mixed 的取送配对布局";
+  $("page-title").textContent = document.title;
+  $("basic-screen").textContent = `Basic 每个布局执行一遍代表任务（每步成本 ${screen.stepCost}，负载成本 ${screen.itemCost}，束宽 ${screen.beamWidth}）。从 ${screen.total} 个布局保留 ${data.tasks.length} 个。滑块仅调整理论最优成本。`;
+  $("basic-screen").hidden = false;
+  $("basic-run").hidden = false;
+}
+for (const group of groups) {
+  const li = document.createElement("li"), swatch = document.createElement("span");
+  swatch.className = "swatch"; swatch.style.background = colors[group];
+  li.append(swatch,group+" · "+data.groups[group]); $("legend").append(li);
+}
+$("lambda").addEventListener("input",renderPlot);
+$("task").addEventListener("change",() => {selected=$("task").value;renderDetails();});
+$("task-key").addEventListener("input",event => event.target.setCustomValidity(""));
+$("lookup").addEventListener("submit",event => {
+  event.preventDefault();
+  const field = $("task-key");
+  const key = byPairLayout ? String(field.valueAsNumber) : field.value.trim().toUpperCase().split(/[\s,，]+/).join(" ");
+  if (!tasks.has(key)) {
+    field.setCustomValidity(byPairLayout ? "没有这个取送配对布局编号" : "请按 A B C a b c 的顺序输入题库中的六个房间");
+    field.reportValidity();
+    return;
+  }
+  selected=key;
+  renderDetails();
+});
+renderPlot();
+</script>
+</html>

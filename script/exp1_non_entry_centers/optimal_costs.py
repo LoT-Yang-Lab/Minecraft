@@ -21,8 +21,8 @@ STEP_COST = 0.1
 FIGURE = ROOT / "figures/exp1_non_entry_centers/optimal_costs.html"
 
 
-def cost_options(cells, start, distances, orders):
-    """保留足以计算任意非负 λ 最优值的 (动作数, 负载步数, 代表性顺序)。"""
+def sequence_costs(cells, start, distances, orders):
+    """逐条记录给定取送序列的动作数、负载步数和顺序。"""
     routes = []
     for order in orders:
         position, load = start, 0
@@ -38,7 +38,10 @@ def cost_options(cells, start, distances, orders):
             position = target
         sequence = "".join("ABCabc"[event] for event in order)
         routes.append((actions, load_steps, sequence))
+    return routes
 
+
+def minimum_cost_options(routes):
     # 按动作数升序，再按负载步数升序。在已有路径的两项成本均不高于
     # 当前路径时，任何非负 λ 下都可以用已有路径代表当前路径。
     options = []
@@ -72,7 +75,7 @@ def layout_representatives(rows):
         yield members[0], placements
 
 
-def build_data(task_table, *, by_pair_layout=False):
+def build_data(task_table, *, by_pair_layout=False, keep_all_sequences=False):
     room_map = load_map()
     distances = cell_distances(room_map)
     start = room_map.cell_ids[tuple(room_map.layout["rooms"]["L0"])]
@@ -87,11 +90,14 @@ def build_data(task_table, *, by_pair_layout=False):
             entries = ((row, None) for row in rows)
         for row, placements in entries:
             cells = [int(row[field]) for field in CELL_FIELDS]
+            modes = [sequence_costs(cells, start, distances, group) for group in orders]
+            if not keep_all_sequences:
+                modes = [minimum_cost_options(routes) for routes in modes]
             record = {
                 "delivery_pair_layout_id": int(row["delivery_pair_layout_id"]),
                 "g": row["structure_group"],
                 "rooms": [row[field] for field in ROOM_FIELDS],
-                "modes": [cost_options(cells, start, distances, group_orders) for group_orders in orders],
+                "modes": modes,
             }
             if placements is not None:
                 record["placements"] = placements
