@@ -22,6 +22,6 @@
 | 在 `exp1_non_entry_centers/` 下找 | 用途 |
 |---|---|
 | `tasks.csv`、`basic_pair_layouts_item_cost_0.csv` | 追溯 720 道原始任务，以及 Basic 在 120 个配对布局上的筛选记录。 |
-| `basic_mixed_lambda_bands/` | 本地生成的运行题库。训练脚本从这里读取各 λ 的任务表。[生成脚本](../script/exp1_non_entry_centers/build_lambda_datasets.py) |
+| `basic_mixed_lambda_bands/` | 本地生成的运行题库。训练脚本从这里读取各 λ 的任务表。[生成脚本](../script/exp1_non_entry_centers/step4_build_lambda_datasets.py) |
 | `lambda_task_dataset/` | 可独立使用的发布包，含任务表、字段说明、示例图和逐档布局图。[示例任务表](exp1_non_entry_centers/lambda_task_dataset/lambda_0.0.csv) |
-| `object_lambda_learning/` | 反转学习日志与汇总。在 `learning_rates/` 下，`timecourse.csv` 记录 Object 的程序选择及由 Q 算出的概率，`actual_sequence_timecourse.csv` 记录三类 Agent 实际产生的取送序列比例。[训练脚本](../script/exp1_non_entry_centers/train_object_lambda_learning.py) · [汇总脚本](../script/exp1_non_entry_centers/analyze_object_learning_timecourse.py) |
+| `object_lambda_learning/` | 反转学习日志与汇总。在 `learning_rates/` 下，`timecourse.csv` 记录 Object 的程序选择及由 Q 算出的概率，`actual_sequence_timecourse.csv` 记录三类 Agent 实际产生的取送序列比例。[训练脚本](../script/exp1_non_entry_centers/step6a_train_object_lambda_learning.py) · [汇总脚本](../script/exp1_non_entry_centers/step8a_analyze_object_learning_timecourse.py) |

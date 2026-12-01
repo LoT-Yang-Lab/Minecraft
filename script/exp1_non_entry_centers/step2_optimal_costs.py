@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from script.exp1_non_entry_centers.count_tasks import GROUP_NAMES, OUTPUT_DIR, ROOM_FIELDS
+from script.exp1_non_entry_centers.step1_count_tasks import GROUP_NAMES, OUTPUT_DIR, ROOM_FIELDS
 from script.exp1_non_entry_centers.worlds import CELL_FIELDS, load_map
 
 

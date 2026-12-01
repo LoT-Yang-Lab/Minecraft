@@ -10,7 +10,7 @@ from matplotlib.patches import Circle, FancyArrowPatch, Rectangle
 
 from cognitivemap.environment import DEFAULT_MAP_PATH, Action, DeliveryEnv, Problem, RoomMap, plot_delivery
 from cognitivemap.environment import visualization
-from script.exp1_non_entry_centers.plot_lambda_layouts import ROOM_CENTERS
+from script.exp1_non_entry_centers.step5b_plot_lambda_layouts import ROOM_CENTERS
 
 
 @pytest.fixture(scope="module")

@@ -10,4 +10,4 @@
 
 实验一的当前题库固定每区两个取送点，三个区域的入口房间留空，其余六个房间各使用一个中心格。对 Basic 走出 Mixed 的 78 个配对布局，分别计算 11 个负载成本比 λ 下的最优成本。每个 λ 单独按 Batch 最低成本减去 Package 最低成本五等分，作为训练的五个优势档。[题库及字段说明](../../data/exp1_non_entry_centers/lambda_task_dataset/README.md)
 
-反转学习将优势档按两种相反的顺序排成九个区块，每块六题，每种顺序独立重复 200 次。同一训练题序上分别统计 Object 决策前选择 Package 的概率，以及三类 Agent 实际产生的 Package、Batch、Mixed 序列比例。[行为生成与价值学习](system-identification.md) · [学习分析入口](../../script/exp1_non_entry_centers/analyze_object_learning_timecourse.py)
+反转学习将优势档按两种相反的顺序排成九个区块，每块六题，每种顺序独立重复 200 次。同一训练题序上分别统计 Object 决策前选择 Package 的概率，以及三类 Agent 实际产生的 Package、Batch、Mixed 序列比例。[行为生成与价值学习](system-identification.md) · [学习分析入口](../../script/exp1_non_entry_centers/step8a_analyze_object_learning_timecourse.py)

@@ -17,17 +17,23 @@ python script/run_task.py
 
 [选题与学习脚本](exp1_non_entry_centers/)使用 2–2–2 布局，三个入口房间留空，每个取送点位于房间中心。从 720 道具体任务得到 120 个取送配对布局，再以 Basic 实际走出 Mixed 为条件保留 78 个。11 张任务表共用这 78 道题，只改变负载成本。各字段、成本公式和分档边界见[题库说明](../data/exp1_non_entry_centers/lambda_task_dataset/README.md)。
 
-从项目根目录运行以下脚本。
+从项目根目录运行 `python script/exp1_non_entry_centers/step1_count_tasks.py` 开始，后续步骤替换为表中的文件名。
 
-| 顺序 | 入口 | 产出 |
+| 顺序 | 脚本 | 用途与产出 |
 |---|---|---|
-| 1 | [枚举中心格任务](exp1_non_entry_centers/count_tasks.py) | 全部任务及配送结构计数 |
-| 2 | [枚举取送序列成本](exp1_non_entry_centers/optimal_costs.py) | 三类最优成本散点图及配对布局明细 |
-| 3 | [Basic 执行筛选](exp1_non_entry_centers/screen_basic_mixed.py) | 每个配对布局的真实执行记录、入选布局的交互图 |
-| 4 | [生成 11 份题库](exp1_non_entry_centers/build_lambda_datasets.py) | 每个 λ 的任务表和五档分界汇总，写入 `data/exp1_non_entry_centers/basic_mixed_lambda_bands/` |
-| 5 | [分档统计图](exp1_non_entry_centers/plot_lambda_band_counts.py)和[逐档布局图](exp1_non_entry_centers/plot_lambda_layouts.py) | 每档题数、Package／Batch 有利比例和布局图册 |
+| 1 | [step1_count_tasks.py](exp1_non_entry_centers/step1_count_tasks.py) | 枚举中心格任务，统计配送结构 |
+| 2 | [step2_optimal_costs.py](exp1_non_entry_centers/step2_optimal_costs.py) | 计算三类取送序列的最优成本，输出散点图与配对布局明细 |
+| 3 | [step3_screen_basic_mixed.py](exp1_non_entry_centers/step3_screen_basic_mixed.py) | 用 Basic 执行每个配对布局，保存真实记录和入选布局的交互图 |
+| 4 | [step4_build_lambda_datasets.py](exp1_non_entry_centers/step4_build_lambda_datasets.py) | 生成 11 份 λ 任务表和五档分界汇总，写入 `data/exp1_non_entry_centers/basic_mixed_lambda_bands/` |
+| 5a | [step5a_plot_lambda_band_counts.py](exp1_non_entry_centers/step5a_plot_lambda_band_counts.py) | 从第 4 步的题库绘制每档题数和 Package／Batch 各自成本更低的题目比例 |
+| 5b | [step5b_plot_lambda_layouts.py](exp1_non_entry_centers/step5b_plot_lambda_layouts.py) | 从第 4 步的题库按 λ 和档位绘制布局图册，与 5a 可独立运行 |
+| 6a | [step6a_train_object_lambda_learning.py](exp1_non_entry_centers/step6a_train_object_lambda_learning.py) | 用题库逐局训练 Object，保存记录和汇总表，自动绘制 Package 选择率 |
+| 6b | [step6b_plot_object_lambda_learning.py](exp1_non_entry_centers/step6b_plot_object_lambda_learning.py) | 读取 6a 的汇总表，单独重画 Package 选择率 |
+| 7 | [step7_three_agent_sequences.py](exp1_non_entry_centers/step7_three_agent_sequences.py) | 记录 Basic、固定程序的 Object 和随题序学习的 Location 的实际取送序列 |
+| 8a | [step8a_analyze_object_learning_timecourse.py](exp1_non_entry_centers/step8a_analyze_object_learning_timecourse.py) | 比较不同学习率下 Object 的决策前 Q 选择概率和三类 Agent 的实际取送行为，保存逐局汇总表并自动画图 |
+| 8b | [step8b_plot_object_learning_timecourse.py](exp1_non_entry_centers/step8b_plot_object_learning_timecourse.py) | 读取 8a 的逐局汇总表，单独重画学习曲线与行为对照图 |
 
-使用题库做反转学习时，先运行 [Object 逐局训练](exp1_non_entry_centers/train_object_lambda_learning.py)，再运行[学习率与三类 Agent 的行为分析](exp1_non_entry_centers/analyze_object_learning_timecourse.py)。独立 Agent 示例和实验一共用[物理地图](../data/environment/grid_layout.json)。
+做完整的反转学习分析时，生成题库后可直接运行 **6a → 8a**。8a 复用已有的取送序列表，缺表时会调用第 7 步补算，因此可跳过单独运行第 7 步。独立 Agent 示例和实验一共用[物理地图](../data/environment/grid_layout.json)。
 
 ## Agent目录
 

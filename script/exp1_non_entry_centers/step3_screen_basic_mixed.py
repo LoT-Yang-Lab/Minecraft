@@ -16,9 +16,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import BasicAgent
 from cognitivemap.environment import DeliveryEnv
-from script.exp1_non_entry_centers.count_tasks import OUTPUT_DIR, ROOM_FIELDS, generate_task_set
+from script.exp1_non_entry_centers.step1_count_tasks import OUTPUT_DIR, ROOM_FIELDS, generate_task_set
 from script.exp1_non_entry_centers.execution import execute_trial
-from script.exp1_non_entry_centers.optimal_costs import STEP_COST, build_data, save_cost_figure
+from script.exp1_non_entry_centers.step2_optimal_costs import STEP_COST, build_data, save_cost_figure
 from script.exp1_non_entry_centers.worlds import World, load_map, make_problem
 
 ITEM_COST = 0.0

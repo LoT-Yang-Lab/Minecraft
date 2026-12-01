@@ -13,9 +13,9 @@ from scipy.stats import norm, t
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from script.exp1_non_entry_centers.plot_object_learning_timecourse import plot_timecourses
-from script.exp1_non_entry_centers.three_agent_sequences import ensure_sequences
-from script.exp1_non_entry_centers.train_object_lambda_learning import (
+from script.exp1_non_entry_centers.step8b_plot_object_learning_timecourse import plot_timecourses
+from script.exp1_non_entry_centers.step7_three_agent_sequences import ensure_sequences
+from script.exp1_non_entry_centers.step6a_train_object_lambda_learning import (
     ALPHA, BETA, BLOCK_SIZE, FIGURE, ORDERS, OUTPUT, REPEATS, SEED, train_order,
 )
 

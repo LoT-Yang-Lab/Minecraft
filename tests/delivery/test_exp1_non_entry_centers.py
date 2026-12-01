@@ -5,8 +5,8 @@ from pathlib import Path
 
 from threadpoolctl import threadpool_limits
 
-from script.exp1_non_entry_centers import build_lambda_datasets as bank
-from script.exp1_non_entry_centers import screen_basic_mixed as screening
+from script.exp1_non_entry_centers import step4_build_lambda_datasets as bank
+from script.exp1_non_entry_centers import step3_screen_basic_mixed as screening
 
 
 PUBLISHED = Path(__file__).resolve().parents[2] / "data/exp1_non_entry_centers/lambda_task_dataset"

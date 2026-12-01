@@ -22,10 +22,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from cognitivemap.agents import ObjectAgent
 from cognitivemap.environment import DeliveryEnv
-from script.exp1_non_entry_centers.build_lambda_datasets import DATASET_DIR, write_csv
-from script.exp1_non_entry_centers.count_tasks import OUTPUT_DIR, ROOM_FIELDS
-from script.exp1_non_entry_centers.optimal_costs import STEP_COST
-from script.exp1_non_entry_centers.plot_object_lambda_learning import plot_package_rate
+from script.exp1_non_entry_centers.step4_build_lambda_datasets import DATASET_DIR, write_csv
+from script.exp1_non_entry_centers.step1_count_tasks import OUTPUT_DIR, ROOM_FIELDS
+from script.exp1_non_entry_centers.step2_optimal_costs import STEP_COST
+from script.exp1_non_entry_centers.step6b_plot_object_lambda_learning import plot_package_rate
 from script.exp1_non_entry_centers.worlds import CELL_FIELDS, World, load_map, make_problem
 
 BLOCKS = (-2, -1, 0, 1, 2, 1, 0, -1, -2)

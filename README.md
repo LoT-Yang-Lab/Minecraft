@@ -6,8 +6,8 @@
 |---|---|---|
 | 单题执行 | [Basic](script/basic_agent/step1_example.py)、[Object](script/object_agent/step1_example.py)、[Location](script/location_agent/step1_example.py) | 同一题的任务图、真实执行轨迹与逐步日志 |
 | 批量重建认知地图 | 上述三个目录中依次运行第 3、2、4、5、6 步。[各步说明](script/README.md#六个步骤) | 从执行数据重建的认知图与同题理论图的比较 |
-| 构建 λ 题库 | [枚举任务](script/exp1_non_entry_centers/count_tasks.py) → [计算成本](script/exp1_non_entry_centers/optimal_costs.py) → [筛选 Basic 序列](script/exp1_non_entry_centers/screen_basic_mixed.py) → [生成题库](script/exp1_non_entry_centers/build_lambda_datasets.py) | 11 份任务表，每份含同一批 78 个配对布局及其优势档位 |
-| 反转学习与行为比较 | [按优势档训练](script/exp1_non_entry_centers/train_object_lambda_learning.py) → [汇总学习过程](script/exp1_non_entry_centers/analyze_object_learning_timecourse.py) | Object 的程序选择概率与三种 Agent 的实际取送序列比例 |
+| 构建 λ 题库 | [枚举任务](script/exp1_non_entry_centers/step1_count_tasks.py) → [计算成本](script/exp1_non_entry_centers/step2_optimal_costs.py) → [筛选 Basic 序列](script/exp1_non_entry_centers/step3_screen_basic_mixed.py) → [生成题库](script/exp1_non_entry_centers/step4_build_lambda_datasets.py) | 11 份任务表，每份含同一批 78 个配对布局及其优势档位 |
+| 反转学习与行为比较 | [按优势档训练](script/exp1_non_entry_centers/step6a_train_object_lambda_learning.py) → [汇总学习过程](script/exp1_non_entry_centers/step8a_analyze_object_learning_timecourse.py) | Object 的程序选择概率与三种 Agent 的实际取送序列比例 |
 
 只执行环境、不使用Agent的入门示例：
 

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from cognitivemap.agents import BasicAgent, LocationAgent, ObjectAgent
 from cognitivemap.environment import DeliveryEnv
 from script.exp1_non_entry_centers.execution import execute_trial
-from script.exp1_non_entry_centers.train_object_lambda_learning import (
+from script.exp1_non_entry_centers.step6a_train_object_lambda_learning import (
     BETA, BLOCK_SIZE, ORDERS, OUTPUT, REPEATS, SEED, STEP_COST, load_bank,
 )
 
